@@ -1,0 +1,78 @@
+/// English is the source language; the key is the English text itself.
+namespace smooth.core.i18n
+
+/// Which of the two languages is spoken.
+pub service Lang {
+    fn polish() -> bool
+}
+pub layer English: Lang {
+    fn polish() -> bool { false }
+}
+pub layer Polish: Lang {
+    fn polish() -> bool { true }
+}
+/// Whichever the settings say. The program puts it around the handling of each event.
+pub layer Chosen(polish: bool): Lang {
+    fn polish() -> bool { polish }
+}
+
+pub fn tr(en: str) -> str needs { Lang } {
+    if Lang.polish() { smooth.core.polish.find(en) ?? en.clone() } else { en.clone() }
+}
+pub fn known(en: str) -> bool { smooth.core.polish.find(en) is .Some(_) }
+
+/// The Polish forms for one, for a few, and for many.
+@derive(Copy)
+pub enum Form { One, Few, Many }
+
+pub fn form(n: u64) -> Form {
+    if n == 1 { return .One }
+    let teen = n % 100 >= 12 && n % 100 <= 14
+    if n % 10 >= 2 && n % 10 <= 4 && !teen { .Few } else { .Many }
+}
+
+/// `n` of something: `plural(5, "app", "apps", "aplikacja", "aplikacje", "aplikacji")`.
+pub fn plural(n: u64, one: str, many: str, pl_one: str, pl_few: str, pl_many: str) -> str needs { Lang } {
+    if !Lang.polish() { return if n == 1 { "$n $one" } else { "$n $many" } }
+    match form(n) {
+        .One => "$n $pl_one",
+        .Few => "$n $pl_few",
+        .Many => "$n $pl_many",
+    }
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const MONTHS_PL: [str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
+const MONTHS_PL_NOM: [str; 12] = ["Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień"]
+const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const DAYS_PL: [str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
+const SHORT: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+const SHORT_PL: [str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."]
+
+pub fn weekday(w: u64) -> str needs { Lang } {
+    if Lang.polish() { DAYS_PL[w % 7].clone() } else { DAYS[w % 7].clone() }
+}
+pub fn weekday_short(w: u64) -> str needs { Lang } {
+    if Lang.polish() { SHORT_PL[w % 7].clone() } else { SHORT[w % 7].clone() }
+}
+priv fn place(m: u8) -> u64 { (std.num.max(m, 1).to_u64() - 1) % 12 }
+pub fn month(m: u8) -> str needs { Lang } {
+    if Lang.polish() { MONTHS_PL_NOM[place(m)].clone() } else { MONTHS[place(m)].clone() }
+}
+
+/// Polish names of days are written small, but not at the beginning of a line.
+pub fn capital(s: str) -> str {
+    let n: u64 = 0
+    let out = ""
+    for c in s.chars() {
+        if n == 0 { out.push_scalar(std.text.upper_char(c)) } else { out.push_scalar(c) }
+        n += 1
+    }
+    out
+}
+
+/// `Thursday, December 24` / `czwartek, 24 grudnia`.
+pub fn long_date(d: smooth.core.date.Date) -> str needs { Lang } {
+    let day = weekday(d.weekday())
+    if Lang.polish() { "$day, ${d.d} ${MONTHS_PL[place(d.m)]}" } else { "$day, ${MONTHS[place(d.m)]} ${d.d}" }
+}

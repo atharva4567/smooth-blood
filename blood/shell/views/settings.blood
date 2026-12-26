@@ -1,0 +1,486 @@
+/// Settings. Each page is a list of rows; every change applies at once.
+namespace smooth.shell.views.settings
+
+pub const W: f32 = 880.0
+pub const H: f32 = 620.0
+priv const NAV: f32 = 216.0
+priv const APP: str = "Smooth"
+
+/// The sign and the name of a page.
+priv fn page(p: smooth.shell.state.Page) -> (u16, str) needs { smooth.core.i18n.Lang } {
+    let (glyph, name) = match p {
+        .General => (smooth.shell.g.SETTINGS, "General")
+        .Look => (smooth.shell.g.BRUSH, "Appearance")
+        .Bar => (smooth.shell.g.APPS, "Bar")
+        .Home => (smooth.shell.g.HOME, "Home panel")
+        .Search => (smooth.shell.g.SEARCH, "Start and search")
+        .Alerts => (smooth.shell.g.BELL, "Notifications")
+        .Keys => (smooth.shell.g.KEYBOARD, "Shortcuts")
+        .Ai => (smooth.shell.g.BOLT, "AI limits")
+        .Feeds => (smooth.shell.g.GLOBE, "Weather and accounts")
+        .Privacy => (smooth.shell.g.SHIELD, "Privacy")
+        .About => (smooth.shell.g.INFO, "About")
+    }
+    (glyph, smooth.core.i18n.tr(name))
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, p: smooth.shell.state.Page) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let whole = ui.p.area()
+    let nav = whole.cut_left(NAV).inset(12.0, 14.0)
+    let top = nav.cut_top(46.0)
+    let _ = top.cut_left(8.0)
+    ui.mark(top.cut_left(22.0).center(20.0, 20.0))
+    let _ = top.cut_left(10.0)
+    ui.text(APP, top, 15.0, 600, c.text)
+    let _ = nav.cut_top(6.0)
+    for x in smooth.shell.state.PAGES {
+        let r = nav.cut_top(40.0).inset(0.0, 1.5)
+        let on = x == p
+        let (glyph, name) = page(x)
+        if on { ui.out.ring = .Some(smooth.shell.ui.Ring { r, radius: 12.0 }) }
+        ui.spot(r, name, 12.0, .Open(.Settings(x)))
+        let n = ui.last()
+        ui.out.spots[n].role = .Radio(on)
+        let q = r.inset(11.0, 0.0)
+        ui.p.icon(glyph, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim })
+        let _ = q.cut_left(11.0)
+        ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text)
+        if x == .About && st.update.newer() is .Some(_) { ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent) }
+    }
+    ui.p.fill(smooth.shapes.rect(whole.x, whole.y + 16.0, 1.0, whole.h - 32.0), 0.0, c.line)
+    let a = whole.inset(26.0, 16.0)
+    let head = a.cut_top(42.0)
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), smooth.shell.g.CLOSE, smooth.core.i18n.tr("Close"), .Close)
+    ui.text(page(p).1, head, 20.0, 600, c.text)
+    let _ = a.cut_top(8.0)
+    // Measure the page by laying it out without painting.
+    let l = List { a: smooth.shapes.rect(0.0, 0.0, a.w, ENDLESS), dry: true }
+    rows(mut l, mut ui, st, p)
+    ui.out.body = .Some(smooth.shell.ui.Body { r: a, h: ENDLESS - l.a.h + 12.0 })
+}
+/// Higher than any page.
+priv const ENDLESS: f32 = 100000.0
+
+pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, p: smooth.shell.state.Page) needs { smooth.shell.state.View } {
+    let l = List { a: ui.p.area(), dry: false }
+    rows(mut l, mut ui, st, p)
+}
+
+/// What is left of the page. `dry`: only to be measured.
+priv struct List {
+    a: smooth.shapes.Rect
+    dry: bool
+}
+/// One of several values of a setting.
+priv struct Pick { label: str, on: bool, change: smooth.shell.change.Change }
+
+priv fn section(mut l: List, ui: smooth.shell.ui.Ui, s: str) needs { smooth.win.Os } {
+    let _ = l.a.cut_top(8.0)
+    let r = l.a.cut_top(28.0)
+    if !l.dry { ui.text(s, r.inset(4.0, 0.0), 12.5, 600, ui.c.dim) }
+}
+/// The frame of one setting, with a control of width `ctl`; returns the place for it.
+priv fn row(mut l: List, ui: smooth.shell.ui.Ui, title: str, sub: str, ctl: f32) -> Option<smooth.shapes.Rect> needs { smooth.win.Os } {
+    let r = l.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0)
+    if l.dry { return .None }
+    let c = ui.c
+    ui.p.fill(r, 14.0, c.card)
+    let q = r.inset(16.0, 0.0)
+    let w = q.w - ctl - 14.0
+    if sub.is_empty() {
+        ui.text(title, smooth.shapes.rect(q.x, q.y, w, q.h), 13.5, 400, c.text)
+    } else {
+        ui.text(title, smooth.shapes.rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text)
+        ui.text(sub, smooth.shapes.rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint)
+    }
+    .Some(q)
+}
+priv fn toggle(mut l: List, mut ui: smooth.shell.ui.Ui, title: str, sub: str, on: bool, s: smooth.shell.change.Switch) needs { smooth.win.Os } {
+    switch(mut l, mut ui, title, sub, on, .Set(.Flip(s)))
+}
+priv fn switch(mut l: List, mut ui: smooth.shell.ui.Ui, title: str, sub: str, on: bool, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    if row(mut l, ui, title, sub, 44.0) is .Some(q) { ui.toggle(q, on, title, act) }
+}
+priv fn pick(mut l: List, mut ui: smooth.shell.ui.Ui, title: str, sub: str, items: Vec<Pick>) needs { smooth.win.Os } {
+    let widest: f32 = 0.0
+    for i in items { widest = widest.max(ui.p.measure(i.label, 12.5, 600)) }
+    let w = ((widest + 26.0) * items.len().to_f32()).min((l.a.w - 32.0) * 0.62)
+    let .Some(q) = row(mut l, ui, title, sub, w) else { return }
+    let v: Vec<smooth.shell.ui.Choice> = []
+    for i in items { v.push(smooth.shell.ui.Choice { label: i.label.clone(), on: i.on, act: .Set(i.change.clone()) }) }
+    let from = ui.out.spots.len()
+    ui.segments(smooth.shapes.rect(q.right() - w, q.cy() - 17.0, w, 34.0), v)
+    // Whoever cannot see the row hears which one it is.
+    for n in from..ui.out.spots.len() { ui.out.spots[n].detail = title.clone() }
+}
+priv fn button(mut l: List, mut ui: smooth.shell.ui.Ui, title: str, sub: str, label: str, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    let w = ui.p.measure(label, 13.0, 600) + 32.0
+    let .Some(q) = row(mut l, ui, title, sub, w) else { return }
+    ui.button(smooth.shapes.rect(q.right() - w, q.cy() - 16.0, w, 32.0), .None, label, .Normal, act)
+    let n = ui.last()
+    let all: Vec<str> = [title.clone(), sub.clone()]
+    ui.out.spots[n].detail = std.text.join(all.filter { s => !s.is_empty() }, ", ")
+}
+priv fn field(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, title: str, sub: str, f: smooth.shell.state.Field, hint: str) needs { smooth.win.Os } {
+    let w = (l.a.w - 32.0) * 0.36
+    let .Some(q) = row(mut l, ui, title, sub, w) else { return }
+    ui.field(st, smooth.shapes.rect(q.right() - w, q.cy() - 17.0, w, 34.0), f, hint, .None, 13.0)
+    let n = ui.last()
+    ui.out.spots[n].detail = title.clone()
+}
+priv fn note(mut l: List, ui: smooth.shell.ui.Ui, s: str) needs { smooth.win.Os } {
+    let w = l.a.w - 8.0
+    let h = ui.p.height(s, 12.5, 400, w)
+    let r = l.a.cut_top(h + 12.0)
+    if !l.dry { let _ = ui.para(s, smooth.shapes.rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, ui.c.dim) }
+}
+
+pub fn island_name(i: smooth.core.config.Island) -> str needs { smooth.core.i18n.Lang } {
+    smooth.core.i18n.tr(match i {
+        .Status => "Clock and status"
+        .Pill => "Pill"
+        .Apps => "Apps"
+        .Memory => "Memory"
+        .Cpu => "Processor"
+        .Disk => "Disks"
+        .Network => "Network"
+        .Ai => "AI limits"
+        .Github => "GitHub"
+        .ScreenTime => "Screen time"
+        .Wallpaper => "Wallpaper"
+    })
+}
+
+priv fn rows(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, p: smooth.shell.state.Page) needs { smooth.shell.state.View } {
+    match p {
+        .General => general(mut l, mut ui, st)
+        .Look => look(mut l, mut ui, st)
+        .Bar => bar(mut l, mut ui, st)
+        .Home => home(mut l, mut ui, st)
+        .Search => search(mut l, mut ui, st)
+        .Alerts => alerts(mut l, mut ui, st)
+        .Keys => keys(mut l, mut ui, st)
+        .Ai => ai(mut l, mut ui, st)
+        .Feeds => feeds(mut l, mut ui, st)
+        .Privacy => privacy(mut l, mut ui, st)
+        .About => about(mut l, mut ui, st)
+    }
+}
+
+priv fn general(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.general.clone()
+    section(mut l, ui, smooth.core.i18n.tr("Basics"))
+    pick(mut l, mut ui, smooth.core.i18n.tr("Language"), "", [
+        Pick { label: smooth.core.i18n.tr("Automatic"), on: cfg.language == .Auto, change: .Language(.Auto) },
+        Pick { label: "English", on: cfg.language == .En, change: .Language(.En) },
+        Pick { label: "Polski", on: cfg.language == .Pl, change: .Language(.Pl) },
+    ])
+    field(mut l, mut ui, st, smooth.core.i18n.tr("What to call you"), "", .Name, st.user.split(" ")[0])
+    pick(mut l, mut ui, smooth.core.i18n.tr("Size"), "", [
+        Pick { label: smooth.core.i18n.tr("Small"), on: cfg.size == .Small, change: .Size(.Small) },
+        Pick { label: smooth.core.i18n.tr("Normal"), on: cfg.size == .Normal, change: .Size(.Normal) },
+        Pick { label: smooth.core.i18n.tr("Large"), on: cfg.size == .Large, change: .Size(.Large) },
+        Pick { label: smooth.core.i18n.tr("Larger"), on: cfg.size == .Larger, change: .Size(.Larger) },
+    ])
+    pick(mut l, mut ui, smooth.core.i18n.tr("Clock"), "", [
+        Pick { label: smooth.core.i18n.tr("Automatic"), on: cfg.clock == .Auto, change: .Clock(.Auto) },
+        Pick { label: "24 h", on: cfg.clock == .H24, change: .Clock(.H24) },
+        Pick { label: "12 h", on: cfg.clock == .H12, change: .Clock(.H12) },
+    ])
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Week starts on Monday"), "", cfg.week_starts_monday, .WeekStartsMonday)
+    section(mut l, ui, "Windows")
+    switch(mut l, mut ui, smooth.core.i18n.tr("Start with Windows"), "", st.autostart, .Autostart(!st.autostart))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Replace the taskbar"), smooth.core.i18n.tr("The Windows taskbar hides while this runs"), cfg.replace_taskbar, .ReplaceTaskbar)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Step aside for games"), smooth.core.i18n.tr("Hides everything and lets go of the keyboard while a game is full screen"), st.cfg.games.step_aside, .StepAside)
+}
+
+priv fn look(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.look.clone()
+    section(mut l, ui, smooth.core.i18n.tr("Glass"))
+    pick(mut l, mut ui, smooth.core.i18n.tr("Theme"), "", [
+        Pick { label: smooth.core.i18n.tr("Dark"), on: cfg.theme == .Dark, change: .Theme(.Dark) },
+        Pick { label: smooth.core.i18n.tr("Light"), on: cfg.theme == .Light, change: .Theme(.Light) },
+        Pick { label: smooth.core.i18n.tr("Like Windows"), on: cfg.theme == .Auto, change: .Theme(.Auto) },
+    ])
+    pick(mut l, mut ui, smooth.core.i18n.tr("Background"), smooth.core.i18n.tr("Live blurs what is behind; wallpaper costs less"), [
+        Pick { label: smooth.core.i18n.tr("Live"), on: cfg.glass == .Live, change: .Glass(.Live) },
+        Pick { label: smooth.core.i18n.tr("Wallpaper"), on: cfg.glass == .Wallpaper, change: .Glass(.Wallpaper) },
+        Pick { label: smooth.core.i18n.tr("Solid"), on: cfg.glass == .Solid, change: .Glass(.Solid) },
+    ])
+    if row(mut l, ui, smooth.core.i18n.tr("Tint"), smooth.core.i18n.tr("How strongly the glass is coloured"), 230.0) is .Some(q) {
+        ui.slider(smooth.shapes.rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0), (cfg.tint - 0.3) / 0.65, .None, smooth.core.i18n.tr("Tint"), .Tint)
+    }
+    accent(mut l, mut ui, st)
+    field(mut l, mut ui, st, smooth.core.i18n.tr("Typeface"), smooth.core.i18n.tr("Name of an installed font; empty for the system one"), .Font, "Segoe UI")
+    section(mut l, ui, smooth.core.i18n.tr("Motion"))
+    pick(mut l, mut ui, smooth.core.i18n.tr("Character"), "", [
+        Pick { label: smooth.core.i18n.tr("Springy"), on: cfg.style == .Springy, change: .Style(.Springy) },
+        Pick { label: smooth.core.i18n.tr("Calm"), on: cfg.style == .Calm, change: .Style(.Calm) },
+    ])
+    pick(mut l, mut ui, smooth.core.i18n.tr("Speed"), "", [
+        Pick { label: smooth.core.i18n.tr("Relaxed"), on: cfg.speed == .Relaxed, change: .Speed(.Relaxed) },
+        Pick { label: smooth.core.i18n.tr("Normal"), on: cfg.speed == .Normal, change: .Speed(.Normal) },
+        Pick { label: smooth.core.i18n.tr("Snappy"), on: cfg.speed == .Snappy, change: .Speed(.Snappy) },
+    ])
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Scroll long titles"), "", cfg.marquee, .Marquee)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Colour from the album cover"), "", cfg.album_colour, .AlbumColour)
+    if !st.look.animations { note(mut l, ui, smooth.core.i18n.tr("Animation effects are switched off in Windows, so everything appears at once here too.")) }
+}
+priv fn accent(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let .Some(q) = row(mut l, ui, smooth.core.i18n.tr("Accent"), smooth.core.i18n.tr("Automatic follows the wallpaper"), 290.0) else { return }
+    let c = ui.c
+    let choices: [str; 9] = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"]
+    // From the right to the left.
+    for back in 0..choices.len() {
+        let hex = choices[choices.len() - 1 - back].clone()
+        let r = smooth.shapes.rect(q.right() - 31.0 * back.to_f32() - 28.0, q.cy() - 13.0, 26.0, 26.0)
+        let on = hex == st.cfg.look.accent
+        ui.p.circle(r.cx(), r.cy(), 10.0, smooth.shapes.Color.parse(hex) ?? st.accent)
+        if hex.is_empty() { ui.center("A", r, 11.0, 600, smooth.shapes.rgb(0x101014)) }
+        if on { ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text) }
+        ui.spot(r, if hex.is_empty() { smooth.core.i18n.tr("Automatic") } else { hex }, 13.0, .Set(.Accent(hex)))
+        let n = ui.last()
+        ui.out.spots[n].role = .Radio(on)
+    }
+}
+
+priv fn bar(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.bar.clone()
+    section(mut l, ui, smooth.core.i18n.tr("Position"))
+    pick(mut l, mut ui, smooth.core.i18n.tr("Place on the screen"), "", [
+        Pick { label: smooth.core.i18n.tr("Bottom"), on: cfg.edge == .Bottom, change: .Edge(.Bottom) },
+        Pick { label: smooth.core.i18n.tr("Top"), on: cfg.edge == .Top, change: .Edge(.Top) },
+    ])
+    toggle(mut l, mut ui, smooth.core.i18n.tr("On every screen"), "", cfg.all_screens, .AllScreens)
+    pick(mut l, mut ui, smooth.core.i18n.tr("Hide by itself"), smooth.core.i18n.tr("Touch the edge of the screen to bring it back"), [
+        Pick { label: smooth.core.i18n.tr("Never"), on: cfg.hide == .Never, change: .Hide(.Never) },
+        Pick { label: smooth.core.i18n.tr("When in the way"), on: cfg.hide == .Covered, change: .Hide(.Covered) },
+        Pick { label: smooth.core.i18n.tr("Always"), on: cfg.hide == .Always, change: .Hide(.Always) },
+    ])
+    match cfg.hide {
+        .Never => toggle(mut l, mut ui, smooth.core.i18n.tr("Keep space for the bar"), smooth.core.i18n.tr("Maximised windows end above it"), cfg.reserve_space, .ReserveSpace)
+        .Covered => note(mut l, ui, smooth.core.i18n.tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume."))
+        .Always => note(mut l, ui, smooth.core.i18n.tr("The pill still comes out for notifications, codes and the volume."))
+    }
+    section(mut l, ui, smooth.core.i18n.tr("Islands"))
+    note(mut l, ui, smooth.core.i18n.tr("Drag islands along the bar to arrange them."))
+    for i in smooth.core.config.ISLANDS {
+        if i.fixed() { continue }
+        let on = cfg.order.contains(i)
+        switch(mut l, mut ui, island_name(i), "", on, .Set(.Island(i, !on)))
+    }
+    section(mut l, ui, smooth.core.i18n.tr("Apps"))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Magnify icons"), "", cfg.magnify, .Magnify)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Show names while pointing"), "", cfg.labels, .Labels)
+    for id in cfg.hidden_apps { button(mut l, mut ui, st.app_name(id), smooth.core.i18n.tr("Hidden from the bar"), smooth.core.i18n.tr("Show again"), .Set(.ShowApp(id.clone()))) }
+}
+
+priv fn home(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.home.clone()
+    section(mut l, ui, smooth.core.i18n.tr("What the pill opens"))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Music"), "", cfg.media, .HomeMedia)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Timer and focus"), "", cfg.timer, .HomeTimer)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Stash"), smooth.core.i18n.tr("Remembers what you copied"), cfg.stash, .HomeStash)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("To do"), "", cfg.todo, .HomeTodo)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Notifications"), "", cfg.notifications, .HomeNotifications)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Calendar"), "", cfg.calendar, .HomeCalendar)
+    section(mut l, ui, smooth.core.i18n.tr("Focus"))
+    let lengths: Vec<Pick> = []
+    for m in [15i64, 25, 45, 60, 90] { lengths.push(Pick { label: "$m", on: cfg.focus_minutes == m, change: .FocusMinutes(m) }) }
+    pick(mut l, mut ui, smooth.core.i18n.tr("Length"), "", lengths)
+}
+
+priv fn search(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.search.clone()
+    section(mut l, ui, smooth.core.i18n.tr("Search"))
+    let engines: Vec<Pick> = []
+    for e in [smooth.core.config.Engine.Google, .DuckDuckGo, .Bing, .Brave] { engines.push(Pick { label: e.name(), on: cfg.engine == e, change: .Engine(e) }) }
+    pick(mut l, mut ui, smooth.core.i18n.tr("Search the web with"), "", engines)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Find files"), smooth.core.i18n.tr("Uses the index Windows already keeps"), cfg.files, .FindFiles)
+    section(mut l, ui, smooth.core.i18n.tr("Start"))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Show recent files"), "", cfg.recent, .Recent)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Show all apps"), smooth.core.i18n.tr("Without them only the pinned ones; search still finds everything"), cfg.all_apps, .AllApps)
+    section(mut l, ui, smooth.core.i18n.tr("Good to know"))
+    note(mut l, ui, smooth.core.i18n.tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."))
+}
+
+priv fn alerts(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.alerts.clone()
+    section(mut l, ui, smooth.core.i18n.tr("Notifications"))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Do not disturb"), smooth.core.i18n.tr("New ones wait quietly in the home panel"), cfg.do_not_disturb, .DoNotDisturb)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Show in the pill"), "", cfg.in_pill, .InPill)
+    let times: Vec<Pick> = []
+    for s in [4u32, 6, 10, 20] { times.push(Pick { label: "$s s", on: cfg.seconds == s, change: .Seconds(s) }) }
+    pick(mut l, mut ui, smooth.core.i18n.tr("For how long"), "", times)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Offer login codes"), smooth.core.i18n.tr("A code from a message is one click from the clipboard"), cfg.codes, .Codes)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Screenshots"), smooth.core.i18n.tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.shots, .Shots)
+    section(mut l, ui, "T3 Code")
+    pick(mut l, mut ui, smooth.core.i18n.tr("Agents"), smooth.core.i18n.tr(if st.found.t3 is .Some(_) { "The pill tells, a click opens the thread" } else { "T3 Code is not on this computer" }), [
+        Pick { label: smooth.core.i18n.tr("Off"), on: cfg.agents == .Off, change: .Agents(.Off) },
+        Pick { label: smooth.core.i18n.tr("When needed"), on: cfg.agents == .Needed, change: .Agents(.Needed) },
+        Pick { label: smooth.core.i18n.tr("Also when done"), on: cfg.agents == .All, change: .Agents(.All) },
+    ])
+    section(mut l, ui, smooth.core.i18n.tr("From other programs"))
+    for id in cfg.muted { button(mut l, mut ui, st.app_name(id), smooth.core.i18n.tr("Muted"), smooth.core.i18n.tr("Unmute"), .Set(.Unmute(id.clone()))) }
+    if st.notes_denied { button(mut l, mut ui, smooth.core.i18n.tr("Windows is not sharing notifications"), smooth.core.i18n.tr("Allow access in Windows settings"), smooth.core.i18n.tr("Open settings"), .Url("ms-settings:privacy-notifications")) }
+    button(mut l, mut ui, smooth.core.i18n.tr("Windows shows its own banners too"), smooth.core.i18n.tr("You can switch them off there"), smooth.core.i18n.tr("Open settings"), .Url("ms-settings:notifications"))
+}
+
+priv fn keys(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.general.clone()
+    section(mut l, ui, smooth.core.i18n.tr("Taken over from Windows"))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Windows key"), smooth.core.i18n.tr("Start, Win+1–9, Win+A, Win+B, Win+S"), cfg.win_key, .WinKey)
+    toggle(mut l, mut ui, "Alt+Tab", smooth.core.i18n.tr("Live window switcher; type to filter, Del closes"), cfg.alt_tab, .AltTab)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Volume keys"), smooth.core.i18n.tr("The pill shows the volume instead of the Windows bubble"), cfg.media_keys, .MediaKeys)
+    toggle(mut l, mut ui, "Win+V", smooth.core.i18n.tr(if st.cfg.feeds.clipboard { "What you copied, with pictures and a search" } else { "Needs “Remember what I copy”, under Privacy" }), cfg.clips_key, .ClipsKey)
+    section(mut l, ui, smooth.core.i18n.tr("All shortcuts"))
+    for (k, what) in [
+        ("Win", "Start and search"),
+        ("Win + 1…9", "Open or switch to an app on the bar"),
+        ("Win + Shift + 1…9", "New window of that app"),
+        ("Win + A", "Quick settings"),
+        ("Win + B", "Apps in the background"),
+        ("Win + V", "What you copied"),
+        ("Alt + Tab", "Switch windows"),
+        ("Ctrl + ↵", "Open a result as administrator"),
+        ("Esc", "Close"),
+    ] {
+        if row(mut l, ui, smooth.core.i18n.tr(what), "", 190.0) is .Some(q) {
+            let w = ui.p.measure(k, 12.5, 600) + 20.0
+            let r = smooth.shapes.rect(q.right() - w, q.cy() - 13.0, w, 26.0)
+            ui.p.fill(r, 8.0, ui.c.track)
+            ui.center(k, r, 12.5, 600, ui.c.dim)
+        }
+    }
+    note(mut l, ui, smooth.core.i18n.tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."))
+}
+
+priv fn accounts(n: u64) -> str needs { smooth.core.i18n.Lang } {
+    smooth.core.i18n.plural(n, "account with limits", "accounts with limits", "konto z limitami", "konta z limitami", "kont z limitami")
+}
+/// Limits from anywhere, in the format of `smooth.core.usage.own`.
+priv const EXAMPLE: str = "{\"name\": \"Budget\", \"windows\": [{\"label\": \"Tokens\", \"used\": 40, \"of\": 200, \"resets_at\": \"2027-02-01\", \"minutes\": 43200}]}"
+
+priv fn ai(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let cfg = st.cfg.ai.clone()
+    section(mut l, ui, smooth.core.i18n.tr("Where the numbers come from"))
+    if st.found.t3 is .Some(n) {
+        toggle(mut l, mut ui, "T3 Code", "${smooth.core.i18n.tr("Found:")} ${accounts(n)}", cfg.t3, .T3)
+    } else {
+        let _ = row(mut l, ui, "T3 Code", smooth.core.i18n.tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0)
+    }
+    if st.claude_ready {
+        let _ = row(mut l, ui, "Claude Code", smooth.core.i18n.tr("Connected: limits update while you use it"), 0.0)
+    } else {
+        button(mut l, mut ui, "Claude Code", smooth.core.i18n.tr("Reads your limits from its status line, never your account"), smooth.core.i18n.tr("Connect"), .ClaudeSetup)
+    }
+    toggle(mut l, mut ui, "Codex", smooth.core.i18n.tr("Reads what it writes down on this PC"), cfg.codex, .Codex)
+    for i in 0..cfg.sources.len() {
+        let s = cfg.sources[i].clone()
+        let name = if s.starts_with("https://") { short_url(s) } else { smooth.platform.util.file_stem(s) }
+        let sub = if i >= st.found.own.len() { "" } else if st.found.own[i] == 0 { smooth.core.i18n.tr("No limits in there") } else { accounts(st.found.own[i]) }
+        button(mut l, mut ui, name, sub, smooth.core.i18n.tr("Remove"), .Set(.NoSource(s)))
+    }
+    field(mut l, mut ui, st, smooth.core.i18n.tr("Something else"), smooth.core.i18n.tr("A JSON file or an https:// address"), .Limits, "C:\\…\\limits.json")
+    button(mut l, mut ui, smooth.core.i18n.tr("Example of such a file"), smooth.core.i18n.tr("Any program or script can write one"), smooth.core.i18n.tr("Copy"), .Copy(EXAMPLE))
+    if !st.accounts.is_empty() {
+        section(mut l, ui, smooth.core.i18n.tr("Accounts"))
+        let seats = smooth.core.usage.seats(cfg, st.accounts)
+        let now = smooth.shell.views.bar.utc()
+        for i in 0..st.accounts.len() {
+            let p = st.accounts[i].clone()
+            let used = if p.main(cfg.number, now) is .Some(w) { smooth.shell.views.bar.limit(cfg, w.used) } else { "" }
+            let sub = if p.maker == p.name { used } else { "${p.maker}, $used" }
+            let places: Vec<Pick> = []
+            for (name, seat) in [("On the bar", smooth.core.config.Seat.Bar), ("In the panel", .Panel), ("Hidden", .Hidden)] {
+                places.push(Pick { label: smooth.core.i18n.tr(name), on: seats[i] == seat, change: .Seat(p.id.clone(), seat) })
+            }
+            pick(mut l, mut ui, p.name, sub, places)
+        }
+    }
+    section(mut l, ui, smooth.core.i18n.tr("On the bar"))
+    pick(mut l, mut ui, smooth.core.i18n.tr("How much to show"), smooth.core.i18n.tr("A click always shows everything"), [
+        Pick { label: smooth.core.i18n.tr("Only rings"), on: cfg.detail == .Rings, change: .Detail(.Rings) },
+        Pick { label: smooth.core.i18n.tr("Numbers"), on: cfg.detail == .Numbers, change: .Detail(.Numbers) },
+        Pick { label: smooth.core.i18n.tr("Names too"), on: cfg.detail == .Names, change: .Detail(.Names) },
+    ])
+    pick(mut l, mut ui, smooth.core.i18n.tr("Numbers and rings show"), "", [
+        Pick { label: smooth.core.i18n.tr("What is left"), on: cfg.count == .Left, change: .Count(.Left) },
+        Pick { label: smooth.core.i18n.tr("What is used"), on: cfg.count == .Used, change: .Count(.Used) },
+    ])
+    pick(mut l, mut ui, smooth.core.i18n.tr("Which limit"), "", [
+        Pick { label: smooth.core.i18n.tr("The most used"), on: cfg.number == .Fullest, change: .Number(.Fullest) },
+        Pick { label: smooth.core.i18n.tr("Session"), on: cfg.number == .Session, change: .Number(.Session) },
+        Pick { label: smooth.core.i18n.tr("Week"), on: cfg.number == .Week, change: .Number(.Week) },
+    ])
+    let on = st.cfg.bar.order.contains(.Ai)
+    switch(mut l, mut ui, smooth.core.i18n.tr("Show this island"), "", on, .Set(.Island(.Ai, !on)))
+    section(mut l, ui, smooth.core.i18n.tr("Notifications"))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Tell me about my limits"), smooth.core.i18n.tr("When one is nearly used up, and when it is back"), cfg.warn, .Warn)
+}
+
+priv fn feeds(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    section(mut l, ui, smooth.core.i18n.tr("Weather"))
+    if st.cfg.weather.town is .Some(t) {
+        button(mut l, mut ui, t.name, t.area, smooth.core.i18n.tr("Remove"), .Set(.NoTown))
+    } else {
+        field(mut l, mut ui, st, smooth.core.i18n.tr("Town"), smooth.core.i18n.tr("Weather comes from Open-Meteo once you choose one"), .Town, smooth.core.i18n.tr("Search for a town"))
+        for i in 0..std.num.min(st.towns.len(), 6) { button(mut l, mut ui, st.towns[i].name, st.towns[i].area, smooth.core.i18n.tr("Choose"), .Town(st.towns[i].clone())) }
+    }
+    pick(mut l, mut ui, smooth.core.i18n.tr("Units"), "", [
+        Pick { label: "°C", on: st.cfg.weather.units == .Celsius, change: .Units(.Celsius) },
+        Pick { label: "°F", on: st.cfg.weather.units == .Fahrenheit, change: .Units(.Fahrenheit) },
+    ])
+    section(mut l, ui, smooth.core.i18n.tr("Calendars"))
+    for i in 0..st.cfg.feeds.calendars.len() {
+        button(mut l, mut ui, short_url(st.cfg.feeds.calendars[i]), smooth.core.i18n.tr("Refreshes every half hour"), smooth.core.i18n.tr("Remove"), .Set(.NoCalendar(i)))
+    }
+    field(mut l, mut ui, st, smooth.core.i18n.tr("Add a calendar"), smooth.core.i18n.tr("Private .ics address from Google, Outlook or Apple"), .Calendar, "https://…")
+    section(mut l, ui, smooth.core.i18n.tr("Accounts"))
+    field(mut l, mut ui, st, "GitHub", smooth.core.i18n.tr("Shows public contributions of this user"), .Github, smooth.core.i18n.tr("User name"))
+}
+
+priv fn privacy(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    section(mut l, ui, smooth.core.i18n.tr("What stays here"))
+    note(mut l, ui, smooth.core.i18n.tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."))
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Remember what I copy"), smooth.core.i18n.tr("Passwords from password managers are always skipped"), st.cfg.feeds.clipboard, .Clipboard)
+    section(mut l, ui, smooth.core.i18n.tr("What goes online"))
+    note(mut l, ui, smooth.core.i18n.tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."))
+    button(mut l, mut ui, smooth.core.i18n.tr("Your data"), "", smooth.core.i18n.tr("Open folder"), .Url(smooth.platform.util.backward(smooth.platform.util.data_dir())))
+}
+
+priv fn about(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    section(mut l, ui, APP)
+    version(mut l, mut ui, st)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Look for new versions"), smooth.core.i18n.tr("Asks GitHub a few times a day; nothing is installed by itself"), st.cfg.general.updates, .Updates)
+    note(mut l, ui, smooth.core.i18n.tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."))
+    button(mut l, mut ui, smooth.core.i18n.tr("Quit"), smooth.core.i18n.tr("The Windows taskbar comes back at once"), smooth.core.i18n.tr("Quit"), .Quit)
+}
+/// Which version this is, and what is known about newer ones.
+priv fn version(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let title = "${smooth.core.i18n.tr("Version")} ${smooth.core.release.OWN}"
+    if st.update.busy() {
+        let _ = row(mut l, ui, title, smooth.core.i18n.tr("Fetching the new version"), 0.0)
+        return
+    }
+    if st.update.newer() is .Some(r) {
+        return button(mut l, mut ui, title, smooth.core.i18n.tr("Smooth {} is here").replace("{}", "${r.version}"), smooth.core.i18n.tr("See what is new"), .Open(.Update))
+    }
+    match st.update.stage {
+        .Looking => { let _ = row(mut l, ui, title, smooth.core.i18n.tr("Looking for a new version…"), 0.0) }
+        .Failed(why) => button(mut l, mut ui, title, why, smooth.core.i18n.tr("Look again"), .LookForUpdate)
+        _ => {
+            let .Some(at) = st.update.looked else { return button(mut l, mut ui, title, "", smooth.core.i18n.tr("Look for a new one"), .LookForUpdate) }
+            let sub = "${smooth.core.i18n.tr("This is the newest version")} · ${smooth.core.i18n.tr("looked at")} ${st.clock(smooth.core.date.minutes(at))}"
+            button(mut l, mut ui, title, sub, smooth.core.i18n.tr("Look again"), .LookForUpdate)
+        }
+    }
+}
+
+/// The host of an address; what follows may be a secret.
+priv fn short_url(u: str) -> str {
+    let parts = u.split("//")
+    let host = (if parts.len() > 1 { parts[1] } else { u }).split("/")[0].clone()
+    "$host/…"
+}

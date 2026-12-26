@@ -1,0 +1,78 @@
+/// The threads of T3 Code, from the database it keeps on this computer. Nothing is written there.
+namespace smooth.platform.agents
+
+/// The folder of T3 Code.
+pub fn root() -> Option<str> needs { smooth.win.Os } {
+    if smooth.platform.util.env("T3CODE_HOME") is .Some(p) { return .Some(smooth.platform.util.forward(p)) }
+    let .Some(home) = smooth.platform.util.env("USERPROFILE") else { return .None }
+    .Some("${smooth.platform.util.forward(home)}/.t3")
+}
+priv fn database(root: str) -> str { "$root/userdata/statev2.sqlite" }
+
+/// Changes whenever something was written, and costs next to nothing to ask for: a size and a
+/// moment. `None` when T3 Code has not been used on this computer.
+pub fn stamp(root: str) -> Option<(u64, i64)> needs { std.sys.Fs } {
+    let db = database(root)
+    // New entries go to a second file first, which is not there while the program is closed.
+    let s = opened("$db-wal") catch { _ => opened(db) catch { _ => return .None } }
+    .Some(s)
+}
+/// The time in the folder lags behind, only an open file tells the real one.
+priv fn opened(path: str) -> (u64, i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.Fs.open(path, .Read)?
+    let s = try std.sys.Fs.stat_fd(f)
+    std.sys.Fs.close(move f)?
+    match s {
+        .Ok(s) => (s.len, s.modified.ns),
+        .Err(e) => fail e,
+    }
+}
+
+/// Only what has moved in the last days, and of a conversation nothing but its title.
+priv const THREADS: str = r"
+SELECT t.thread_id, t.title,
+  (SELECT p.title FROM projection_projects p WHERE p.project_id = t.project_id),
+  CASE json_extract(t.payload_json, '$.lineage.relationshipToParent')
+    WHEN 'subagent' THEN json_extract(t.payload_json, '$.lineage.parentThreadId') END,
+  r.run_id, r.status,
+  EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q WHERE q.thread_id = t.thread_id AND q.status = 'queued'),
+  (SELECT q.kind FROM orchestration_v2_projection_runtime_requests q
+    WHERE q.thread_id = t.thread_id AND q.status = 'pending' ORDER BY q.created_at DESC LIMIT 1),
+  (SELECT json_extract(p.payload_json, '$.pendingBackgroundTasks') FROM orchestration_v2_projection_provider_threads p
+    WHERE p.provider_thread_id = t.active_provider_thread_id)
+FROM orchestration_v2_projection_threads t
+LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
+  SELECT l.run_id FROM orchestration_v2_projection_runs l
+  WHERE l.thread_id = t.thread_id AND l.status <> 'queued' ORDER BY l.ordinal DESC LIMIT 1)
+WHERE t.updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ?1 || ' days')
+  AND t.archived_at IS NULL AND t.deleted_at IS NULL"
+
+/// `None` when there is no such database, or one of a version this does not understand.
+pub fn read(root: str) -> Option<Vec<smooth.core.agents.Row>> needs { smooth.win.Os } {
+    let .Some(db) = smooth.platform.sqlite.Db.open(database(root)) else { return .None }
+    let rows = db.rows(THREADS, 2)
+    db.close()
+    let .Some(rows) = rows else { return .None }
+    let out: Vec<smooth.core.agents.Row> = []
+    for v in rows {
+        if v.len() != 9 { return .None }
+        out.push(smooth.core.agents.Row {
+            id: v[0].clone()
+            title: v[1].clone()
+            project: v[2].clone()
+            parent: v[3].clone()
+            run: v[4].clone()
+            status: v[5].clone()
+            queued: v[6] == "1"
+            request: v[7].clone()
+            background: v[8].clone()
+        })
+    }
+    .Some(out)
+}
+
+/// The address that shows a thread in T3 Code.
+pub fn link(root: str, thread: str) -> Option<str> needs { std.sys.Fs } {
+    let env = std.sys.Fs.read_text("$root/userdata/environment-id") catch { _ => return .None }
+    .Some("t3code://threads/${smooth.core.search.encode(env.trim())}/${smooth.core.search.encode(thread)}")
+}

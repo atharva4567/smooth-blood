@@ -1,0 +1,134 @@
+/// Files and text dragged onto the bar from other programs.
+namespace smooth.shell.drop
+
+pub extern service Calls {
+    @c_symbol("smooth_drop_enter") fn enter_p() -> std.ffi.CFn<fn(u64, u64, u32, u64, std.ffi.MutPtr<u32>) -> i32>;
+    @c_symbol("smooth_drop_over") fn over_p() -> std.ffi.CFn<fn(u64, u32, u64, std.ffi.MutPtr<u32>) -> i32>;
+    @c_symbol("smooth_drop_leave") fn leave_p() -> std.ffi.CFn<fn(u64) -> i32>;
+    @c_symbol("smooth_drop_drop") fn drop_p() -> std.ffi.CFn<fn(u64, u64, u32, u64, std.ffi.MutPtr<u32>) -> i32>;
+}
+// Words of the object: what draws the dragged picture under the pointer, as Explorer does; the
+// window; whether there is anything we can keep in what is being dragged.
+priv const HELPER: u64 = 0
+priv const WINDOW: u64 = 1
+priv const GOOD: u64 = 2
+
+/// CF_HDROP and CF_UNICODETEXT
+priv const FILES: u16 = 15
+priv const TEXT: u16 = 13
+
+priv fn format(kind: u16) -> u64 needs { smooth.win.Os } {
+    let at = smooth.win.scratch(smooth.win.SIZEOF_FORMATETC.to_u64())
+    smooth.win.write(at, smooth.win.FORMATETC { cf_format: kind, dw_aspect: smooth.win.DVASPECT_CONTENT, lindex: -1, tymed: smooth.win.TYMED_HGLOBAL.to_u32() })
+    at
+}
+priv fn has(d: u64, kind: u16) -> bool needs { smooth.win.Os } {
+    let from = smooth.win.IDataObject { p: d }
+    from.query_get_data_raw(format(kind)) == 0
+}
+priv fn files(d: u64) -> Vec<str> needs { smooth.win.Os } {
+    let m = medium(d, FILES)
+    if m == 0 { return [] }
+    let v: Vec<str> = if smooth.win.read<u32>(m) == 1 { smooth.platform.clipboard.dropped(smooth.win.word(m, 1)) } else { [] }
+    smooth.win.release_stg_medium_raw(m)
+    v
+}
+priv fn text(d: u64) -> str needs { smooth.win.Os } {
+    let m = medium(d, TEXT)
+    if m == 0 { return "" }
+    let s: str = if smooth.win.read<u32>(m) == 1 { smooth.platform.clipboard.text_in(smooth.win.word(m, 1)) ?? "" } else { "" }
+    smooth.win.release_stg_medium_raw(m)
+    s
+}
+priv fn medium(d: u64, kind: u16) -> u64 needs { smooth.win.Os } {
+    let m = smooth.win.scratch(24)
+    let from = smooth.win.IDataObject { p: d }
+    if from.get_data_raw(format(kind), m) < 0 { 0 } else { m }
+}
+
+/// A point on the desktop, which comes in one number.
+priv fn point(pt: u64) -> smooth.win.POINT { smooth.win.POINT { x: pt.to_i32(), y: (pt >> 32).to_i32() } }
+priv fn here(this: u64, pt: u64) -> (i32, i32) needs { smooth.win.Os } {
+    let p = point(pt)
+    let _ = smooth.win.screen_to_client(smooth.win.data(this, WINDOW), mut p)
+    (p.x, p.y)
+}
+priv fn good(this: u64) -> bool needs { std.Unsafe } { smooth.win.data(this, GOOD) != 0 }
+/// Only ever a copy.
+priv fn effect(this: u64) -> u32 needs { std.Unsafe } { if good(this) { 1 } else { 0 } }
+
+@c_fn("smooth_drop_enter")
+pub fn on_enter(this: u64, d: u64, _keys: u32, pt: u64, out: std.ffi.MutPtr<u32>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let ok = !smooth.shell.take.ours() && d != 0 && (has(d, FILES) || has(d, TEXT))
+            smooth.win.set_data(this, GOOD, if ok { 1 } else { 0 })
+            out.write(effect(this))
+            let h = smooth.win.data(this, HELPER)
+            if h != 0 && d != 0 { smooth.win.IDropTargetHelper { p: h }.drag_enter(smooth.win.data(this, WINDOW), d, point(pt), effect(this)) catch { _ => () } }
+            if ok { smooth.shell.win.push(.Drag(smooth.win.data(this, WINDOW), .Some(here(this, pt)))) }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+@c_fn("smooth_drop_over")
+pub fn on_over(this: u64, _keys: u32, pt: u64, out: std.ffi.MutPtr<u32>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            out.write(effect(this))
+            let h = smooth.win.data(this, HELPER)
+            if h != 0 { smooth.win.IDropTargetHelper { p: h }.drag_over(point(pt), effect(this)) catch { _ => () } }
+            if good(this) { smooth.shell.win.push(.Drag(smooth.win.data(this, WINDOW), .Some(here(this, pt)))) }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+@c_fn("smooth_drop_leave")
+pub fn on_leave(this: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let h = smooth.win.data(this, HELPER)
+            if h != 0 { smooth.win.IDropTargetHelper { p: h }.drag_leave() catch { _ => () } }
+            if good(this) { smooth.shell.win.push(.Drag(smooth.win.data(this, WINDOW), .None)) }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+@c_fn("smooth_drop_drop")
+pub fn on_drop(this: u64, d: u64, _keys: u32, pt: u64, out: std.ffi.MutPtr<u32>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            out.write(effect(this))
+            if d != 0 && good(this) {
+                let h = smooth.win.data(this, HELPER)
+                if h != 0 {
+                    let p = smooth.win.scratch(8)
+                    smooth.win.set_word(p, 0, pt)
+                    let _ = smooth.win.IDropTargetHelper { p: h }.drop_raw(d, p, effect(this))
+                }
+                let f = files(d)
+                let win = smooth.win.data(this, WINDOW)
+                smooth.shell.win.push(if f.is_empty() { .Drop(win, false, text(d)) } else { .Drop(win, true, std.text.join(f, "\n")) })
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+
+/// The object Windows asks about things dragged over a window.
+pub fn target(win: u64) -> u64 needs { smooth.win.Os, Calls } {
+    let helper = smooth.win.own(smooth.win.co_create_instance(smooth.win.CLSID_DragDropHelper, 0, smooth.win.CLSCTX_INPROC_SERVER, smooth.win.IID_IDropTargetHelper) catch { _ => 0 })
+    let calls: Vec<u64> = [Calls.enter_p().raw(), Calls.over_p().raw(), Calls.leave_p().raw(), Calls.drop_p().raw()]
+    smooth.win.object([smooth.win.Face { iid: smooth.win.IID_IDropTarget, calls: move calls }], [helper, win, 0], 1)
+}
+/// Let things be dropped on a window.
+pub fn accept(win: u64) needs { smooth.win.Os, Calls } { smooth.win.register_drag_drop(win, target(win)) catch { _ => () } }
+pub fn refuse(win: u64) needs { smooth.win.Os } { smooth.win.revoke_drag_drop(win) catch { _ => () } }

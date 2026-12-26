@@ -1,0 +1,111 @@
+/// What the agents of T3 Code are doing, worked out from its own records.
+namespace smooth.core.agents
+
+/// One thread the way T3 Code keeps it. What does not apply is empty.
+@derive(Eq, Show, Default)
+pub struct Row {
+    pub id: str = ""
+    pub title: str = ""
+    pub project: str = ""
+    /// The thread that started this one to do a part of its work.
+    pub parent: str = ""
+    /// The last run that has begun, and how it is going.
+    pub run: str = ""
+    pub status: str = ""
+    /// Another message is waiting for its turn.
+    pub queued: bool = false
+    /// What kind of answer it asks for.
+    pub request: str = ""
+    /// Work that goes on after the run, as JSON.
+    pub background: str = ""
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Phase {
+    /// Stopped by the user, or never started.
+    Idle
+    Working
+    /// It has asked something.
+    Question
+    /// It wants to do something it may not do by itself.
+    Approval
+    Done
+    Failed
+}
+
+/// Nothing happens until the user does something.
+pub fn Phase.waits(p: Phase) -> bool { p is .Question | .Approval }
+
+pub fn Phase.wanted(p: Phase, by: smooth.core.config.Agents) -> bool {
+    match by {
+        .Off => false,
+        .Needed => p.waits() || p is .Failed,
+        .All => p.waits() || p is .Failed | .Done,
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Agent {
+    pub id: str
+    pub title: str
+    pub project: str
+    pub run: str
+    pub phase: Phase
+}
+
+/// The same rules T3 Code itself goes by.
+priv fn phase(r: Row) -> Phase {
+    if r.request == "user_input" { return .Question }
+    if !r.request.is_empty() && r.request != "auth_refresh" { return .Approval }
+    // A command left running does not keep a thread from being done, a helper does.
+    let more = r.queued
+    if smooth.core.json.parse(r.background) is .Some(tasks) && tasks.is_array() {
+        for i in 0..tasks.len() {
+            let .Some(t) = tasks.at_view(i) else { continue }
+            if smooth.core.json.is_true(t, "needsUserAction") { return .Question }
+            let kind = smooth.core.json.text(t, "kind")
+            if smooth.core.json.is_true(t, "awaited") || kind == "subagent" || kind == "background_task" { more = true }
+        }
+    }
+    match r.status {
+        "preparing" | "starting" | "running" | "waiting" => .Working,
+        "completed" => if more { .Working } else { .Done },
+        "failed" => .Failed,
+        _ => .Idle,
+    }
+}
+
+/// The threads the user has started. When a helper of one of them waits, the thread does.
+pub fn agents(rows: Vec<Row>) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    for r in rows {
+        if r.parent.is_empty() { out.push(Agent { id: r.id.clone(), title: r.title.trim(), project: r.project.clone(), run: r.run.clone(), phase: phase(r) }) }
+    }
+    for r in rows {
+        let asks = phase(r)
+        if r.parent.is_empty() || !asks.waits() { continue }
+        let top = r.id.clone()
+        let above = r.parent.clone()
+        // Helpers can have helpers. Not more often than there are rows, whatever is written there.
+        for _ in 0..rows.len() {
+            let .Some(i) = rows.find_index { p => p.id == above } else { break }
+            top = rows[i].id.clone()
+            above = rows[i].parent.clone()
+        }
+        if out.find_index({ a => a.id == top && a.phase is .Working }) is .Some(i) { out[i].phase = asks }
+    }
+    out
+}
+
+/// What the user may want to hear about since the last look. A thread seen for the first time is no news:
+/// it has only been renamed or opened again.
+pub fn news(was: Vec<Agent>, now: Vec<Agent>) -> Vec<Agent> {
+    now.filter { a =>
+        let before = was.find { b => b.id == a.id }
+        match a.phase {
+            .Idle | .Working => false,
+            .Question | .Approval => if before is .Some(b) { b.phase != a.phase } else { true },
+            .Done | .Failed => if before is .Some(b) { b.run != a.run || b.phase is .Working || b.phase.waits() } else { false },
+        }
+    }
+}

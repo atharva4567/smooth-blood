@@ -1,0 +1,62 @@
+namespace smooth.core.config
+
+test "round trip" {
+    let c = Config {}
+    c.repair()
+    c.bar.icons.insert("app", r"C:\x.png")
+    c.weather.town = .Some(smooth.core.feeds.Town { name: "Łódź", area: "PL", lat: 51.7, lon: 19.4 })
+    c.bar.pins = .Some(["a"])
+    c.look.glass = .Solid
+    c.ai.accounts.insert("cursor_work", .Hidden)
+    let again = Config.parse(c.text())
+    assert std.json.encode(again) == std.json.encode(c)
+    assert again.weather.town is .Some(t) && t.name == "Łódź"
+}
+
+test "the names in the file stay the same" {
+    let c = Config.parse("[bar]\norder = [\"screen-time\", \"pill\", \"apps\", \"status\"]\n[search]\nengine = \"duck-duck-go\"\n[general]\nclock = \"h24\"\n[weather.town]\nname = \"London\"\nregion = \"England\"\nlat = 51.5\nlon = -0.1\n")
+    assert c.bar.order[0] == Island.ScreenTime
+    assert c.search.engine == Engine.DuckDuckGo
+    assert c.general.clock == Clock.H24
+    assert c.weather.town is .Some(t) && t.area == "England"
+}
+
+test "an empty file means the defaults" {
+    let c = Config {}
+    c.repair()
+    assert std.json.encode(Config.parse("")) == std.json.encode(c)
+    assert std.json.encode(Config.parse("[look]\n[bar]\n[home]\n[alerts]\n")) == std.json.encode(c)
+}
+
+test "one bad value costs one value" {
+    let c = Config.parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n")
+    assert c.look.glass == Glass.Solid
+    assert c.look.tint == 0.62f32
+    assert c.general.name == "Ola"
+    assert c.general.size == Size.Normal
+    for i in [Island.Pill, Island.Apps, Island.Status] { assert c.bar.order.count({ x => x == i }) == 1 }
+    let plain = Config.parse("not toml [")
+    assert plain.general.replace_taskbar && plain.bar.order.len() == 7
+}
+
+test "limits count down unless told otherwise" {
+    assert Config.parse("").ai.shown(0.25) == 0.75f32
+    assert Config.parse("[ai]\ncount = \"used\"\n").ai.shown(0.25) == 0.25f32
+}
+
+test "a broken file is kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/kept")?
+        std.sys.write_text("/kept/smooth.toml", "[look\ntint = 0.5")?
+        let c = Config.load("/kept/smooth.toml")
+        assert c.look.tint == 0.62f32
+        assert std.sys.Fs.read_text("/kept/smooth.broken.toml")? == "[look\ntint = 0.5"
+    }
+}
+
+test "values are clamped" {
+    let c = Config.parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n")
+    assert c.look.tint == 0.95f32
+    assert c.look.accent == ""
+    assert c.alerts.seconds == 2
+}

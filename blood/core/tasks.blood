@@ -1,0 +1,121 @@
+/// Which app buttons the bar shows, and matching windows to apps.
+namespace smooth.core.tasks
+
+/// The app that is also the desktop.
+pub const EXPLORER: str = "Microsoft.Windows.Explorer"
+
+@derive(Eq)
+pub struct Task {
+    pub id: str
+    pub windows: Vec<u64>
+    pub pinned: bool
+}
+
+/// An open window and the app it belongs to.
+@derive(Eq)
+pub struct Open {
+    pub window: u64
+    pub id: str
+}
+
+/// An installed app and the program behind its shortcut.
+@derive(Eq)
+pub struct Installed {
+    pub id: str
+    pub exe: str
+}
+
+priv fn place(order: Vec<str>, id: str) -> Option<u64> {
+    for i in 0..order.len() {
+        if order[i] == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn is_open(windows: Vec<Open>, id: str) -> bool {
+    for w in windows {
+        if w.id == id { return true }
+    }
+    false
+}
+
+/// `order` is the user's arrangement and survives between calls; new apps go to its end. `windows`
+/// are front to back.
+pub fn arrange(mut order: Vec<str>, pins: Vec<str>, windows: Vec<Open>, hidden: Vec<str>) -> Vec<Task> {
+    let kept: Vec<str> = []
+    for id in order {
+        if (pins.contains(id) || is_open(windows, id)) && !kept.contains(id) { kept.push(id.clone()) }
+    }
+    for i in 0..pins.len() {
+        if kept.contains(pins[i]) { continue }
+        // After the pin before it, so that pins keep their order when nothing was moved.
+        let at: u64 = 0
+        let j = i
+        while j > 0 {
+            j -= 1
+            if place(kept, pins[j]) is .Some(x) {
+                at = x + 1
+                break
+            }
+        }
+        put(mut kept, at, pins[i])
+    }
+    // Older windows are at the back.
+    let k = windows.len()
+    while k > 0 {
+        k -= 1
+        if !kept.contains(windows[k].id) { kept.push(windows[k].id.clone()) }
+    }
+    order = kept
+    let out: Vec<Task> = []
+    for id in order {
+        if hidden.contains(id) { continue }
+        let own: Vec<u64> = []
+        for w in windows {
+            if w.id == id { own.push(w.window) }
+        }
+        out.push(Task { id: id.clone(), windows: own, pinned: pins.contains(id) })
+    }
+    out
+}
+
+priv fn put(mut v: Vec<str>, at: u64, id: str) {
+    v.push(id.clone())
+    let i = v.len() - 1
+    while i > at {
+        v.swap(i, i - 1)
+        i -= 1
+    }
+}
+
+/// `…\Name\app.exe` as folder (with its last stroke) and name, both in small letters.
+priv fn split(p: str) -> Option<(str, str)> {
+    let i = p.rfind("\\") catch { _ => return .None }
+    .Some((p[0..i + 1].lower(), p[i + 1..].lower()))
+}
+
+/// Finds the installed app a window belongs to.
+pub fn match_app(aumid: str, exe: str, apps: Vec<Installed>) -> Option<u64> {
+    if !aumid.is_empty() {
+        for i in 0..apps.len() {
+            if std.text.eq_ignore_ascii_case(apps[i].id, aumid) { return .Some(i) }
+        }
+    }
+    if exe.is_empty() { return .None }
+    // Folder windows do not say whose they are.
+    if exe.lower().ends_with("\\explorer.exe") {
+        for i in 0..apps.len() {
+            if std.text.eq_ignore_ascii_case(apps[i].id, EXPLORER) { return .Some(i) }
+        }
+    }
+    for i in 0..apps.len() {
+        if std.text.eq_ignore_ascii_case(apps[i].exe, exe) { return .Some(i) }
+    }
+    // Launchers that update themselves: `…\Name\Update.exe` or `…\Name\Name.exe` starts `…\Name\app-1.2\Name.exe`.
+    let .Some(own) = split(exe) else { return .None }
+    for i in 0..apps.len() {
+        let .Some(a) = split(apps[i].exe) else { continue }
+        if (a.1 == "update.exe" || a.1 == own.1) && own.0.starts_with(a.0) { return .Some(i) }
+    }
+    .None
+}

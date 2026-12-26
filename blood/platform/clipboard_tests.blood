@@ -1,0 +1,53 @@
+namespace smooth.platform.clipboard_tests
+
+test "transparent pictures lie on white" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            // Clear, half red (premultiplied), solid blue, above a row of black.
+            let p = smooth.platform.image.Pixels { w: 3, h: 2, bgra: [0, 0, 0, 0, 0, 0, 128, 128, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255] }
+            let want = smooth.platform.image.Pixels { w: 3, h: 2, bgra: [255, 255, 255, 255, 127, 127, 255, 255, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255] }
+            let b = smooth.platform.clipboard.as_dib(p)
+            assert b.len() == 40 + 24
+            let back = smooth.platform.clipboard.dib(b)
+            assert back is .Some(q) && q == want
+            // What claims to be bigger than it is, or makes no sense.
+            b.truncate(50)
+            assert smooth.platform.clipboard.dib(b) is .None
+            assert smooth.platform.clipboard.dib([1, 2, 3]) is .None
+            assert smooth.platform.clipboard.dib(std.Vec.zeroed_u8(100)) is .None
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "blocks of memory as other programs fill them" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let files: Vec<str> = [r"C:\a b\żółw.txt", r"D:\x"]
+            let g = smooth.platform.clipboard.global(smooth.platform.clipboard.as_drop(files))
+            assert g != 0
+            assert smooth.platform.clipboard.dropped(g) == files
+            let _ = smooth.win.global_free(g)
+            assert smooth.platform.clipboard.dropped(0).is_empty()
+
+            // Without a zero at the end, and with one in the middle.
+            let t = smooth.platform.clipboard.global(b"h\x00i\x00")
+            assert smooth.platform.clipboard.text_in(t) is .Some("hi")
+            let _ = smooth.win.global_free(t)
+            let t = smooth.platform.clipboard.global(b"h\x00\x00\x00i\x00")
+            assert smooth.platform.clipboard.text_in(t) is .Some("h")
+            let _ = smooth.win.global_free(t)
+            let t = smooth.platform.clipboard.global(b" \x00\n\x00")
+            assert smooth.platform.clipboard.text_in(t) is .None
+            let _ = smooth.win.global_free(t)
+            assert smooth.platform.clipboard.text_in(0) is .None
+
+            // Whatever is there right now stays there, and is nobody's business.
+            let _ = smooth.platform.clipboard.owner()
+            let _ = smooth.platform.clipboard.owner_program()
+            let _ = smooth.platform.clipboard.read(0)
+        }
+        smooth.win.pool_free(at)
+    } }
+}

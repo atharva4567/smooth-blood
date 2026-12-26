@@ -1,0 +1,74 @@
+/// Which programs are using the microphone or the camera right now.
+namespace smooth.platform.privacy
+
+/// Told on every change, as an `InUse`.
+pub const IN_USE: u32 = 140
+
+@derive(Eq, std.Json)
+pub struct InUse {
+    /// Program paths or app ids.
+    pub microphone: Vec<str>
+    pub camera: Vec<str>
+}
+priv const STORE: str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
+
+/// Started, and not stopped since.
+priv fn active(path: str) -> bool needs { smooth.win.Os } {
+    (time(path, "LastUsedTimeStart") ?? 0) > 0 && time(path, "LastUsedTimeStop") is .Some(0)
+}
+priv fn time(path: str, name: str) -> Option<u64> needs { smooth.win.Os } {
+    let .Some(b) = smooth.platform.util.reg_bytes(smooth.win.HKEY_CURRENT_USER, path, name) else { return .None }
+    if b.len() != 8 { return .None }
+    let v: u64 = 0
+    for i in 0u64..8 { v = v | b[i].to_u64() << i * 8 }
+    .Some(v)
+}
+/// `what` is a folder of the store: `microphone` or `webcam`.
+priv fn who(what: str) -> Vec<str> needs { smooth.win.Os } {
+    let user = smooth.win.HKEY_CURRENT_USER
+    let base = "$STORE\\$what"
+    let out: Vec<str> = []
+    for c in smooth.platform.util.reg_keys(user, base) { if c != "NonPackaged" && active("$base\\$c") { out.push(c.clone()) } }
+    let desktop = "$base\\NonPackaged"
+    for c in smooth.platform.util.reg_keys(user, desktop) { if active("$desktop\\$c") { out.push(c.replace("#", "\\")) } }
+    // Windows' own parts are not worth an alert.
+    out.retain { p => !p.lower().contains("\\windows\\system32\\") }
+    out
+}
+pub fn in_use() -> InUse needs { smooth.win.Os } { InUse { microphone: who("microphone"), camera: who("webcam") } }
+
+pub extern service Calls {
+    @c_symbol("smooth_privacy") fn worker_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+/// Reports now, if there is something to report, and on every change; sleeps in between.
+pub fn watch() needs { smooth.win.Mem, Calls } { smooth.win.spawn(Calls.worker_p().raw(), 0) }
+
+@c_fn("smooth_privacy")
+pub fn worker(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } { run() }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn run() needs { smooth.win.Os } {
+    let k: u64 = 0
+    if smooth.win.reg_open_key_ex_w(smooth.win.HKEY_CURRENT_USER, .Some(smooth.win.wide(STORE)), 0, smooth.win.KEY_NOTIFY | smooth.win.KEY_READ, mut k) != 0 { return }
+    let e = smooth.win.Base.event(0, 0, 0, 0)
+    if e != 0 {
+        let last = InUse { microphone: [], camera: [] }
+        // Asked for before looking, so that nothing gets lost in between.
+        while smooth.win.reg_notify_change_key_value(k, 1, smooth.win.REG_NOTIFY_CHANGE_NAME | smooth.win.REG_NOTIFY_CHANGE_LAST_SET, e, 1) == 0 {
+            let now = in_use()
+            if now != last {
+                smooth.win.tell(IN_USE, std.json.encode(now))
+                last = move now
+            }
+            smooth.win.Pool.drain(0)
+            if smooth.win.Base.wait_for(e, smooth.win.FOREVER) != 0 { break }
+        }
+        let _ = smooth.win.close_handle(e)
+    }
+    let _ = smooth.win.reg_close_key(k)
+}

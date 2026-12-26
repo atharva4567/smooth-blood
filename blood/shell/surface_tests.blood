@@ -1,0 +1,65 @@
+/// Surfaces on a real compositor, without a window: nothing of it is shown.
+namespace smooth.shell.surface_tests
+
+priv fn start() needs { smooth.win.Os, smooth.compose.Queue } {
+    smooth.win.ro_initialize(smooth.win.RO_INIT_SINGLETHREADED) catch { _ => () }
+    smooth.compose.queue_here() catch { _ => () }
+}
+priv fn state() -> smooth.shell.state.State {
+    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
+    smooth.shell.state.State.new(smooth.core.config.Config.default(), look, 1_790_000_000)
+}
+
+test "a surface lives through everything that can happen to it" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.compose.Calls, smooth.compose.Queue, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            start()
+            let gfx = smooth.compose.Gfx.new()?
+            let st = state()
+            for reduced in [false, true] {
+                let cx = smooth.shell.surface.Cx { gfx, motion: smooth.motion.Motion { style: .Springy, speed: .Normal, reduced }, ctx: smooth.shell.ui.Ctx { w: 1920.0, h: 1080.0, apps: 8, monitor: 1 }, scale: 1.5, lens: smooth.compose.Lens.new(gfx)? }
+                let style = smooth.compose.GlassStyle.new(gfx, .Solid, 1.5, 1.0)?
+                let r = smooth.shapes.rect(100.0, 100.0, 460.0, 700.0)
+                let list: Vec<smooth.shell.state.What> = [.Island(.Pill), .Home, .Quick(.Main), .Settings(.General), .Settings(.Look), .Tip("#ff0000"), .Tip("#00ff00"), .Tip("a word"), .Menu(.Bar), .Clips]
+                let s = smooth.shell.surface.Surface.new(cx, st, style, (1920.0, 1080.0), .Island(.Apps), r, (0.5, 1.0))?
+                for what in list {
+                    s.update(cx, st, what, r, 0, cx.motion.panel())?
+                    let order = s.page.order()
+                    for p in order {
+                        assert s.page.spot(p) is .Some(_)
+                        s.page.point(cx, st, .Some(p))?
+                        s.page.press(cx, st, p, .Some((20.0, 20.0)))?
+                        s.page.press(cx, st, p, .None)?
+                        s.page.focus_on(cx, st, what, .Some(p))?
+                        // What has the keyboard can be seen and hit.
+                        let place = s.page.place(p) ?? smooth.shapes.Rect {}
+                        if p is .Body(_) { assert s.page.in_view(place) }
+                    }
+                    let moved = s.page.scroll(cx, st, what, 100.0)?
+                    let _ = s.page.scroll(cx, st, what, -1.0e6)?
+                    let _ = s.page.scroll(cx, st, what, 1.0e6)?
+                    s.page.reveal(cx, st, what)?
+                    s.page.point(cx, st, .None)?
+                    s.page.focus_on(cx, st, what, .None)?
+                    s.page.emerge(cx, st, 50.0, 0)?
+                    s.page.turn(cx, true)?
+                    s.page.turn(cx, false)?
+                    s.page.levels([0.1, 0.2, 0.3, 0.4, 0.5], 1000)
+                    assert !(what is .Tip(_)) || !moved
+                    s.update(cx, st, what, smooth.shapes.rect(50.0, 60.0, 500.0, 600.0), smooth.shell.views.ALL, .None)?
+                    assert s.local(60.0, 70.0) == .Some((10.0, 10.0)) && s.local(10.0, 10.0) is .None
+                }
+                s.redo(cx, st, style)?
+                // Later everything on its way out is gone.
+                let late = smooth.win.now() + 60_000_000_000
+                let _ = s.tick(late)
+                assert s.tick(late + 1) is .None
+                s.drop()
+                style.drop()
+                cx.lens.drop()
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

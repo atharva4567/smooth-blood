@@ -1,0 +1,50 @@
+namespace smooth.shell.drop_tests
+
+test "what is dragged out can be dropped in" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.shell.win.Calls, smooth.shell.drop.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            // Dragging needs an apartment, and one that belongs to one thread.
+            assert smooth.win.ole_initialize_raw(0) >= 0
+            smooth.shell.win.register()?
+            let (show, h) = smooth.shell.win.pair(0, 0, 100, 100)?
+            let t = smooth.win.IDropTarget { p: smooth.shell.drop.target(h) }
+            while smooth.shell.win.next() is .Some(_) { }
+            let effect: u32 = 0
+            let at_last = smooth.win.scratch(8)
+            let point = smooth.win.POINTL { x: 12, y: 34 }
+
+            let text = smooth.shell.take.plain("zażółć")?
+            t.drag_enter(text, 1, point, mut effect)?
+            assert effect == 1
+            assert smooth.shell.win.next() is .Some(.Drag(w, .Some((12, 34)))) && w == h
+            t.drag_over(1, point, mut effect)?
+            assert smooth.shell.win.next() is .Some(.Drag(_, .Some((12, 34))))
+            let _ = t.drop_raw(text, 1, point, at_last)
+            assert smooth.shell.win.next() is .Some(.Drop(_, false, "zażółć"))
+
+            // Slashes the other way round are fine.
+            let files = smooth.shell.take.files(["C:/Windows/explorer.exe", "C:/Windows/notepad.exe"])?
+            t.drag_enter(files, 1, point, mut effect)?
+            t.drag_leave()?
+            assert smooth.shell.win.next() is .Some(.Drag(_, .Some(_)))
+            assert smooth.shell.win.next() is .Some(.Drag(_, .None))
+            t.drag_enter(files, 1, point, mut effect)?
+            let _ = smooth.shell.win.next()
+            let _ = t.drop_raw(files, 1, point, at_last)
+            assert smooth.shell.win.next() is .Some(.Drop(_, true, "C:\\Windows\\explorer.exe\nC:\\Windows\\notepad.exe"))
+            assert (smooth.shell.take.files(["C:/no such file at all"]) catch { _ => 0 }) == 0
+            smooth.shell.win.destroy(h)
+            smooth.shell.win.destroy(show)
+            smooth.win.Pool.drain(0)
+            smooth.win.ole_uninitialize()
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "the button decides when a drag ends" {
+    assert smooth.shell.take.on_ask(0, 0, 1) == 0
+    assert smooth.shell.take.on_ask(0, 0, 0) == 0x0004_0100
+    assert smooth.shell.take.on_ask(0, 1, 1) == 0x0004_0101
+    assert smooth.shell.take.on_ask(0, 0, 3) == 0x0004_0101
+}

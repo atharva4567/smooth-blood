@@ -1,0 +1,99 @@
+/// Where the islands go: side by side, the whole row in the middle of the screen.
+namespace smooth.core.layout
+
+@derive(Copy, Eq)
+pub struct Item<K> {
+    pub kind: K
+    pub w: f32
+}
+
+@derive(Copy, Eq)
+pub struct Placed<K> {
+    pub kind: K
+    pub x: f32
+    pub w: f32
+}
+
+/// A row of islands, centred as a whole.
+pub fn row<K: std.Copy>(items: [Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
+    let total: f32 = 0.0
+    for i in items { total += i.w + gap }
+    let x = ((width - (total - gap)) / 2.0).round()
+    let out: Vec<Placed<K>> = []
+    for i in items {
+        out.push(Placed { kind: i.kind, x, w: i.w })
+        x += i.w + gap
+    }
+    out
+}
+
+/// One island of a row takes a different width and the others make room for it. `hold` says which
+/// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
+pub fn grow<K: std.Copy + std.Eq>(row: [Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let at: u64 = 0
+    while at < row.len() && !(row[at].kind == who) { at += 1 }
+    let out: Vec<Placed<K>> = []
+    if at == row.len() {
+        for p in row { out.push(p.clone()) }
+        return out
+    }
+    let old = row[at]
+    let last = (width - margin - w).max(margin)
+    let new: Placed<K> = Placed<K> { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old }
+    // To the left, from the one that grows outwards; turned around afterwards.
+    let x = new.x
+    let i = at
+    while i > 0 {
+        i -= 1
+        x -= gap + row[i].w
+        if x < margin { break }
+        out.push(Placed<K> { x, ..row[i] })
+    }
+    out.reverse()
+    out.push(new)
+    x = new.x + new.w + gap
+    for j in (at + 1)..row.len() {
+        if x + row[j].w > width - margin { break }
+        out.push(Placed<K> { x, ..row[j] })
+        x += row[j].w + gap
+    }
+    out
+}
+
+/// How many apps fit. With overflow one slot goes to the "more" button.
+pub fn fit_apps(count: u64, slot: f32, pad: f32, room: f32) -> u64 {
+    let slots = ((room - pad) / slot).floor().max(1.0).to_u64()
+    if count <= slots { count } else { slots - 1 }
+}
+
+/// Where a dragged thing belongs, given the centres of all things in order (its own included).
+/// A neighbour gives way only once the pointer passes its centre.
+pub fn drop_index(centres: [f32], origin: u64, x: f32) -> u64 {
+    let i = origin
+    while i + 1 < centres.len() && x > centres[i + 1] { i += 1 }
+    while i > 0 && x < centres[i - 1] { i -= 1 }
+    i
+}
+
+pub fn move_item<T>(mut v: Vec<T>, origin: u64, to: u64) {
+    if origin >= v.len() || to >= v.len() { return }
+    let i = origin
+    while i < to {
+        v.swap(i, i + 1)
+        i += 1
+    }
+    while i > to {
+        v.swap(i, i - 1)
+        i -= 1
+    }
+}
+
+/// Where a window of that size goes when it is dropped at a point: around it, but never over the
+/// edges of `work`, and no larger than that.
+pub fn land(size: (f32, f32), at: (f32, f32), work: smooth.shapes.Rect) -> smooth.shapes.Rect {
+    let w = size.0.min(work.w)
+    let h = size.1.min(work.h)
+    smooth.shapes.rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
+}
+
+priv fn within(v: f32, a: f32, b: f32) -> f32 { v.clamp(a, b.max(a)).round() }

@@ -1,0 +1,175 @@
+namespace smooth.platform.media
+
+priv fn track() -> Track {
+    Track { app: "player", title: "żółw", artist: "a \"b\"", cover: 3, playing: true, position: 10.0, duration: 100.0, at: 5_000_000_000, can_next: true, can_prev: false, can_seek: true, sources: 2 }
+}
+
+test "a position moves on while it plays" {
+    let t = track()
+    assert t.position_at(5_000_000_000) == 10.0
+    assert t.position_at(7_500_000_000) == 12.5
+    // Not past the end, and not back in time.
+    assert t.position_at(500_000_000_000) == 100.0
+    assert t.position_at(0) == 10.0
+    t.duration = 0.0
+    assert t.position_at(505_000_000_000) == 510.0
+    t.playing = false
+    assert t.position_at(505_000_000_000) == 10.0
+}
+
+test "what counts as a change" {
+    let now: u64 = 20_000_000_000
+    let a = track()
+    let b = track()
+    // Read later, but at the same place in the song.
+    b.at = 9_000_000_000
+    b.position = 14.2
+    assert a.same(b, now)
+    b.position = 40.0
+    assert !a.same(b, now)
+    b = track()
+    b.cover = 4
+    assert !a.same(b, now)
+    b = track()
+    b.playing = false
+    assert !a.same(b, now)
+}
+
+test "how old a position is" {
+    assert age(true, 1_700_000_000.0, 1_700_000_005.0) == 5.0
+    assert age(false, 1_700_000_000.0, 1_700_000_005.0) == 0.0
+    // Never said, in the future, and long forgotten.
+    assert age(true, unix(0), 1_700_000_005.0) == 0.0
+    assert age(true, 1_700_000_009.0, 1_700_000_005.0) == 0.0
+    assert age(true, 1_600_000_000.0, 1_700_000_005.0) == 21600.0
+}
+
+test "the next player" {
+    let names: Vec<str> = ["a", "b", "c"]
+    assert following(names, .Some("a")) == "b"
+    assert following(names, .Some("c")) == "a"
+    assert following(names, .Some("gone")) == "b"
+    assert following(names, .None) == "b"
+}
+
+test "commands survive the way to the worker" {
+    let all: Vec<Cmd> = [.Sessions, .Changed, .Song, .Toggle, .Next, .Prev, .Seek(12.25), .Other]
+    for c in all {
+        let back: Cmd = std.json.decode(std.json.encode(c))?
+        assert back == c
+    }
+}
+
+priv fn dot(v: u8) -> smooth.platform.image.Pixels { smooth.platform.image.Pixels { w: 1, h: 1, bgra: [v, 2, 3, 255] } }
+test "the same picture keeps its number" {
+    let song = Song {}
+    let ids: u64 = 0
+    renew(mut song, mut ids, "a", "b", .Some(dot(1)))
+    assert song.id == 1
+    renew(mut song, mut ids, "a", "b", .Some(dot(1)))
+    assert song.id == 1
+    renew(mut song, mut ids, "a", "b", .Some(dot(9)))
+    assert song.id == 2
+    renew(mut song, mut ids, "next", "b", .None)
+    assert song.id == 0 && song.title == "next"
+    renew(mut song, mut ids, "next", "b", .Some(dot(9)))
+    assert song.id == 3
+}
+
+test "a track and its picture reach the other end" {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        let p = Player.new()
+        p.take(std.json.encode(Told { track: .Some(track()), picture: send(dot(7)) }))
+        let .Some(t) = p.track else { assert false; return }
+        assert t.title == "żółw" && t.artist == "a \"b\"" && t.at == 5_000_000_000 && t.position == 10.0
+        assert p.cover_id == t.cover
+        assert p.cover is .Some(c) && c == dot(7)
+        // Later ones come without it.
+        p.take(std.json.encode(Told { track: .None, picture: 0 }))
+        assert p.track is .None && p.cover_id == 3
+        p.take(std.json.encode(Told { track: .Some(track()), picture: 0 }))
+        assert p.track is .Some(_) && p.cover is .Some(_)
+        p.take("nonsense")
+        assert p.track is .Some(_)
+    } }
+}
+
+/// A bitmap file, all of one colour.
+priv fn bmp(w: u32, h: u32, b: u8, g: u8, r: u8) -> Vec<u8> {
+    let size = w * h * 4
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("BM")
+    for v in [54 + size, 0, 54, 40, w, h] { out.push_u32_le(v) }
+    out.push_u16_le(1)
+    out.push_u16_le(32)
+    for v in [0u32, size, 0, 0, 0, 0] { out.push_u32_le(v) }
+    for _ in 0..w * h { for v in [b, g, r, 0] { out.push_byte(v) } }
+    std.bytes.Bytes.into_vec(move out)
+}
+test "a cover out of a stream" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            // A stream in memory, filled the way an app fills it.
+            let file = bmp(800, 200, 10, 20, 30)
+            let s = smooth.win.IRandomAccessStream.of(smooth.win.activate("Windows.Storage.Streams.InMemoryRandomAccessStream")?)?
+            let w = smooth.win.IDataWriterFactory.statics("Windows.Storage.Streams.DataWriter")?.create_data_writer(s.get_output_stream_at(0)?.p)?
+            w.write_bytes(file.len().to_u32(), file)?
+            smooth.win.wait(w.store_async()?, 5000)?
+            let r = smooth.win.IRandomAccessStreamReferenceStatics.statics("Windows.Storage.Streams.RandomAccessStreamReference")?.create_from_stream(s.p)?
+            let p = cover(r)?
+            assert p.w == 400 && p.h == 100 && p.bgra.len() == 400 * 100 * 4
+            assert p.bgra[0] == 10 && p.bgra[1] == 20 && p.bgra[2] == 30 && p.bgra[3] == 255
+
+            let nothing: [u8; 4] = [1, 2, 3, 4]
+            assert (try decode(nothing, 400)) is .Err(_)
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+extern service Probe {
+    @indirect fn invoke(fp: u64, this: u64, sender: u64, args: u64) -> i32;
+}
+// Presses no buttons. When an app offers something to play, what it says is read as well.
+test "what this computer plays, untouched" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls, Probe } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            let me = Sender { q: smooth.win.Queue.new() }
+            let d = telling(me, smooth.win.IID_TypedEventHandler_GlobalSystemMediaTransportControlsSessionManager_SessionsChangedEventArgs, SONG)
+            assert Probe.invoke(smooth.win.slot(d, 3), d, 0, 0) == 0
+            assert me.q.next() is .Some((1, "\"Song\""))
+
+            let m = manager()?
+            let token = m.sessions_changed(d)?
+            m.remove_sessions_changed(token)?
+            let all = sessions(m)?
+            for s in all {
+                assert one(s.p, s.p)
+                let w = follow(s, me)?
+                let song = Song {}
+                let ids: u64 = 0
+                learn(s, mut song, mut ids)?
+                let t = read(s, song, all.len())?
+                assert t.position >= 0.0 && t.duration >= 0.0 && t.sources == all.len()
+                w.drop()
+            }
+
+            // The worker says something only when there is something with a title.
+            let tx = start()
+            if smooth.win.main_queue().wait(3000) is .Some((kind, text)) {
+                assert kind == TRACK
+                let p = Player.new()
+                p.take(text)
+                let .Some(t) = p.track else { assert false; return }
+                assert !t.title.is_empty()
+                assert t.cover == 0 || p.cover_id == t.cover && p.cover is .Some(_)
+            }
+            tx.end()
+        }
+        smooth.win.pool_free(at)
+    } }
+}

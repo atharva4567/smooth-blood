@@ -1,0 +1,54 @@
+namespace smooth.shell.win_tests
+
+test "a window writes down what it hears" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.shell.win.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.shell.win.register()?
+            let (show, h) = smooth.shell.win.pair(0, 0, 100, 100)?
+            while smooth.shell.win.next() is .Some(_) { }
+            let send = smooth.win.WM_MOUSEMOVE
+            // Points left of and above the window are negative.
+            let _ = smooth.win.Win.send_message_w(h, send, 0, 0xfffb_0003)
+            let _ = smooth.win.Win.send_message_w(h, send, 0, 0x0005_fffe)
+            assert smooth.shell.win.next() is .Some(.Move(w, -2, 5)) && w == h
+            assert smooth.shell.win.next() is .None
+            let _ = smooth.win.Win.send_message_w(h, 0x0201, 0, 0x0007_0006)
+            let _ = smooth.win.Win.send_message_w(h, 0x0205, 0, 0x0007_0006)
+            assert smooth.shell.win.next() is .Some(.Press(_, .Left, 6, 7))
+            assert smooth.shell.win.next() is .Some(.Release(_, .Right, 6, 7))
+            // One turn of the wheel towards the user.
+            let _ = smooth.win.Win.send_message_w(h, 0x020A, 0xff88_0000, 0)
+            assert smooth.shell.win.next() is .Some(.Wheel(_, -120, _, _))
+            // A character in two halves.
+            let _ = smooth.win.Win.send_message_w(h, 0x0102, 0xD83D, 0)
+            let _ = smooth.win.Win.send_message_w(h, 0x0102, 0xDE00, 0)
+            let _ = smooth.win.Win.send_message_w(h, 0x0102, 0x17C, 0)
+            assert smooth.shell.win.next() is .Some(.Char(0x1F600))
+            assert smooth.shell.win.next() is .Some(.Char(0x17C))
+            assert smooth.win.Win.send_message_w(h, 0x0021, 0, 0) == 3
+            assert smooth.win.Win.send_message_w(h, 0x0010, 0, 0) == 0
+            assert smooth.shell.win.next() is .None
+            smooth.shell.win.clickable(h, [(0, 0, 10, 10, 3), (20, 0, 30, 10, 3)])
+            // Our own texts survive the way.
+            smooth.shell.win.push(.Drop(h, true, "C:\\a\nC:\\ż"))
+            smooth.shell.win.push(.Ask(h, 7, 3, 0.25, "x"))
+            smooth.shell.win.push(.Drag(h, .Some((-4, 9))))
+            assert smooth.shell.win.next() is .Some(.Drop(_, true, "C:\\a\nC:\\ż"))
+            let .Some(.Ask(_, place, what, value, text)) = smooth.shell.win.next() else { fail smooth.win.Hr { code: -1 } }
+            assert place == 7 && what == 3 && value == 0.25 && text == "x"
+            assert smooth.shell.win.next() is .Some(.Drag(_, .Some((-4, 9))))
+            // More than there is room for is not fatal.
+            for i in 0u32..3000 { smooth.shell.win.push(.Char(i)) }
+            let n: u32 = 0
+            while smooth.shell.win.next() is .Some(.Char(c)) {
+                assert c == n
+                n += 1
+            }
+            assert n == 1024
+            smooth.shell.win.destroy(h)
+            smooth.shell.win.destroy(show)
+        }
+        smooth.win.pool_free(at)
+    } }
+}

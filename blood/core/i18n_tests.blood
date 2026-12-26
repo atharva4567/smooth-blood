@@ -1,0 +1,35 @@
+namespace smooth.core.i18n
+
+priv fn files(n: u64) -> str needs { Lang } { plural(n, "file", "files", "plik", "pliki", "plików") }
+
+test "plurals and dates in English" {
+    provide { English } {
+        assert files(1) == "1 file"
+        assert files(2) == "2 files"
+        assert long_date(smooth.core.date.Date.new(2026, 12, 24)) == "Thursday, December 24"
+        assert tr("Copied") == "Copied"
+        assert weekday_short(3) == "Thu"
+    }
+}
+
+test "plurals and dates in Polish" {
+    provide { Polish } {
+        let all = ""
+        for d in 0u64..7 { all.push(capital(weekday(d))) }
+        assert all == "PoniedziałekWtorekŚrodaCzwartekPiątekSobotaNiedziela"
+        assert files(1) == "1 plik"
+        assert files(3) == "3 pliki"
+        assert files(5) == "5 plików"
+        assert files(12) == "12 plików"
+        assert files(22) == "22 pliki"
+        assert long_date(smooth.core.date.Date.new(2026, 12, 24)) == "czwartek, 24 grudnia"
+        assert tr("Copied") == "Skopiowano"
+        assert tr("no such words") == "no such words"
+    }
+}
+
+test "the language can change" {
+    for on in [false, true] {
+        provide { Chosen(on) } { assert month(5) == (if on { "Maj" } else { "May" }) }
+    }
+}

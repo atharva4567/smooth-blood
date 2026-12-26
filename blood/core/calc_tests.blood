@@ -1,0 +1,28 @@
+namespace smooth.core.calc
+
+priv fn shown(s: str) -> str {
+    match eval(s) {
+        .Some(v) => show(v),
+        .None => "nothing",
+    }
+}
+
+test "works" {
+    assert shown("2*(3+4)") == "14"
+    assert shown("2+3*4-1") == "13"
+    assert shown("-2^2") == "-4"
+    assert shown("15% of 80") == "12"
+    assert shown("1,5 * 2") == "3"
+    assert shown("0.1+0.2") == "0.3"
+    assert shown("sqrt(2)*10") == "14.1421356237"
+    assert shown("2(3)") == "6"
+    assert shown("2^3^2") == "512"
+}
+
+test "leaves what is not a calculation" {
+    for bad in ["42", "disc", "3+", "1/0", "c++", "2026-", "x64"] {
+        assert shown(bad) == "nothing"
+    }
+    assert shown("(".repeat(100_000)) == "nothing"
+    assert shown("2^".repeat(100_000)) == "nothing"
+}

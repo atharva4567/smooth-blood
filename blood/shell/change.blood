@@ -1,0 +1,120 @@
+/// The changes to the settings that a click can make.
+namespace smooth.shell.change
+
+/// Settings that are either on or off.
+@derive(Copy, Eq)
+pub enum Switch {
+    WeekStartsMonday, ReplaceTaskbar, WinKey, AltTab, MediaKeys, ClipsKey, Updates, StepAside
+    Marquee, AlbumColour
+    AllScreens, ReserveSpace, Magnify, Labels
+    HomeMedia, HomeTimer, HomeStash, HomeTodo, HomeNotifications, HomeCalendar
+    FindFiles, Recent, AllApps
+    DoNotDisturb, InPill, Codes, Shots
+    T3, Codex, Warn, Clipboard
+}
+@derive(Eq)
+pub enum Change {
+    /// The other way round.
+    Flip(Switch),
+    Language(smooth.core.config.Lang),
+    Size(smooth.core.config.Size),
+    Clock(smooth.core.config.Clock),
+    Theme(smooth.core.config.Theme),
+    Glass(smooth.core.config.Glass),
+    Style(smooth.core.config.MotionStyle),
+    Speed(smooth.core.config.MotionSpeed),
+    Accent(str),
+    Edge(smooth.core.config.Edge),
+    Hide(smooth.core.config.Hide),
+    /// Shows an island at the end of the bar, or takes it away.
+    Island(smooth.core.config.Island, bool),
+    ShowApp(str),
+    FocusMinutes(i64),
+    Engine(smooth.core.config.Engine),
+    Seconds(u32),
+    Agents(smooth.core.config.Agents),
+    Unmute(str),
+    Seat(str, smooth.core.config.Seat),
+    Detail(smooth.core.config.Detail),
+    Count(smooth.core.config.Count),
+    Number(smooth.core.config.Number),
+    NoSource(str),
+    NoTown,
+    Units(smooth.core.config.Units),
+    NoCalendar(u64),
+    /// Both the Windows key and Alt+Tab.
+    Keys(bool),
+}
+
+priv fn flip(mut c: smooth.core.config.Config, s: Switch) {
+    match s {
+        .WeekStartsMonday => { c.general.week_starts_monday = !c.general.week_starts_monday }
+        .ReplaceTaskbar => { c.general.replace_taskbar = !c.general.replace_taskbar }
+        .WinKey => { c.general.win_key = !c.general.win_key }
+        .AltTab => { c.general.alt_tab = !c.general.alt_tab }
+        .MediaKeys => { c.general.media_keys = !c.general.media_keys }
+        .ClipsKey => { c.general.clips_key = !c.general.clips_key }
+        .Updates => { c.general.updates = !c.general.updates }
+        .StepAside => { c.games.step_aside = !c.games.step_aside }
+        .Marquee => { c.look.marquee = !c.look.marquee }
+        .AlbumColour => { c.look.album_colour = !c.look.album_colour }
+        .AllScreens => { c.bar.all_screens = !c.bar.all_screens }
+        .ReserveSpace => { c.bar.reserve_space = !c.bar.reserve_space }
+        .Magnify => { c.bar.magnify = !c.bar.magnify }
+        .Labels => { c.bar.labels = !c.bar.labels }
+        .HomeMedia => { c.home.media = !c.home.media }
+        .HomeTimer => { c.home.timer = !c.home.timer }
+        .HomeStash => { c.home.stash = !c.home.stash }
+        .HomeTodo => { c.home.todo = !c.home.todo }
+        .HomeNotifications => { c.home.notifications = !c.home.notifications }
+        .HomeCalendar => { c.home.calendar = !c.home.calendar }
+        .FindFiles => { c.search.files = !c.search.files }
+        .Recent => { c.search.recent = !c.search.recent }
+        .AllApps => { c.search.all_apps = !c.search.all_apps }
+        .DoNotDisturb => { c.alerts.do_not_disturb = !c.alerts.do_not_disturb }
+        .InPill => { c.alerts.in_pill = !c.alerts.in_pill }
+        .Codes => { c.alerts.codes = !c.alerts.codes }
+        .Shots => { c.alerts.shots = !c.alerts.shots }
+        .T3 => { c.ai.t3 = !c.ai.t3 }
+        .Codex => { c.ai.codex = !c.ai.codex }
+        .Warn => { c.ai.warn = !c.ai.warn }
+        .Clipboard => { c.feeds.clipboard = !c.feeds.clipboard }
+    }
+}
+pub fn apply(mut c: smooth.core.config.Config, change: Change) {
+    match change {
+        .Flip(s) => flip(mut c, s)
+        .Language(v) => { c.general.language = v }
+        .Size(v) => { c.general.size = v }
+        .Clock(v) => { c.general.clock = v }
+        .Theme(v) => { c.look.theme = v }
+        .Glass(v) => { c.look.glass = v }
+        .Style(v) => { c.look.style = v }
+        .Speed(v) => { c.look.speed = v }
+        .Accent(v) => { c.look.accent = v.clone() }
+        .Edge(v) => { c.bar.edge = v }
+        .Hide(v) => { c.bar.hide = v }
+        .Island(i, on) => {
+            c.bar.order.retain { x => x != i }
+            if on { c.bar.order.push(i) }
+        }
+        .ShowApp(id) => c.bar.hidden_apps.retain { x => x != id }
+        .FocusMinutes(v) => { c.home.focus_minutes = v }
+        .Engine(v) => { c.search.engine = v }
+        .Seconds(v) => { c.alerts.seconds = v }
+        .Agents(v) => { c.alerts.agents = v }
+        .Unmute(id) => c.alerts.muted.retain { x => x != id }
+        .Seat(id, v) => { let _ = c.ai.accounts.insert(id.clone(), v) }
+        .Detail(v) => { c.ai.detail = v }
+        .Count(v) => { c.ai.count = v }
+        .Number(v) => { c.ai.number = v }
+        .NoSource(s) => c.ai.sources.retain { x => x != s }
+        .NoTown => { c.weather.town = .None }
+        .Units(v) => { c.weather.units = v }
+        .NoCalendar(i) => { if i < c.feeds.calendars.len() { let _ = c.feeds.calendars.try_remove(i) } }
+        .Keys(on) => {
+            c.general.win_key = on
+            c.general.alt_tab = on
+        }
+    }
+}

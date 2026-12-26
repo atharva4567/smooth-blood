@@ -1,0 +1,420 @@
+/// Installed apps, their icons, and what is pinned to the Windows taskbar.
+namespace smooth.platform.apps
+
+@derive(Eq, Show, std.Json)
+pub struct App {
+    /// The name Windows knows it by, valid under `shell:AppsFolder`; a `steam:` link for games.
+    pub id: str = ""
+    pub name: str = ""
+    /// The program behind the shortcut, if there is one.
+    pub target: str = ""
+    /// The folder of a package or a game.
+    pub place: str = ""
+    pub remove: smooth.core.removal.Remove = .No
+}
+
+priv fn prop(i: smooth.win.IShellItem2, k: smooth.win.PROPERTYKEY) -> str needs { smooth.win.Os } {
+    smooth.platform.util.take(i.get_string(k) catch { _ => return "" })
+}
+
+/// Known to Windows by these names, but not to the bindings.
+priv const PACKAGE: smooth.win.Guid = smooth.win.Guid { a: 0x9F4C2855, b: 0x9F79, c: 0x4B39, d: 0xF3D5E12D_D4E1D0A8 }
+priv const PACKAGE_PLACE: smooth.win.PROPERTYKEY = smooth.win.PROPERTYKEY { fmtid: PACKAGE, pid: 15 }
+priv const PACKAGE_NAME: smooth.win.PROPERTYKEY = smooth.win.PROPERTYKEY { fmtid: PACKAGE, pid: 21 }
+
+/// An app, and whether its shortcut has arguments.
+pub struct Link { pub app: App, pub args: bool }
+
+/// Shortcuts that hand something to a common program, such as a prepared command prompt, must
+/// not claim every window of that program. `windows` is the folder of Windows.
+pub fn own_targets(move v: Vec<Link>, windows: str) -> Vec<App> {
+    let system = windows.lower()
+    let plain: Set<str> = Set.new()
+    for l in v { if !l.args { let _ = plain.insert(l.app.target.lower()) } }
+    let out: Vec<App> = []
+    for l in v {
+        let a = l.app.clone()
+        let t = a.target.lower()
+        if l.args && (t.starts_with(system) || plain.contains(t)) { a.target = "" }
+        out.push(a)
+    }
+    out
+}
+
+/// Manuals and web links next to programs only get in the way.
+priv fn is_app(a: App) -> bool {
+    let t = a.target.lower()
+    if t.starts_with("http") || a.id.starts_with("http") { return false }
+    for e in [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf"] { if t.ends_with(e) { return false } }
+    true
+}
+
+/// Everything in the Start menu's app list.
+pub fn installed() -> Vec<App> needs { smooth.win.Os } {
+    let windows = smooth.platform.util.env("SystemRoot") ?? ""
+    let v = own_targets(listed_links() catch { _ => [] }, windows)
+    v.retain { a => is_app(a) }
+    let known = smooth.core.removal.Entries.new(entries())
+    let system = "${windows.lower()}\\"
+    for a in mut v {
+        if a.id.contains("!") { continue }
+        // What only starts a part of Windows can still have been installed.
+        let own = a.target.len() > 3 && a.target.byte(1) == ':' && a.target.byte(2) == '\\' && !a.target.lower().starts_with(system)
+        if after(a.id, STEAM) is .Some(n) {
+            a.remove = .Steam(n)
+        } else if known.find(a.name, if own { a.target.clone() } else { "" }) is .Some(e) {
+            a.remove = .Entry(e)
+        } else {
+            a.remove = if own { .List } else { .No }
+        }
+    }
+    v
+}
+priv fn after(s: str, start: str) -> Option<str> {
+    if !s.starts_with(start) { return .None }
+    .Some(s[start.len()..].clone())
+}
+priv fn listed_links() -> Vec<Link> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let folder = smooth.win.IShellItem { p: smooth.win.own(smooth.win.sh_get_known_folder_item(smooth.win.FOLDERID_AppsFolder, smooth.win.KF_FLAG_DEFAULT, 0, smooth.win.IID_IShellItem)?) }
+    let list = smooth.win.IEnumShellItems { p: smooth.win.own(folder.bind_to_handler(0, smooth.win.BHID_EnumItems, smooth.win.IID_IEnumShellItems)?) }
+    let out: Vec<Link> = []
+    loop {
+        let before = smooth.win.Pool.mark()
+        let one = smooth.win.scratch(8)
+        // Fewer than asked for is 1, which is the end.
+        let more = list.next_raw(1, one, 0) == 0 && smooth.win.word(one, 0) != 0
+        if more {
+            let item = smooth.win.own(smooth.win.word(one, 0))
+            if (try link(item)) is .Ok(l) { out.push(l) }
+        }
+        // Hundreds of apps, and each brings half a dozen objects.
+        smooth.win.Pool.drain(before)
+        if !more { break }
+    }
+    out
+}
+priv fn link(p: u64) -> Link needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let i = smooth.win.IShellItem { p }
+    let id = smooth.platform.util.take(i.get_display_name(smooth.win.SIGDN_PARENTRELATIVEPARSING)?)
+    let name = smooth.platform.util.take(i.get_display_name(smooth.win.SIGDN_NORMALDISPLAY)?)
+    let a = App { id, name }
+    let more = smooth.win.IShellItem2.of(p) catch { _ => return Link { app: a, args: false } }
+    a.target = prop(more, smooth.win.PKEY_Link_TargetParsingPath)
+    if a.id.contains("!") {
+        a.place = prop(more, PACKAGE_PLACE)
+        a.remove = removable(prop(more, PACKAGE_NAME))
+    }
+    let args = !prop(more, smooth.win.PKEY_Link_Arguments).is_empty()
+    Link { app: a, args }
+}
+priv fn removable(full: str) -> smooth.core.removal.Remove needs { smooth.win.Os } {
+    // Windows says no to these, although they come from the Store.
+    if full.is_empty() || full.starts_with("Microsoft.SecHealthUI_") || full.starts_with("Microsoft.DesktopAppInstaller_") { return .No }
+    let from = smooth.win.scratch(8)
+    if smooth.win.get_staged_package_origin_raw(smooth.win.wide_at(full), from) != 0 { return .No }
+    if smooth.win.read<i32>(from) == smooth.win.PackageOrigin_Inbox { .No } else { .Package(full.clone()) }
+}
+
+priv fn list_of(n: u64) -> Option<(u64, str)> {
+    let list = r"Microsoft\Windows\CurrentVersion\Uninstall"
+    match n {
+        0 => .Some((smooth.win.HKEY_LOCAL_MACHINE, "SOFTWARE\\$list")),
+        1 => .Some((smooth.win.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\$list")),
+        2 => .Some((smooth.win.HKEY_CURRENT_USER, "SOFTWARE\\$list")),
+        _ => .None,
+    }
+}
+/// What "Installed apps" in the settings of Windows lists, except packages.
+priv fn entries() -> Vec<smooth.core.removal.Entry> needs { smooth.win.Os } {
+    let out: Vec<smooth.core.removal.Entry> = []
+    for n in 0u64..3 {
+        let .Some((root, list)) = list_of(n) else { continue }
+        for k in smooth.platform.util.reg_keys(root, list) {
+            let before = smooth.win.Pool.mark()
+            if entry(root, "$list\\$k", k, "$n$k") is .Some(e) { out.push(e) }
+            smooth.win.Pool.drain(before)
+        }
+    }
+    out
+}
+priv fn entry(root: u64, at: str, k: str, key: str) -> Option<smooth.core.removal.Entry> needs { smooth.win.Os } {
+    let name = value(root, at, "DisplayName")
+    if name.is_empty() || on(root, at, "SystemComponent") || on(root, at, "NoRemove") || !value(root, at, "ParentKeyName").is_empty() { return .None }
+    let command = smooth.core.removal.msi(value(root, at, "UninstallString"))
+    if command.is_empty() && on(root, at, "WindowsInstaller") { command = "MsiExec.exe /X$k" }
+    if command.is_empty() { return .None }
+    .Some(smooth.core.removal.Entry { key: key.clone(), name, place: value(root, at, "InstallLocation"), icon: value(root, at, "DisplayIcon"), command })
+}
+priv fn value(root: u64, at: str, name: str) -> str needs { smooth.win.Os } { smooth.platform.util.reg_text(root, at, name) ?? "" }
+priv fn on(root: u64, at: str, name: str) -> bool needs { smooth.win.Os } { smooth.platform.util.reg_u32(root, at, name) is .Some(1) }
+
+/// Whether an entry is still in the list.
+pub fn listed(e: smooth.core.removal.Entry) -> bool needs { smooth.win.Os } {
+    if e.key.is_empty() || !std.text.is_ascii_digit(e.key.byte(0)) { return false }
+    let .Some((root, list)) = list_of((e.key.byte(0) - '0').to_u64()) else { return false }
+    smooth.platform.util.reg_text(root, "$list\\${e.key[1..]}", "DisplayName") is .Some(_)
+}
+
+/// Start whatever removes an app. `.Ok(false)`: somebody has thought better of it. `.Err`: what
+/// Windows says about it. A package is gone when this returns, so call it from a worker;
+/// everything else asks its own questions and takes its time.
+pub fn uninstall(r: smooth.core.removal.Remove) -> Result<bool, str> needs { smooth.win.Os } {
+    let program = ""
+    let args = ""
+    match r {
+        .No | .List => return .Ok(false),
+        .Package(full) => return match try remove_package(full) {
+            .Ok(_) => .Ok(true),
+            .Err(e) => .Err(smooth.platform.util.message(e)),
+        },
+        .Steam(n) => { program = "steam://uninstall/$n" },
+        .Entry(e) => {
+            let c = smooth.core.removal.split(e.command, { p => smooth.platform.util.is_file(p) })
+            program = c.program.clone()
+            args = c.rest.clone()
+        },
+    }
+    if smooth.platform.util.run(program, args, false) { return .Ok(true) }
+    let e = smooth.win.last()
+    // Cancelled by the user.
+    if e.code == -2147023673 { .Ok(false) } else { .Err(smooth.platform.util.message(e)) }
+}
+priv fn remove_package(full: str) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let m = smooth.win.IPackageManager.of(smooth.win.activate("Windows.Management.Deployment.PackageManager")?)?
+    let op = m.remove_package_async(full)?
+    smooth.win.wait(op, smooth.win.FOREVER)?
+    // An operation that reports progress has its result two places further on.
+    let out: u64 = 0
+    smooth.win.ok(smooth.win.Base.get_u64(smooth.win.slot(op, 10), op, mut out))?
+    let result = smooth.win.IDeploymentResult.of(smooth.win.own(out))?
+    smooth.win.ok(result.extended_error_code()?)?
+}
+
+priv const STEAM: str = "steam://rungameid/"
+priv fn steam_root() -> Option<str> needs { smooth.win.Os } {
+    let .Some(p) = smooth.platform.util.reg_text(smooth.win.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath") else { return .None }
+    .Some(smooth.platform.util.forward(p))
+}
+/// Installed Steam games.
+pub fn steam() -> Vec<App> needs { smooth.win.Os, std.sys.Fs } {
+    let .Some(root) = steam_root() else { return [] }
+    games(root)
+}
+priv fn text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let t = std.sys.Fs.read_text(path) catch { _ => return .None }
+    .Some(t)
+}
+pub fn games(root: str) -> Vec<App> needs { std.sys.Fs } {
+    let libs: Vec<str> = [root.clone()]
+    if text("$root/steamapps/libraryfolders.vdf") is .Some(t) {
+        for p in smooth.core.feeds.vdf(t, "path") { libs.push(smooth.platform.util.forward(p.replace("\\\\", "\\"))) }
+    }
+    let out: Vec<App> = []
+    for l in libs {
+        for f in std.sys.Fs.list("$l/steamapps") ?? [] {
+            if !f.name.starts_with("appmanifest_") || !f.name.ends_with(".acf") { continue }
+            let .Some(t) = text("$l/steamapps/${f.name}") else { continue }
+            let ids = smooth.core.feeds.vdf(t, "appid")
+            let names = smooth.core.feeds.vdf(t, "name")
+            if ids.is_empty() || names.is_empty() { continue }
+            let dirs = smooth.core.feeds.vdf(t, "installdir")
+            let place = if dirs.is_empty() { "" } else { smooth.platform.util.backward("$l/steamapps/common/${dirs[0]}") }
+            let id = "$STEAM${ids[0]}"
+            if names[0].starts_with("Steamworks") || out.any({ a => a.id == id }) { continue }
+            out.push(App { id, name: names[0].clone(), place, remove: .Steam(ids[0].clone()) })
+        }
+    }
+    out
+}
+
+priv fn item(id: str) -> smooth.win.IShellItem needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let direct = id.contains(":\\") || id.starts_with("\\\\") || id.starts_with("::")
+    let p = if direct { id.clone() } else { "shell:AppsFolder\\$id" }
+    smooth.win.IShellItem { p: smooth.win.own(smooth.win.sh_create_item_from_parsing_name(.Some(smooth.win.wide(p)), 0, smooth.win.IID_IShellItem)?) }
+}
+
+/// The icon of an app id or of any file. `px` is the wanted size in pixels.
+pub fn icon(id: str, px: i32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os, std.sys.Fs } {
+    if after(id, STEAM) is .Some(app) { return steam_icon(app, px) }
+    icon_of(id, px)
+}
+priv fn icon_of(id: str, px: i32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } {
+    let it = item(id) catch { _ => return .None }
+    if (try drawn(it, px)) is .Ok(.Some(p)) { return .Some(smooth.platform.image.trim(p.clone())) }
+    let .Some(p) = made(it, px, smooth.win.SIIGBF_ICONONLY) else { return .None }
+    .Some(smooth.platform.image.trim(move p))
+}
+priv fn made(it: smooth.win.IShellItem, px: i32, how: i32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } {
+    let f = smooth.win.IShellItemImageFactory.of(it.p) catch { _ => return .None }
+    let b = f.get_image(smooth.win.SIZE { cx: px, cy: px }, how) catch { _ => return .None }
+    let p = smooth.platform.image.from_hbitmap(b)
+    let _ = smooth.win.delete_object(b)
+    p
+}
+/// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
+/// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
+priv fn drawn(it: smooth.win.IShellItem, px: i32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let x = smooth.win.IExtractIconW { p: smooth.win.own(it.bind_to_handler(0, smooth.win.BHID_SFUIObject, smooth.win.IID_IExtractIconW)?) }
+    let path = smooth.win.scratch(2048)
+    // Two numbers: which icon of the file, and what kind of place it is.
+    let more = smooth.win.scratch(16)
+    smooth.win.ok(x.get_icon_location_raw(smooth.win.GIL_FORSHELL, path, 1024, more, more + 8))?
+    let index = smooth.win.read<i32>(more)
+    let h = smooth.win.scratch(8)
+    if smooth.win.read<u32>(more + 8) & smooth.win.GIL_NOTFILENAME == 0 {
+        smooth.win.ok(smooth.win.sh_def_extract_icon_w_raw(path, index, 0, h, 0, px.to_u32()))?
+    } else {
+        smooth.win.ok(x.extract_raw(path, index.to_u32(), h, 0, px.to_u32()))?
+    }
+    let found = smooth.win.word(h, 0)
+    let p = smooth.platform.image.from_hicon(found)
+    if found != 0 { let _ = smooth.win.destroy_icon(found) }
+    p
+}
+/// A small preview of a file: the picture itself, a page, a video frame, or else its icon.
+pub fn preview(path: str, px: i32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } {
+    let it = item(smooth.platform.util.backward(path)) catch { _ => return .None }
+    made(it, px, smooth.win.SIIGBF_RESIZETOFIT)
+}
+/// Open a picture where it can be drawn on: in the Snipping Tool, or in whatever edits pictures here.
+pub fn draw_on(path: str) -> bool needs { smooth.win.Os } {
+    let file = smooth.platform.util.backward(path)
+    (try snip(file)) is .Ok(_) || smooth.platform.util.edit(file)
+}
+priv fn snip(path: str) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let m = smooth.win.IApplicationActivationManager { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.ApplicationActivationManager, 0, smooth.win.CLSCTX_ALL, smooth.win.IID_IApplicationActivationManager)?) }
+    let one = smooth.win.own(smooth.win.sh_create_shell_item_array_from_shell_item(item(path)?.p, smooth.win.IID_IShellItemArray)?)
+    let _ = m.activate_for_file(.Some(smooth.win.wide("Microsoft.ScreenSketch_8wekyb3d8bbwe!App")), one, .Some(smooth.win.wide("open")))?
+}
+/// The picture a program registered for its notifications, when it is no app Windows knows.
+pub fn sender_icon(id: str) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } {
+    let key = "Software\\Classes\\AppUserModelId\\$id"
+    for root in [smooth.win.HKEY_CURRENT_USER, smooth.win.HKEY_LOCAL_MACHINE] {
+        if smooth.platform.util.reg_text(root, key, "IconUri") is .Some(path) { return loaded(path, 128) }
+    }
+    .None
+}
+priv fn loaded(path: str, max: u32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } {
+    let p = smooth.platform.image.load(path, max) catch { _ => return .None }
+    .Some(p)
+}
+priv fn steam_icon(app: str, px: i32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os, std.sys.Fs } {
+    let .Some(root) = steam_root() else { return .None }
+    let cache = "$root/appcache/librarycache"
+    // Newer Steam keeps the square icon under a hashed name.
+    for f in std.sys.Fs.list("$cache/$app") ?? [] {
+        if f.name.len() == 44 && f.name.ends_with(".jpg") { return loaded("$cache/$app/${f.name}", px.to_u32()) }
+    }
+    let old = "$cache/${app}_icon.jpg"
+    if smooth.platform.util.is_file(old) { return loaded(old, px.to_u32()) }
+    icon_of(smooth.platform.util.backward("$root/steam.exe"), px)
+}
+
+pub fn launch(id: str, admin: bool) -> bool needs { smooth.win.Os } {
+    if id.starts_with("steam:") { return smooth.platform.util.open(id) }
+    let direct = id.contains(":\\")
+    if admin && !direct {
+        // Only a real program can be started as administrator.
+        let target = target_of(id)
+        if !target.is_empty() { return smooth.platform.util.run(target, "", true) }
+    }
+    smooth.platform.util.run(if direct { id.clone() } else { "shell:AppsFolder\\$id" }, "", admin)
+}
+priv fn target_of(id: str) -> str needs { smooth.win.Os } {
+    let i = item(id) catch { _ => return "" }
+    prop(smooth.win.IShellItem2.of(i.p) catch { _ => return "" }, smooth.win.PKEY_Link_TargetParsingPath)
+}
+
+/// Ids of what is pinned to the Windows taskbar, in its order.
+pub fn taskbar_pins() -> Vec<str> needs { smooth.win.Os } {
+    let out: Vec<str> = []
+    let .Some(blob) = smooth.platform.util.reg_bytes(smooth.win.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites") else { return out }
+    for list in pin_lists(blob) {
+        if pin_id(list) is .Some(id) && !out.contains(id) { out.push(id) }
+    }
+    out
+}
+/// Records of: one byte, a length, an item id list. 0xFF ends them. Only lists whose own chain of
+/// lengths ends inside of them, because the shell walks it without looking.
+pub fn pin_lists(blob: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    while at + 5 <= blob.len && blob[at] != 0xff {
+        let n = blob[at + 1].to_u64() | blob[at + 2].to_u64() << 8 | blob[at + 3].to_u64() << 16 | blob[at + 4].to_u64() << 24
+        if at + 5 + n > blob.len { break }
+        let list = blob[at + 5..at + 5 + n]
+        if whole(list) { out.push(std.slice.to_vec(list)) }
+        at += 5 + n
+    }
+    out
+}
+priv fn whole(list: [u8]) -> bool {
+    let at: u64 = 0
+    while at + 2 <= list.len {
+        let n = list[at].to_u64() | list[at + 1].to_u64() << 8
+        if n == 0 { return true }
+        if n < 2 { return false }
+        at += n
+    }
+    false
+}
+priv fn pin_id(list: [u8]) -> Option<str> needs { smooth.win.Os } {
+    let at = smooth.win.scratch(list.len + 2)
+    smooth.win.put_bytes(at, list)
+    let iid = smooth.win.scratch(16)
+    smooth.win.write(iid, smooth.win.IID_IShellItem2)
+    let made = smooth.win.scratch(8)
+    if smooth.win.sh_create_item_from_id_list_raw(at, iid, made) < 0 { return .None }
+    let i = smooth.win.IShellItem2 { p: smooth.win.own(smooth.win.word(made, 0)) }
+    let id = prop(i, smooth.win.PKEY_AppUserModel_ID)
+    if !id.is_empty() { return .Some(id) }
+    let t = prop(i, smooth.win.PKEY_Link_TargetParsingPath)
+    if !t.is_empty() { return .Some(t) }
+    let path = i.get_display_name(smooth.win.SIGDN_FILESYSPATH) catch { _ => return .None }
+    .Some(smooth.platform.util.take(path))
+}
+
+/// A recently used document.
+@derive(Eq, Show, std.Json)
+pub struct Recent { pub name: str, pub path: str }
+priv struct Seen { at: i64, path: str }
+
+/// Recently used documents, newest first.
+pub fn recent(max: u64) -> Vec<Recent> needs { smooth.win.Os, std.sys.Fs } {
+    let out: Vec<Recent> = []
+    let .Some(data) = smooth.platform.util.env("APPDATA") else { return out }
+    let dir = "${smooth.platform.util.forward(data)}/Microsoft/Windows/Recent"
+    let v: Vec<Seen> = []
+    for f in std.sys.Fs.list(dir) ?? [] {
+        if !f.name.ends_with(".lnk") { continue }
+        let path = "$dir/${f.name}"
+        let s = std.sys.Fs.stat(path) catch { _ => continue }
+        v.push(Seen { at: s.modified.ns, path })
+    }
+    v.sort_by { (a: Seen, b: Seen) -> Ordering => b.at.cmp(a.at) }
+    v.truncate(max * 4)
+    for l in v {
+        if out.len() >= max { break }
+        let t = link_target(l.path)
+        // Do not wake a sleeping network share just to list it.
+        if t.is_empty() || t.starts_with("\\\\") || !smooth.platform.util.is_file(t) || out.any({ o => o.path == t }) { continue }
+        let name = std.path.file_name(smooth.platform.util.forward(t)) ?? t
+        out.push(Recent { name, path: t })
+    }
+    out
+}
+/// What a shortcut leads to; empty when that is no file.
+pub fn link_target(lnk: str) -> str needs { smooth.win.Os } {
+    let path = smooth.platform.util.backward(lnk)
+    let p = smooth.win.sh_create_item_from_parsing_name(.Some(smooth.win.wide(path)), 0, smooth.win.IID_IShellItem2) catch { _ => return "" }
+    prop(smooth.win.IShellItem2 { p: smooth.win.own(p) }, smooth.win.PKEY_Link_TargetParsingPath)
+}
+
+/// Put a shortcut to a program in a folder. `at` is a full path.
+pub fn write_link(at: str, exe: str, args: str, about: str) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let l = smooth.win.IShellLinkW { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.ShellLink, 0, smooth.win.CLSCTX_INPROC_SERVER, smooth.win.IID_IShellLinkW)?) }
+    l.set_path(.Some(smooth.win.wide(smooth.platform.util.backward(exe))))?
+    l.set_arguments(.Some(smooth.win.wide(args)))?
+    l.set_description(.Some(smooth.win.wide(about)))?
+    smooth.win.IPersistFile.of(l.p)?.save(.Some(smooth.win.wide(smooth.platform.util.backward(at))), 1)?
+}

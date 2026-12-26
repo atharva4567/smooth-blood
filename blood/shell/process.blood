@@ -1,0 +1,148 @@
+/// Starting other programs, and hearing what they say.
+namespace smooth.shell.process
+
+/// One argument the way programs take a command line apart again.
+pub fn quoted(arg: str) -> str {
+    if !arg.is_empty() && !(arg.contains(" ") || arg.contains("\t") || arg.contains("\"")) { return arg.clone() }
+    // Backslashes count only in front of a quotation mark, and the one at the end is such a place.
+    let out = "\""
+    let slashes: u64 = 0
+    for c in arg.chars() {
+        if c == '\\' {
+            slashes += 1
+        } else {
+            if c == '"' { out.push("\\".repeat(slashes + 1)) }
+            slashes = 0
+        }
+        out.push_char(c)
+    }
+    out.push("\\".repeat(slashes))
+    out.push("\"")
+    out
+}
+pub fn line(exe: str, args: Vec<str>) -> str {
+    let out = quoted(exe)
+    for a in args { out.push(" ${quoted(a)}") }
+    out
+}
+
+/// This program's own file.
+pub fn exe() -> str needs { smooth.win.Os } {
+    let b = smooth.win.scratch(65536)
+    let _ = smooth.win.get_module_file_name_w_raw(0, b, 32768)
+    smooth.win.text_at(b)
+}
+
+/// Its own process group and no console, so closing one does not take it along.
+pub const ALONE: u32 = 0x0208
+/// No window either, for programs that would open a console.
+pub const HIDDEN: u32 = 0x0800_0000
+
+pub struct Child {
+    handle: u64
+    /// Where to read what it says, or 0.
+    out: u64
+}
+/// Both ends of a pipe, to read from and to write to; both can be handed on.
+priv fn pipe(security: u64) -> (u64, u64) needs { smooth.win.Os } {
+    let at = smooth.win.scratch(16)
+    let _ = smooth.win.create_pipe_raw(at, at + 8, security, 0)
+    (smooth.win.word(at, 0), smooth.win.word(at, 1))
+}
+priv fn shut(handles: [u64]) needs { smooth.win.Os } { for h in handles { if h != 0 { let _ = smooth.win.close_handle(h) } } }
+
+/// `input`: what it gets to read. `hear`: what it says can be read with `rest`; otherwise, if it has
+/// input, it speaks wherever we do.
+pub fn start(command: str, dir: Option<str>, flags: u32, input: Option<str>, hear: bool) -> Option<Child> needs { smooth.win.Os } {
+    let si = smooth.win.STARTUPINFOW { cb: smooth.win.SIZEOF_STARTUPINFOW }
+    let piped = hear || input is .Some(_)
+    let into = (0u64, 0u64)
+    let from = (0u64, 0u64)
+    let nul: u64 = 0
+    if piped {
+        // Its length, nothing special, and yes, it can be inherited.
+        let security = smooth.win.scratch(24)
+        smooth.win.set_word(security, 0, 24)
+        smooth.win.set_word(security, 2, 1)
+        nul = smooth.win.create_file_w_raw(smooth.win.wide_at("NUL"), 0xC000_0000, 3, security, 3, 0, 0)
+        if input is .Some(_) { into = pipe(security) }
+        if hear { from = pipe(security) }
+        // Our ends are nobody else's business; it would never hear that we are done.
+        for h in [into.1, from.0] { if h != 0 { let _ = smooth.win.set_handle_information_raw(h, 1, 0) } }
+        si.dw_flags = 0x100
+        si.h_std_input = if into.0 != 0 { into.0 } else { nul }
+        si.h_std_output = if hear { from.1 } else { smooth.win.get_std_handle_raw(0xffff_fff5) }
+        si.h_std_error = nul
+    }
+    let made = smooth.win.scratch(24)
+    let (at, given) = (smooth.win.scratch(smooth.win.SIZEOF_STARTUPINFOW.to_u64()), if dir is .Some(d) { smooth.win.wide_at(d) } else { 0 })
+    smooth.win.write(at, si)
+    let ok = smooth.win.create_process_w_raw(0, smooth.win.wide_at(command), 0, 0, if piped { 1 } else { 0 }, flags, 0, given, at, made) != 0
+    shut([into.0, from.1, nul])
+    if !ok {
+        shut([into.1, from.0])
+        return .None
+    }
+    // The handle of its first thread is of no use.
+    shut([smooth.win.word(made, 1)])
+    if input is .Some(text) {
+        let bytes = std.bytes.of_str(text)
+        let copy = smooth.win.keep(bytes)
+        let written = smooth.win.scratch(8)
+        let done: u64 = 0
+        while done < bytes.len() {
+            // It may have ended without reading all of it.
+            if smooth.win.write_file_raw(into.1, copy + done, (bytes.len() - done).to_u32(), written, 0) == 0 { break }
+            done += smooth.win.word(written, 0)
+        }
+        smooth.win.free(copy)
+        shut([into.1])
+    }
+    .Some(Child { handle: smooth.win.word(made, 0), out: from.0 })
+}
+/// What it ends with, or `None` if it is still running after so many milliseconds.
+pub fn Child.wait(c: Child, ms: u32) -> Option<u32> needs { smooth.win.Os } {
+    if smooth.win.wait_for_single_object(c.handle, ms) != 0 { return .None }
+    let code = smooth.win.scratch(8)
+    let _ = smooth.win.get_exit_code_process_raw(c.handle, code)
+    .Some(smooth.win.read<u32>(code))
+}
+pub fn Child.kill(c: Child) needs { smooth.win.Os } { let _ = smooth.win.terminate_process(c.handle, 1) }
+/// Everything it says until it falls silent.
+pub fn Child.rest(c: Child) -> Vec<u8> needs { smooth.win.Os } {
+    let all: Vec<u8> = []
+    if c.out == 0 { return all }
+    let room = smooth.win.scratch(65536)
+    let n = smooth.win.scratch(8)
+    while smooth.win.read_file_raw(c.out, room, 65536, n, 0) != 0 && smooth.win.word(n, 0) > 0 { all.append_move(smooth.win.bytes_at(room, smooth.win.word(n, 0))) }
+    all
+}
+pub fn Child.close(c: Child) needs { smooth.win.Os } { shut([c.handle, c.out]) }
+
+/// Starts something and leaves it alone.
+pub fn launch(command: str, flags: u32) -> bool needs { smooth.win.Os } {
+    let .Some(c) = start(command, .None, flags, .None, false) else { return false }
+    c.close()
+    true
+}
+/// What a program says, if it ends well.
+pub fn answer(command: str) -> Option<Vec<u8>> needs { smooth.win.Os } {
+    let .Some(c) = start(command, .None, HIDDEN, .None, true) else { return .None }
+    let said = c.rest()
+    let code = c.wait(smooth.win.FOREVER)
+    c.close()
+    if code is .Some(0) { .Some(said) } else { .None }
+}
+/// What this program is given to read, to the end.
+pub fn heard() -> str needs { smooth.win.Os } {
+    let c = Child { handle: 0, out: smooth.win.get_std_handle_raw(0xffff_fff6) }
+    std.text.from_utf8_lossy(c.rest())
+}
+priv fn put(which: u32, text: str) needs { smooth.win.Os } {
+    let b = std.bytes.of_str(text)
+    let copy = smooth.win.keep(b)
+    let _ = smooth.win.write_file_raw(smooth.win.get_std_handle_raw(which), copy, b.len().to_u32(), smooth.win.scratch(8), 0)
+    smooth.win.free(copy)
+}
+pub fn say(text: str) needs { smooth.win.Os } { put(0xffff_fff5, text) }
+pub fn complain(text: str) needs { smooth.win.Os } { put(0xffff_fff4, text) }

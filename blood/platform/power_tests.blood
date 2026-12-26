@@ -1,0 +1,54 @@
+namespace smooth.platform.power_tests
+
+test "a battery" {
+    let s = smooth.win.SYSTEM_POWER_STATUS { ac_line_status: 1, battery_flag: 8, battery_life_percent: 80, system_status_flag: 0, battery_life_time: std.u32.MAX }
+    let .Some(b) = smooth.platform.power.battery_of(s) else { assert false; return }
+    assert b.percent == 80 && b.charging && b.plugged && !b.saver && b.minutes is .None
+    s.battery_life_time = 3700
+    s.battery_flag = 0
+    s.system_status_flag = 1
+    s.ac_line_status = 0
+    let .Some(b) = smooth.platform.power.battery_of(s) else { assert false; return }
+    assert !b.charging && !b.plugged && b.saver && b.minutes is .Some(61)
+    s.battery_flag = 128
+    assert smooth.platform.power.battery_of(s) is .None
+    s.battery_flag = 255
+    assert smooth.platform.power.battery_of(s) is .None
+}
+
+test "only the last level of a dragged slider counts" {
+    let all: Vec<smooth.platform.power.Cmd> = [.Set(1, 0.2), .Set(2, 7.0), .Refresh, .Set(1, 0.4)]
+    let (look, set) = smooth.platform.power.boil_down(all)
+    assert look
+    assert set.len() == 2
+    assert set[0].monitor == 2 && set[0].level == 1.0
+    assert set[1].monitor == 1 && set[1].level == 0.4
+}
+
+test "power as Windows tells it" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.platform.power.Calls, smooth.platform.util.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            if smooth.platform.power.battery() is .Some(b) { assert b.percent <= 100 }
+            let _ = smooth.platform.power.mode()
+            let plans = smooth.platform.power.plans()
+            assert plans.len() > 0
+            let active: u64 = 0
+            for p in plans {
+                assert !p.name.is_empty()
+                if p.active { active += 1 }
+            }
+            assert active == 1
+
+            // Asks for the brightness, and changes nothing.
+            let light = smooth.platform.power.brightness()
+            light.send(.Refresh)
+            let .Some((kind, text)) = smooth.win.main_queue().wait(20000) else { assert false; return }
+            assert kind == smooth.platform.power.SCREENS
+            let screens: Vec<smooth.platform.power.Screen> = std.json.decode(text)?
+            for s in screens { assert s.level >= 0.0 && s.level <= 1.0 }
+            light.end()
+        }
+        smooth.win.pool_free(at)
+    } }
+}

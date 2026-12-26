@@ -1,0 +1,175 @@
+/// Live pictures of other windows, drawn by the window manager on top of everything else in ours.
+namespace smooth.compose
+
+pub extern service Dwm {
+    /// Not in the documentation, but what the system's own window switcher is made of. Without it
+    /// the pictures still work, only their corners are square.
+    @indirect fn shared_thumbnail(fp: u64, to: u64, source: u64, flags: u32, props: smooth.win.DWM_THUMBNAIL_PROPERTIES, device: u64, mut visual: u64, mut id: i64) -> i32;
+}
+
+pub struct Thumbs {
+    win: u64
+    /// Made when it is first needed.
+    dev: Option<smooth.win.IDCompositionDesktopDevice>
+    host: Option<smooth.win.IDCompositionVisual2>
+    target: Option<smooth.win.IDCompositionTarget>
+    shown: Vec<Pic>
+}
+
+@derive(Copy)
+struct Pic {
+    source: u64
+    /// The place it was given, and the part of it that it fills.
+    at: smooth.shapes.Rect
+    fills: smooth.shapes.Rect
+    k: f32
+    id: i64
+    /// Only with rounded corners.
+    page: Option<smooth.win.IDCompositionVisual2>
+}
+
+pub fn Thumbs.new(win: u64) -> Thumbs { Thumbs { win, dev: .None, host: .None, target: .None, shown: [] } }
+
+priv fn grow(mut t: Thumbs) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let raw: u64 = 0
+    smooth.win.ok(smooth.win.Win.d_composition_create_device2(0, smooth.win.IID_IDCompositionDesktopDevice, mut raw))?
+    let dev = smooth.win.IDCompositionDesktopDevice { p: smooth.win.own(raw) }
+    let target = dev.create_target_for_hwnd(t.win, 1)?
+    let host = dev.create_visual()?
+    target.set_root(host.p)?
+    t.dev = .Some(dev.keep())
+    t.host = .Some(host.keep())
+    t.target = .Some(target.keep())
+}
+/// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
+pub fn Thumbs.show(mut t: Thumbs, list: [(u64, smooth.shapes.Rect)], radius: f32) needs { smooth.win.Os, Dwm } {
+    let same = t.shown.len() == list.len
+    if same { for i in 0..list.len { if t.shown[i].source != list[i].0 || t.shown[i].at != list[i].1 { same = false } } }
+    if same { return }
+    let old = std.mem.take(mut t.shown)
+    for (source, at) in list {
+        // Starting over makes it blink, so one that has only moved is moved. Rounding to whole
+        // pixels may have changed its size by one.
+        let i = old.find_index({ p => p.source == source && (p.at.w - at.w).abs() < 1.5 && (p.at.h - at.h).abs() < 1.5 })
+        if i is .Some(n) {
+            let p = old[n]
+            let _ = old.try_remove(n)
+            p.fills = p.fills.offset(at.x - p.at.x, at.y - p.at.y)
+            p.at = at
+            place_pic(p)
+            t.shown.push(p)
+        } else if add_pic(mut t, source, at, radius) is .Some(p) { t.shown.push(p) }
+    }
+    for p in old { drop_pic(t, p) }
+    commit(t)
+}
+priv fn commit(t: Thumbs) needs { smooth.win.Os } {
+    if t.dev is .Some(d) { d.commit() catch { _ => () } }
+}
+pub fn Thumbs.clear(mut t: Thumbs) needs { smooth.win.Os } {
+    if t.shown.is_empty() { return }
+    for p in std.mem.take(mut t.shown) { drop_pic(t, p) }
+    commit(t)
+}
+pub fn Thumbs.drop(mut t: Thumbs) needs { smooth.win.Os } {
+    t.clear()
+    if t.target is .Some(x) { x.drop() }
+    if t.host is .Some(x) { x.drop() }
+    if t.dev is .Some(x) { x.drop() }
+    t.target = .None
+    t.host = .None
+    t.dev = .None
+}
+priv fn drop_pic(t: Thumbs, p: Pic) needs { smooth.win.Os } {
+    smooth.win.dwm_unregister_thumbnail(p.id) catch { _ => () }
+    if p.page is .Some(v) {
+        if t.host is .Some(h) { h.remove_visual(v.p) catch { _ => () } }
+        v.drop()
+    }
+}
+priv fn rect_of(l: i32, t: i32, r: i32, b: i32) -> smooth.win.RECT { smooth.win.RECT { left: l, top: t, right: r, bottom: b } }
+
+priv fn add_pic(mut t: Thumbs, source: u64, at: smooth.shapes.Rect, radius: f32) -> Option<Pic> needs { smooth.win.Os, Dwm } {
+    let flat = smooth.win.dwm_register_thumbnail(t.win, source) catch { _ => return .None }
+    let size = smooth.win.dwm_query_thumbnail_source_size(flat) catch { _ => smooth.win.SIZE {} }
+    if size.cx <= 0 || size.cy <= 0 {
+        smooth.win.dwm_unregister_thumbnail(flat) catch { _ => () }
+        return .None
+    }
+    let (w, h) = (size.cx.to_f32(), size.cy.to_f32())
+    let k = (at.w / w).min(at.h / h).min(1.0)
+    let c = at.center((w * k).round(), (h * k).round())
+    let q = smooth.shapes.rect(c.x.round(), c.y.round(), c.w, c.h)
+    let p = Pic { source, at, fills: q, k, id: flat, page: .None }
+    if t.dev is .None { grow(mut t) catch { _ => () } }
+    if t.dev is .Some(_) {
+        let made: Option<(i64, smooth.win.IDCompositionVisual2)> = try rounded_pic(t, source, size, q, k, radius)
+        if made is .Some(m) {
+            smooth.win.dwm_unregister_thumbnail(flat) catch { _ => () }
+            p.id = m.0
+            p.page = .Some(m.1)
+            return .Some(p)
+        }
+    }
+    place_pic(p)
+    .Some(p)
+}
+priv fn rounded_pic(t: Thumbs, source: u64, size: smooth.win.SIZE, at: smooth.shapes.Rect, k: f32, radius: f32) -> (i64, smooth.win.IDCompositionVisual2) needs { smooth.win.Os, Dwm } fails { smooth.win.Hr } {
+    let .Some(dev) = t.dev else { fail smooth.win.Hr { code: -2147467259 } }
+    let f = smooth.win.get_proc_address(smooth.win.get_module_handle_w(.Some(smooth.win.wide("dwmapi.dll"))), 147)
+    if f == 0 { fail smooth.win.Hr { code: -2147467263 } }
+    let whole = rect_of(0, 0, size.cx, size.cy)
+    let props = smooth.win.DWM_THUMBNAIL_PROPERTIES {
+        // The last one: in three dimensions.
+        dw_flags: smooth.win.DWM_TNP_VISIBLE | smooth.win.DWM_TNP_RECTDESTINATION | smooth.win.DWM_TNP_RECTSOURCE | smooth.win.DWM_TNP_OPACITY | 0x400_0000
+        rc_destination: whole
+        rc_source: whole
+        opacity: 255
+        f_visible: 1
+    }
+    let raw: u64 = 0
+    let id: i64 = 0
+    smooth.win.ok(Dwm.shared_thumbnail(f, t.win, source, 2, props, dev.p, mut raw, mut id))?
+    let _ = smooth.win.own(raw)
+    let page = page_for(t, dev, raw, at, k, size, radius) catch { smooth.win.Hr { code } => {
+        smooth.win.dwm_unregister_thumbnail(id) catch { _ => () }
+        fail smooth.win.Hr { code }
+    } }
+    (id, page.keep())
+}
+priv fn page_for(t: Thumbs, dev: smooth.win.IDCompositionDesktopDevice, raw: u64, at: smooth.shapes.Rect, k: f32, size: smooth.win.SIZE, radius: f32) -> smooth.win.IDCompositionVisual2 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let v = smooth.win.IDCompositionVisual2.of(raw)?
+    let clip = dev.create_rectangle_clip()?
+    clip.set_left2(0.0)?
+    clip.set_top2(0.0)?
+    clip.set_right2(size.cx.to_f32())?
+    clip.set_bottom2(size.cy.to_f32())?
+    let q = radius / k
+    clip.set_top_left_radius_x2(q)?
+    clip.set_top_left_radius_y2(q)?
+    clip.set_top_right_radius_x2(q)?
+    clip.set_top_right_radius_y2(q)?
+    clip.set_bottom_left_radius_x2(q)?
+    clip.set_bottom_left_radius_y2(q)?
+    clip.set_bottom_right_radius_x2(q)?
+    clip.set_bottom_right_radius_y2(q)?
+    let page = dev.create_visual()?
+    page.set_transform2(smooth.win.Matrix3x2 { m11: k, m22: k, m31: at.x, m32: at.y })?
+    page.set_clip(clip.p)?
+    page.add_visual(v.p, 0, 0)?
+    if t.host is .Some(h) { h.add_visual(page.p, 0, 0)? }
+    page
+}
+priv fn place_pic(p: Pic) needs { smooth.win.Os } {
+    let q = p.fills
+    if p.page is .Some(v) {
+        v.set_transform2(smooth.win.Matrix3x2 { m11: p.k, m22: p.k, m31: q.x, m32: q.y }) catch { _ => () }
+        return
+    }
+    let props = smooth.win.DWM_THUMBNAIL_PROPERTIES {
+        dw_flags: smooth.win.DWM_TNP_VISIBLE | smooth.win.DWM_TNP_RECTDESTINATION
+        rc_destination: rect_of(q.x.to_i32(), q.y.to_i32(), q.right().to_i32(), q.bottom().to_i32())
+        f_visible: 1
+    }
+    smooth.win.dwm_update_thumbnail_properties(p.id, props) catch { _ => () }
+}

@@ -1,0 +1,194 @@
+/// Notifications that other apps show.
+namespace smooth.platform.notify
+
+@derive(Eq, Show, std.Json)
+pub struct Note {
+    pub id: u32 = 0
+    pub app: str = ""
+    pub aumid: str = ""
+    pub title: str = ""
+    pub body: str = ""
+    /// Seconds since 1970, UTC.
+    pub at: i64 = 0
+    pub face: Option<smooth.core.toast.Face> = .None
+}
+/// What the main loop is told as `NOTES`, as JSON.
+@derive(Eq, Show, std.Json)
+pub enum Event {
+    /// Windows does not let us read them.
+    Denied
+    /// Everything there is, and which of it is new.
+    All { notes: Vec<Note>, fresh: Vec<u32> }
+}
+pub const NOTES: u32 = 200
+
+@derive(Copy, Eq, Show)
+pub enum Cmd {
+    Look
+    Remove(u32)
+    Clear
+    /// Ends the thread.
+    Stop
+}
+priv const STOP: u32 = 0
+priv const LOOK: u32 = 1
+priv const REMOVE: u32 = 2
+priv const CLEAR: u32 = 3
+/// Tells the thread that `start` has made.
+pub fn send(to: smooth.win.Queue, c: Cmd) needs { smooth.win.Mem } {
+    match c {
+        .Look => to.send(LOOK, ""),
+        .Remove(id) => to.send(REMOVE, "$id"),
+        .Clear => to.send(CLEAR, ""),
+        .Stop => to.send(STOP, ""),
+    }
+}
+
+pub extern service Calls {
+    @c_symbol("smooth_notifications") fn worker_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+priv fn read(p: u64) -> Note needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let n = smooth.win.IUserNotification.of(p)?
+    let lines: Vec<str> = []
+    let bindings = smooth.win.List { p: n.notification()?.visual()?.bindings()? }
+    for i in 0..bindings.len()? {
+        let texts = smooth.win.List { p: smooth.win.INotificationBinding.of(bindings.at(i)?)?.get_text_elements()? }
+        for j in 0..texts.len()? {
+            let t = smooth.win.IAdaptiveNotificationText.of(texts.at(j)?)?.text()?.trim()
+            if !t.is_empty() { lines.push(t) }
+        }
+    }
+    let title = lines.remove(0) ?? ""
+    // Windows does not say who sent it when the program was not installed as a package.
+    let (app, aumid) = ("", "")
+    if (try n.app_info()) is .Ok(info) {
+        aumid = info.app_user_model_id() ?? ""
+        if (try info.display_info()) is .Ok(d) { app = d.display_name() ?? "" }
+    }
+    Note { id: n.id()?, app, aumid, title, body: std.text.join(lines, "\n"), at: n.creation_time()?.universal_time / 10_000_000 - 11_644_473_600 }
+}
+
+/// The original text of these notifications, from the list Windows itself keeps. The official way in
+/// leaves out their pictures, so those are looked up here; if that ever stops working, there are icons instead.
+priv fn texts(ids: Vec<u32>) -> Vec<(u32, str)> needs { smooth.win.Os } {
+    let out: Vec<(u32, str)> = []
+    let .Some(dir) = smooth.platform.util.env("LOCALAPPDATA") else { return out }
+    let .Some(db) = smooth.platform.sqlite.Db.open("$dir\\Microsoft\\Windows\\Notifications\\wpndatabase.db") else { return out }
+    for id in ids {
+        let .Some(rows) = db.rows("SELECT Payload FROM Notification WHERE Id = ?1 ORDER BY ArrivalTime DESC LIMIT 1", id.to_i64()) else { continue }
+        if rows.len() == 1 && rows[0].len() == 1 && !rows[0][0].is_empty() { out.push((id, rows[0][0].clone())) }
+    }
+    db.close()
+    out
+}
+
+/// What was there at the last look.
+pub struct Seen {
+    pub last: Vec<Note> = []
+    /// Nothing before the first look.
+    pub ids: Option<Vec<u32>> = .None
+}
+/// Whether exactly these were there.
+pub fn Seen.same(s: Seen, ids: Vec<u32>) -> bool {
+    s.ids is .Some(_) && ids.len() == s.last.len() && ids.all({ i => s.last.any({ n => n.id == i }) })
+}
+/// The ones without a face yet. A picture does not change afterwards.
+pub fn Seen.unknown(s: Seen, now: Vec<Note>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for n in now { if !s.last.any({ o => o.id == n.id }) { out.push(n.id) } }
+    out
+}
+/// Takes what is there now, with the original texts of the unknown ones. Answers if anything is different.
+pub fn Seen.next(mut s: Seen, move now: Vec<Note>, xml: Vec<(u32, str)>) -> Option<Event> {
+    now.sort_by { (a: Note, b: Note) -> Ordering => b.at.cmp(a.at) }
+    let ids: Vec<u32> = []
+    let fresh: Vec<u32> = []
+    for n in mut now {
+        if s.last.find_index({ o => o.id == n.id }) is .Some(i) {
+            n.face = s.last[i].face.clone()
+        } else if xml.find_index({ x => x.0 == n.id }) is .Some(i) {
+            n.face = smooth.core.toast.face(xml[i].1)
+        }
+        // What was there before we started is not news.
+        if s.ids is .Some(old) && !old.contains(n.id) { fresh.push(n.id) }
+        ids.push(n.id)
+    }
+    s.ids = .Some(ids)
+    if now == s.last { return .None }
+    s.last = now.clone()
+    .Some(.All { notes: now, fresh })
+}
+
+pub fn listener() -> smooth.win.IUserNotificationListener needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IUserNotificationListenerStatics.statics("Windows.UI.Notifications.Management.UserNotificationListener")?.current()?
+}
+/// Whether Windows lets us read them. Does not ask the user.
+pub fn allowed(l: smooth.win.IUserNotificationListener) -> bool needs { smooth.win.Os } {
+    (l.get_access_status() ?? 0) == smooth.win.UserNotificationListenerAccessStatus_Allowed
+}
+priv fn ask(l: smooth.win.IUserNotificationListener) -> bool needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.result_of(l.request_access_async()?, smooth.win.FOREVER)? == smooth.win.UserNotificationListenerAccessStatus_Allowed.to_u64()
+}
+/// One look. Costs well under a millisecond when nothing changed.
+pub fn look(l: smooth.win.IUserNotificationListener, mut s: Seen) -> Option<Event> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let list = smooth.win.List { p: smooth.win.own(smooth.win.result_of(l.get_notifications_async(smooth.win.NotificationKinds_Toast)?, smooth.win.FOREVER)?) }
+    let all: Vec<u64> = []
+    let ids: Vec<u32> = []
+    for i in 0..list.len()? {
+        let p = list.at(i)?
+        all.push(p)
+        let n = smooth.win.IUserNotification.of(p) catch { _ => continue }
+        ids.push(n.id() catch { _ => continue })
+    }
+    if s.same(ids) { return .None }
+    let now: Vec<Note> = []
+    for p in all {
+        let n = read(p) catch { _ => continue }
+        if !n.title.is_empty() || !n.body.is_empty() { now.push(n) }
+    }
+    let unknown = s.unknown(now)
+    let xml = if unknown.is_empty() { [] } else { texts(unknown) }
+    s.next(move now, xml)
+}
+
+/// Starts the thread that reads them. It tells the main loop `NOTES`, and takes orders with `send`.
+pub fn start() -> smooth.win.Queue needs { smooth.win.Mem, Calls } {
+    let q = smooth.win.Queue.new()
+    smooth.win.spawn(Calls.worker_p().raw(), q.p)
+    q
+}
+@c_fn("smooth_notifications")
+pub fn worker(arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let _ = smooth.win.co_initialize_ex_raw(0, smooth.win.COINIT_MULTITHREADED.to_u32())
+            serve(smooth.win.Queue { p: arg })
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn post(e: Event) needs { smooth.win.Mem } { smooth.win.tell(NOTES, std.json.encode(e)) }
+priv fn serve(q: smooth.win.Queue) needs { smooth.win.Os } {
+    let l = listener() catch { _ => {
+        post(.Denied)
+        return
+    } }
+    let _ = l.keep()
+    if !allowed(l) && !(ask(l) ?? false) { post(.Denied) }
+    let s = Seen {}
+    loop {
+        smooth.win.Pool.drain(0)
+        // The change event only works for packaged apps, so look every now and then.
+        if q.wait(1500) is .Some((kind, text)) {
+            if kind == STOP { break }
+            if kind == REMOVE { l.remove_notification(std.num.parse_u32(text) ?? 0) catch { _ => () } }
+            if kind == CLEAR { l.clear_notifications() catch { _ => () } }
+        }
+        if !allowed(l) { continue }
+        if (try look(l, mut s)) is .Ok(.Some(e)) { post(e) }
+    }
+    l.drop()
+}

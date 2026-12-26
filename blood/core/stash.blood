@@ -1,0 +1,262 @@
+/// What was copied, newest first: texts, files, pictures, codes from messages.
+namespace smooth.core.stash
+
+@derive(Eq, Show)
+pub enum Kind {
+    Text(str)
+    Files(Vec<str>)
+    /// A PNG in the stash folder.
+    Image(str)
+    Code { code: str, from: str }
+}
+
+/// The form a `Kind` has in the file: an object with one of the four.
+@derive(std.Json, Default)
+priv struct Written {
+    @std.Json(rename: "Text")
+    text: Option<str> = .None
+    @std.Json(rename: "Files")
+    files: Option<Vec<str>> = .None
+    @std.Json(rename: "Image")
+    image: Option<str> = .None
+    @std.Json(rename: "Code")
+    code: Option<Sent> = .None
+}
+@derive(std.Json)
+priv struct Sent {
+    code: str
+    from: str
+}
+@derive(std.Json)
+priv struct OneText { @std.Json(rename: "Text") text: str }
+@derive(std.Json)
+priv struct OneFiles { @std.Json(rename: "Files") files: Vec<str> }
+@derive(std.Json)
+priv struct OneImage { @std.Json(rename: "Image") image: str }
+@derive(std.Json)
+priv struct OneCode { @std.Json(rename: "Code") code: Sent }
+
+impl std.Json for Kind {
+    fn to_json(x: Kind, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(t) => std.Json.to_json(OneText { text: t.clone() }, mut out, mut at),
+            .Files(f) => std.Json.to_json(OneFiles { files: f.clone() }, mut out, mut at),
+            .Image(p) => std.Json.to_json(OneImage { image: p.clone() }, mut out, mut at),
+            .Code { code, from } => std.Json.to_json(OneCode { code: Sent { code: code.clone(), from: from.clone() } }, mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Kind fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Kind fails { std.json.Bad } {
+        let start = at
+        let w: Written = std.Json.from_json_at(bytes, mut at, depth)?
+        if w.text is .Some(t) { return .Text(t.clone()) }
+        if w.files is .Some(f) { return .Files(f.clone()) }
+        if w.image is .Some(p) { return .Image(p.clone()) }
+        if w.code is .Some(c) { return .Code { code: c.code.clone(), from: c.from.clone() } }
+        fail std.json.Bad { at: start, field: .None, expected: "Kind", found: .Missing }
+    }
+    fn absent() -> Kind fails { std.json.Bad } { fail std.json.Bad { at: 0, field: .None, expected: "Kind", found: .Missing } }
+}
+
+/// What is known about a picture besides its name.
+@derive(Copy, Eq, Show, Default, std.Json)
+pub struct Picture {
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub bytes: u64 = 0
+    /// Taken of the screen, and not copied from somewhere.
+    pub shot: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Item {
+    pub id: u64
+    pub at: i64
+    pub pinned: bool
+    pub kind: Kind
+    @std.Json(omit_empty)
+    pub picture: Option<Picture> = .None
+}
+
+/// A part of the list.
+@derive(Copy, Eq, Show)
+pub enum Sort { All, Pictures, Texts, Files }
+pub const SORTS: [Sort; 4] = [.All, .Pictures, .Texts, .Files]
+
+/// The picture that stands for it: itself, or the first one among copied files.
+pub fn Item.face(i: Item) -> Option<str> {
+    match i.kind {
+        .Image(p) => .Some(p.clone()),
+        .Files(f) => f.find(is_picture),
+        _ => .None,
+    }
+}
+pub fn Item.shot(i: Item) -> bool { if i.picture is .Some(p) { p.shot } else { false } }
+
+/// The address, when the text is nothing else.
+pub fn Item.link(i: Item) -> Option<str> {
+    let .Text(raw) = i.kind else { return .None }
+    let t = raw.trim()
+    let web = t.starts_with("https://") || t.starts_with("http://")
+    if web && t.len() > 10 && t.split_whitespace().len() == 1 { .Some(t) } else { .None }
+}
+/// The colour, when the text is `#rrggbb` and nothing else.
+pub fn Item.color(i: Item) -> Option<smooth.shapes.Color> {
+    let .Text(raw) = i.kind else { return .None }
+    let t = raw.trim()
+    if t.len() == 7 && t.starts_with("#") { smooth.shapes.Color.parse(t) } else { .None }
+}
+/// The beginning of a text in one line.
+pub fn Item.line(i: Item) -> str {
+    let t = match i.kind {
+        .Text(t) => t.clone(),
+        .Code { code, .. } => code.clone(),
+        _ => return "",
+    }
+    // Someone may have copied a book.
+    std.text.join(smooth.core.release.first(t.trim_start(), 400).split_whitespace(), " ")
+}
+pub fn Item.fits(i: Item, s: Sort) -> bool {
+    match s {
+        .All => true,
+        .Pictures => i.face() is .Some(_),
+        .Texts => i.kind is .Text(_) | .Code { .. },
+        .Files => i.kind is .Files(_),
+    }
+}
+/// What a search looks through.
+priv fn Item.words(i: Item) -> str needs { smooth.core.i18n.Lang } {
+    let t = match i.kind {
+        .Text(t) => smooth.core.release.first(t, 20_000),
+        .Files(f) => std.text.join(f, "\n"),
+        .Code { code, from } => "$code\n$from\ncode\n${smooth.core.i18n.tr("Code")}",
+        .Image(_) => "",
+    }
+    if i.face() is .Some(_) { t.push("\npicture\n${smooth.core.i18n.tr("Picture")}") }
+    if i.shot() { t.push("\nscreenshot\n${smooth.core.i18n.tr("Screenshot")}") }
+    if i.link() is .Some(_) { t.push("\nlink") }
+    smooth.core.search.fold_str(t)
+}
+priv fn Item.weight(i: Item) -> u64 {
+    match i.kind {
+        .Image(_) => if i.picture is .Some(p) { p.bytes } else { 0 },
+        .Text(t) => t.len(),
+        _ => 0,
+    }
+}
+priv fn Item.is_image(i: Item) -> bool { i.kind is .Image(_) }
+
+/// The last part of a path.
+priv fn leaf(path: str) -> str {
+    let from = path.rskip_bytes(path.len(), { b => b != '\\' && b != '/' })
+    let out = path[from..].clone()
+    out
+}
+/// Is this file a picture, by its name?
+pub fn is_picture(path: str) -> bool {
+    let end = leaf(path).rsplit_once(".") catch { _ => return false }
+    let known: Vec<str> = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif", "ico"]
+    known.contains(end.after.ascii_lower_str())
+}
+
+/// Did a picture on the clipboard come from a program that takes screenshots? Windows does some of it
+/// through helpers; for those `keys` counts, the seconds since the keys for a screenshot were pressed.
+pub fn is_shot(program: str, keys: Option<u64>) -> bool {
+    let low = leaf(program).ascii_lower_str()
+    let p = low.strip_suffix(".exe") catch { _ => low.clone() }
+    let takers: Vec<str> = [
+        "snippingtool", "screenclippinghost", "screensketch", "sharex", "greenshot", "lightshot", "flameshot", "picpick",
+        "snagit", "snipaste", "pixpin", "ksnip", "gyazo", "monosnap", "fscapture", "winsnap",
+    ]
+    let helpers: Vec<str> = ["", "explorer", "csrss", "svchost", "dllhost", "shellexperiencehost", "applicationframehost"]
+    takers.any { t => p.starts_with(t) } || (helpers.contains(p) && (keys ?? 1000) <= 60)
+}
+
+/// How many are kept, not counting pinned ones: pictures, and everything else.
+pub const PICTURES: u64 = 60
+pub const OTHERS: u64 = 150
+/// How much all of them may take.
+const PICTURE_BYTES: u64 = 400_000_000
+const TEXT_BYTES: u64 = 1_500_000
+
+@derive(std.Json)
+pub struct Stash {
+    pub items: Vec<Item> = Vec.new()
+    next: u64 = 0
+}
+impl std.Default for Stash {
+    fn default() -> Stash { Stash { items: Vec.new(), next: 0 } }
+}
+
+/// The same thing copied again moves up. Returns image files that fell out.
+pub fn Stash.push(mut s: Stash, kind: Kind, at: i64, picture: Option<Picture>) -> Vec<str> {
+    let known = s.items.find_index { x => x.kind == kind }
+    let old: Option<Item> = .None
+    if known is .Some(i) { old = s.items.try_remove(i) }
+    let item = old ?? Item { id: 0, at, pinned: false, kind: kind.clone(), picture: .None }
+    if item.id == 0 {
+        s.next += 1
+        item.id = s.next
+    }
+    item.at = at
+    if picture is .Some(p) { item.picture = .Some(Picture { shot: p.shot || item.shot(), ..p }) }
+    let image = item.is_image()
+    s.items.insert(0, item) catch { _ => () }
+    trim(mut s, image)
+}
+/// Let go of the oldest ones of a kind while there are too many. The newest always stays.
+priv fn trim(mut s: Stash, image: bool) -> Vec<str> {
+    let most = if image { PICTURES } else { OTHERS }
+    let bytes = if image { PICTURE_BYTES } else { TEXT_BYTES }
+    let gone: Vec<Item> = []
+    while true {
+        let n: u64 = 0
+        let sum: u64 = 0
+        let last: u64 = 0
+        for i in 0..s.items.len() {
+            if s.items[i].pinned || s.items[i].is_image() != image { continue }
+            n += 1
+            sum += s.items[i].weight()
+            last = i
+        }
+        if n <= 1 || (n <= most && sum <= bytes) { break }
+        if s.items.try_remove(last) is .Some(x) { gone.push(x.clone()) }
+    }
+    images(gone)
+}
+pub fn Stash.get(s: Stash, id: u64) -> Option<Item> { s.items.find { i => i.id == id } }
+pub fn Stash.remove(mut s: Stash, id: u64) -> Vec<str> {
+    let gone = s.items.filter { i => i.id == id }
+    s.items.retain { i => i.id != id }
+    images(gone)
+}
+/// Pinned things survive.
+pub fn Stash.clear(mut s: Stash) -> Vec<str> {
+    let gone = s.items.filter { i => !i.pinned }
+    s.items.retain { i => i.pinned }
+    images(gone)
+}
+/// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
+pub fn Stash.find(s: Stash, query: str, sort: Sort) -> Vec<u64> needs { smooth.core.i18n.Lang } {
+    let words = smooth.core.search.fold_str(query).split_whitespace()
+    let pinned: Vec<u64> = []
+    let rest: Vec<u64> = []
+    for i in s.items {
+        if !i.fits(sort) { continue }
+        if !words.is_empty() {
+            let t = i.words()
+            if words.any({ w => !t.contains(w) }) { continue }
+        }
+        if i.pinned { pinned.push(i.id) } else { rest.push(i.id) }
+    }
+    pinned.append_copy(rest)
+    pinned
+}
+
+priv fn images(v: Vec<Item>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in v {
+        if i.kind is .Image(f) { out.push(f.clone()) }
+    }
+    out
+}

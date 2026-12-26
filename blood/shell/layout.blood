@@ -1,0 +1,88 @@
+/// Where the islands of one screen go.
+namespace smooth.shell.layout
+
+pub const GAP: f32 = 8.0
+pub const MARGIN: f32 = 8.0
+/// The strip kept free for the bar.
+pub const STRIP: f32 = 58.0
+
+/// An island that has turned into a panel of that size.
+@derive(Copy)
+pub struct Grown { pub island: smooth.core.config.Island, pub w: f32, pub h: f32 }
+@derive(Copy)
+pub struct Place { pub island: smooth.core.config.Island, pub r: smooth.shapes.Rect }
+
+/// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
+/// The other islands make room for the one that has grown.
+pub fn islands(st: smooth.shell.state.State, fonts: smooth.compose.Fonts, mut ctx: smooth.shell.ui.Ctx, grown: Option<Grown>) -> Vec<Place> needs { smooth.shell.state.View } {
+    let order = st.cfg.bar.order.clone()
+    let mid = (order.find_index { i => i == .Pill }) ?? 0
+    let items: Vec<smooth.core.layout.Item<smooth.core.config.Island>> = []
+    for i in order { items.push(smooth.core.layout.Item { kind: i, w: if i == .Apps { 0.0 } else { smooth.shell.views.bar.size(st, fonts, ctx, i).0 } }) }
+    // The apps take what the others leave.
+    let n = st.tasks.len()
+    let slot = smooth.shell.views.bar.SLOT
+    loop {
+        let others: f32 = 0.0
+        for i in items { if i.kind != .Apps { others += i.w + GAP } }
+        let least = 10.0 + slot
+        let room = ctx.w - MARGIN * 2.0 - others
+        ctx.apps = smooth.core.layout.fit_apps(n, slot, least, room)
+        if ctx.apps >= std.num.min(n, 4) && room >= least { break }
+        // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
+        let out: Option<smooth.core.config.Island> = .None
+        let most: u64 = 0
+        for i in items {
+            if i.kind.fixed() { continue }
+            let at = (order.find_index { o => o == i.kind }) ?? mid
+            let far = if at > mid { at - mid } else { mid - at }
+            if far >= most {
+                most = far
+                out = .Some(i.kind)
+            }
+        }
+        let .Some(gone) = out else { break }
+        items.retain { i => i.kind != gone }
+    }
+    for i in 0..items.len() { if items[i].kind == .Apps { items[i].w = smooth.shell.views.bar.size(st, fonts, ctx, .Apps).0 } }
+    let placed = smooth.core.layout.row(items, ctx.w, GAP)
+    if grown is .Some(g) {
+        // A panel stays over its island, and one from the side opens away from the pill.
+        let at = (order.find_index { o => o == g.island }) ?? mid
+        let hold = if at < mid { 1.0 } else if at == mid { 0.5 } else { 0.0 }
+        placed = smooth.core.layout.grow(placed, g.island, g.w, hold, ctx.w, GAP, MARGIN)
+    }
+    let bottom = st.cfg.bar.edge == .Bottom
+    let pill = smooth.shell.views.bar.PILL_H
+    let line = if bottom { ctx.h - MARGIN - pill / 2.0 } else { MARGIN + pill / 2.0 }
+    let out: Vec<Place> = []
+    for p in placed {
+        let rest = if p.kind == .Pill { pill } else { smooth.shell.views.bar.H }
+        let h = if p.kind == .Pill { smooth.shell.views.bar.size(st, fonts, ctx, .Pill).1 } else { smooth.shell.views.bar.H }
+        if grown is .Some(g) { if g.island == p.kind { h = g.h } }
+        // Panels grow away from the edge.
+        out.push(Place { island: p.kind, r: smooth.shapes.rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h) })
+    }
+    out
+}
+
+/// A panel of size `s` that floats next to `from`, away from the edge.
+pub fn above(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, from: smooth.shapes.Rect, s: (f32, f32), gap: f32) -> smooth.shapes.Rect {
+    let pill = smooth.shell.views.bar.PILL_H
+    let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN))
+    let bottom = ctx.h - MARGIN - pill
+    let y = if st.cfg.bar.edge == .Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + pill - 3.0) + gap }
+    smooth.shapes.rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
+/// A menu at a point: beside the pointer, or next to the bar, never off the screen.
+pub fn at(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, x: f32, y: f32, s: (f32, f32)) -> smooth.shapes.Rect {
+    let bottom = st.cfg.bar.edge == .Bottom
+    if (bottom && y > ctx.h - STRIP) || (!bottom && y < STRIP) {
+        return above(st, ctx, smooth.shapes.rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0)
+    }
+    let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y }
+    smooth.shapes.rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
+pub fn middle(ctx: smooth.shell.ui.Ctx, s: (f32, f32)) -> smooth.shapes.Rect {
+    smooth.shapes.rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
+}

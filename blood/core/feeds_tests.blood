@@ -1,0 +1,33 @@
+namespace smooth.core.feeds
+
+test "picks a London" {
+    let t = towns(r#"{"results":[{"name":"London","admin1":"England","country":"United Kingdom","latitude":51.5,"longitude":-0.1},{"name":"London","admin1":"Ontario","country":"Canada","latitude":42.9,"longitude":-81.2}]}"#)
+    assert t.len() == 2
+    assert t[1].area == "Ontario, Canada"
+    assert towns("{}").is_empty() && towns("x").is_empty()
+}
+
+test "reads weather" {
+    let .Some(w) = weather(r#"{"current":{"time":"2026-12-24T11:15","temperature_2m":5.1,"apparent_temperature":2.0,"wind_speed_10m":9,"relative_humidity_2m":80,"weather_code":61,"is_day":1},
+          "hourly":{"time":["2026-12-24T10:00","2026-12-24T11:00","2026-12-24T12:00"],"temperature_2m":[4,5,6],"weather_code":[3,61,0],"precipitation_probability":[1,2,3]},
+          "daily":{"time":["2026-12-24"],"temperature_2m_min":[1],"temperature_2m_max":[7],"weather_code":[95]}}"#) else { fail NotFound {} }
+    assert w.sky == Sky.Rain
+    assert w.hours.len() == 2
+    assert w.hours[0].hour == 11
+    assert w.days[0].sky == Sky.Storm
+    assert w.day && w.temp > 5.0 && w.temp < 5.2
+    assert weather("{}") is .None
+}
+
+test "reads contributions" {
+    let h = r#"<td data-date="2026-12-24" id="d-0-1" data-level="3" role="x"></td><td data-date="2026-12-23" id="d-0-0" data-level="0"></td>
+          <tool-tip id="t1" for="d-0-1" x>13 contributions on December 24th.</tool-tip><tool-tip for="d-0-0">No contributions on December 23rd.</tool-tip>"#
+    assert contributions(h) == [
+        Busy { date: smooth.core.date.Date.new(2026, 12, 23), level: 0, count: 0 },
+        Busy { date: smooth.core.date.Date.new(2026, 12, 24), level: 3, count: 13 },
+    ]
+}
+
+test "reads Steam" {
+    assert vdf("\"AppState\"\n{\n\t\"appid\"\t\t\"322170\"\n\t\"name\"\t\t\"Geometry Dash\"\n}", "name") == ["Geometry Dash"]
+}

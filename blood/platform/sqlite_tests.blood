@@ -1,0 +1,18 @@
+namespace smooth.platform.sqlite_tests
+
+test "values come as text" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let .Some(db) = smooth.platform.sqlite.Db.open(":memory:") else { fail smooth.win.Hr { code: -1 } }
+            let .Some(rows) = db.rows("SELECT 'zażółć', ?1 + 1, NULL UNION ALL SELECT x'41', 2.5, ''", 41) else { fail smooth.win.Hr { code: -1 } }
+            assert rows.len() == 2
+            assert std.text.join(rows[0], "|") == "zażółć|42|"
+            assert std.text.join(rows[1], "|") == "A|2.5|"
+            assert db.rows("SELECT x FROM nothing", 0) is .None
+            db.close()
+            assert smooth.platform.sqlite.Db.open(r"C:\no\such.db") is .None
+        }
+        smooth.win.pool_free(at)
+    } }
+}

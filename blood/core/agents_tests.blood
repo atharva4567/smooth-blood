@@ -1,0 +1,50 @@
+namespace smooth.core.agents
+
+priv fn row(id: str, status: str) -> Row { Row { id: id.clone(), title: "$id ", run: "1", status: status.clone() } }
+priv fn one(r: Row) -> Phase { agents([r.clone()])[0].phase }
+priv fn with(background: str) -> Phase { one(Row { background: background.clone(), ..row("a", "completed") }) }
+priv fn phases(was: Vec<Agent>, now: Vec<Agent>) -> Vec<Phase> { news(was, now).map { a => a.phase } }
+
+test "each state has its meaning" {
+    assert one(row("a", "running")) == Phase.Working
+    assert one(row("a", "waiting")) == Phase.Working
+    assert one(row("a", "completed")) == Phase.Done
+    assert one(row("a", "failed")) == Phase.Failed
+    assert one(row("a", "interrupted")) == Phase.Idle
+    assert one(row("a", "")) == Phase.Idle
+    assert one(Row { request: "user_input", ..row("a", "running") }) == Phase.Question
+    assert one(Row { request: "command", ..row("a", "running") }) == Phase.Approval
+    assert one(Row { request: "auth_refresh", ..row("a", "running") }) == Phase.Working
+}
+
+test "it is not done while something goes on" {
+    assert one(Row { queued: true, ..row("a", "completed") }) == Phase.Working
+    assert with(r#"[{"taskId":"x","kind":"subagent"}]"#) == Phase.Working
+    assert with(r#"[{"taskId":"x","kind":"command","awaited":true}]"#) == Phase.Working
+    assert with(r#"[{"taskId":"x","kind":"command","needsUserAction":true}]"#) == Phase.Question
+    for quiet in [r#"[{"taskId":"x","kind":"command"}]"#, "[]", "null", "", "{", r#"{"kind":"subagent"}"#] { assert with(quiet) == Phase.Done }
+}
+
+test "a helper speaks through its thread" {
+    let asks = Row { parent: "b", request: "command", ..row("c", "running") }
+    let v = agents([row("a", "running"), Row { parent: "a", ..row("b", "running") }, asks.clone()])
+    assert v.len() == 1
+    assert v[0].phase == Phase.Approval && v[0].title == "a"
+    // One that goes in circles.
+    assert agents([Row { parent: "c", ..row("b", "running") }, asks.clone()]).is_empty()
+}
+
+priv fn at(status: str, run: str) -> Vec<Agent> { agents([Row { run: run.clone(), ..row("a", status) }]) }
+
+test "only changes are news" {
+    assert phases(at("running", "1"), at("completed", "1")) == [Phase.Done]
+    // It was over before the next look.
+    assert phases(at("completed", "1"), at("completed", "2")) == [Phase.Done]
+    assert phases(at("completed", "1"), at("completed", "1")).is_empty()
+    assert phases([], at("completed", "1")).is_empty()
+    assert phases(at("running", "1"), at("interrupted", "1")).is_empty()
+    let asks = agents([Row { request: "user_input", ..row("a", "running") }])
+    assert phases(at("running", "1"), asks) == [Phase.Question]
+    assert phases(asks, asks).is_empty()
+    assert !Phase.Done.wanted(.Needed) && Phase.Done.wanted(.All) && !Phase.Question.wanted(.Off)
+}

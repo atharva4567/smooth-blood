@@ -1,0 +1,149 @@
+/// Dragging something from the stash into another program. Windows runs such a drag in a loop of its
+/// own until the button is let go. That happens on another thread, so that ours goes on living and
+/// can move the picture: Windows itself draws one only over programs that ask for it.
+namespace smooth.shell.take
+
+/// What is being dragged.
+@derive(std.Json)
+pub enum Load {
+    Files(Vec<str>),
+    Text(str),
+}
+
+/// Word of the shared memory: one of ours is under way, so our own windows do not want it.
+priv const OURS: u64 = 65
+pub fn ours() -> bool needs { smooth.win.Mem } { smooth.win.shared(OURS) != 0 }
+
+/// The pointer moves with something dragged out of the stash.
+pub const DRAGGED: u32 = 401
+/// It has been let go; the text is `true` when somebody took it.
+pub const TAKEN: u32 = 402
+
+pub extern service Calls {
+    @c_symbol("smooth_take_ask") fn ask_p() -> std.ffi.CFn<fn(u64, i32, u32) -> i32>;
+    @c_symbol("smooth_take_look") fn look_p() -> std.ffi.CFn<fn(u64, u32) -> i32>;
+    @c_symbol("smooth_take_run") fn run_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_take_watch") fn watch_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+/// Is the drag to go on? With the buttons of the mouse swapped, these are swapped too.
+@c_fn("smooth_take_ask")
+pub fn on_ask(_this: u64, esc: i32, keys: u32) -> i32 {
+    // The right or the middle one: DRAGDROP_S_CANCEL
+    if esc != 0 || keys & 0x12 != 0 { return 0x0004_0101 }
+    // Nor the left one any more: DRAGDROP_S_DROP
+    if keys & 1 == 0 { 0x0004_0100 } else { 0 }
+}
+/// DRAGDROP_S_USEDEFAULTCURSORS
+@c_fn("smooth_take_look")
+pub fn on_look(_this: u64, _effect: u32) -> i32 { 0x0004_0102 }
+
+/// Begin, while the button is down. The answer is `TAKEN`.
+pub fn start(load: Load) needs { smooth.win.Os, Calls } {
+    smooth.win.set_shared(OURS, 1)
+    // The thread of the windows, and what to drag.
+    let job = smooth.win.Queue.new()
+    job.send(smooth.win.get_current_thread_id(), std.json.encode(load))
+    smooth.win.spawn(Calls.run_p().raw(), job.p)
+    smooth.win.spawn(Calls.watch_p().raw(), 0)
+}
+@c_fn("smooth_take_run")
+pub fn run(job: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let ole = smooth.win.ole_initialize_raw(0) >= 0
+            let taken = false
+            let q = smooth.win.Queue { p: job }
+            if q.next() is .Some((windows, text)) {
+                let me = smooth.win.get_current_thread_id()
+                // The button went down in one of our windows. Sharing the state of the input with that
+                // thread lets this one take over the pointer.
+                let shared = smooth.win.attach_thread_input_raw(me, windows, 1) != 0
+                taken = drag(text) catch { _ => false }
+                if shared { let _ = smooth.win.attach_thread_input_raw(me, windows, 0) }
+            }
+            q.close()
+            smooth.win.set_shared(OURS, 0)
+            smooth.win.tell(TAKEN, if taken { "true" } else { "" })
+            smooth.win.Pool.drain(0)
+            if ole { smooth.win.ole_uninitialize() }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+/// Tell about the pointer once in every picture on the screen, for as long as something is dragged.
+/// The loop of Windows speaks up only over programs that take such things.
+@c_fn("smooth_take_watch")
+pub fn watch(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        let was = (-1i32, -1i32)
+        while ours() {
+            if smooth.win.Win.dwm_flush() < 0 { smooth.win.Base.pause(8) }
+            let p = smooth.win.POINT {}
+            let _ = smooth.win.Win.get_cursor_pos(mut p)
+            if (p.x, p.y) != was {
+                was = (p.x, p.y)
+                smooth.win.tell(DRAGGED, "")
+            }
+        }
+    } }
+    0
+}
+
+priv fn drag(text: str) -> bool needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let load: Load = std.json.decode(text) catch { _ => return false }
+    let data = match load { .Files(f) => files(f)?, .Text(t) => plain(t)? }
+    let button = if smooth.win.get_system_metrics(smooth.win.SM_SWAPBUTTON) != 0 { 2 } else { 1 }
+    if smooth.win.get_async_key_state(button) >= 0 { return false }
+    let calls: Vec<u64> = [Calls.ask_p().raw(), Calls.look_p().raw()]
+    let source = smooth.win.object([smooth.win.Face { iid: smooth.win.IID_IDropSource, calls: move calls }], [], 0)
+    let effect = smooth.win.scratch(8)
+    // Only ever a copy: the picture belongs to the stash, and what was copied stays where it is.
+    let r = smooth.win.do_drag_drop_raw(data, source, 1, effect)
+    r == 0x0004_0100 && smooth.win.read<u32>(effect) != 0
+}
+/// The same object Explorer would drag, so that every program knows what to do with it.
+pub fn files(f: Vec<str>) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let ids: Vec<u64> = []
+    for p in f {
+        // The shell takes no path with slashes the other way round.
+        let id = smooth.win.il_create_from_path_w_raw(smooth.win.wide_at(smooth.platform.util.backward(p)))
+        if id != 0 { ids.push(id) }
+    }
+    if ids.is_empty() { fail smooth.win.Hr { code: -2147467259 } }
+    let list = smooth.win.scratch(ids.len() * 8)
+    for i in 0..ids.len() { smooth.win.set_word(list, i, ids[i]) }
+    let out = smooth.win.scratch(16)
+    let r = smooth.win.sh_create_shell_item_array_from_id_lists_raw(ids.len().to_u32(), list, out)
+    for id in ids { smooth.win.il_free_raw(id) }
+    smooth.win.ok(r)?
+    let all = smooth.win.IShellItemArray { p: smooth.win.own(smooth.win.word(out, 0)) }
+    let ids_at = smooth.win.scratch(32)
+    smooth.win.write(ids_at, smooth.win.BHID_DataObject)
+    smooth.win.write(ids_at + 16, smooth.win.IID_IDataObject)
+    smooth.win.ok(all.bind_to_handler_raw(0, ids_at, ids_at + 16, out + 8))?
+    smooth.win.own(smooth.win.word(out, 1))
+}
+pub fn plain(t: str) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let iid = smooth.win.scratch(16)
+    smooth.win.write(iid, smooth.win.IID_IDataObject)
+    let out = smooth.win.scratch(8)
+    smooth.win.ok(smooth.win.sh_create_data_object_raw(0, 0, 0, 0, iid, out))?
+    let data = smooth.win.IDataObject { p: smooth.win.own(smooth.win.word(out, 0)) }
+    let units = smooth.win.wide(t)
+    let bytes: Vec<u8> = []
+    for u in units {
+        bytes.push(u.to_u8())
+        bytes.push((u >> 8).to_u8())
+    }
+    let format = smooth.win.scratch(smooth.win.SIZEOF_FORMATETC.to_u64())
+    smooth.win.write(format, smooth.win.FORMATETC { cf_format: 13, dw_aspect: smooth.win.DVASPECT_CONTENT, lindex: -1, tymed: 1 })
+    let medium = smooth.win.scratch(24)
+    smooth.win.set_word(medium, 0, 1)
+    smooth.win.set_word(medium, 1, smooth.platform.clipboard.global(bytes))
+    // The object owns the memory from here on.
+    smooth.win.ok(data.set_data_raw(format, medium, 1))?
+    data.p
+}

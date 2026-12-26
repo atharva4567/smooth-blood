@@ -1,0 +1,33 @@
+namespace smooth.platform.wallpaper_tests
+
+test "a picture fills the screen from its middle" {
+    // Four columns of one brightness each.
+    let p = smooth.platform.image.Pixels { w: 4, h: 1, bgra: [] }
+    for v in [10u8, 20, 30, 40] { for _ in 0..4 { p.bgra.push(v) } }
+    let c = smooth.platform.wallpaper.crop(p, 2, 1)
+    assert "$c" == "2x1"
+    assert c.bgra[0] == 20 && c.bgra[4] == 30
+    let big = smooth.platform.wallpaper.crop(p, 8, 4)
+    assert big.bgra.len() == 8 * 4 * 4 && big.bgra[0] == 20 && big.bgra[7 * 4] == 30
+}
+test "the desktop as it is" {
+    provide { std.Unsafe, std.sys.SystemFs } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let _ = smooth.win.co_initialize_ex_raw(0, smooth.win.COINIT_MULTITHREADED.to_u32())
+            let blue = smooth.platform.wallpaper.pixels(.Colour(1, 2, 3), 3, 2)
+            assert "$blue" == "3x2" && blue.bgra[20] == 3 && blue.bgra[22] == 1 && blue.bgra[23] == 255
+            // No such file: something dark instead.
+            assert smooth.platform.wallpaper.pixels(.File("C:/no/such.png"), 1, 1).bgra == [30, 22, 20, 255]
+            let now = smooth.platform.wallpaper.current(0, 0)
+            if now is .File(f) { assert smooth.platform.util.is_file(f) }
+            let seen = smooth.platform.wallpaper.pixels(now, 32, 18)
+            assert "$seen" == "32x18" && seen.bgra.len() == 32 * 18 * 4
+            let all = smooth.platform.wallpaper.choices(5)
+            assert all.len() <= 5 && all.all({ p => p.contains("\\") && !p.contains("/") })
+            // Windows brings some along.
+            assert all.len() > 0
+        }
+        smooth.win.pool_free(at)
+    } }
+}

@@ -1,0 +1,382 @@
+namespace smooth.shell.uia_tests
+
+test "numbers lead back to places" {
+    let slots: Vec<smooth.shell.ui.Slot> = [.Menu, .Sheet, .Pop]
+    for i in smooth.core.config.ISLANDS { slots.push(.Bar(i)) }
+    let places: [smooth.shell.ui.Place; 4] = [.Chrome(0), .Chrome(7), .Body(0), .Body(900)]
+    let known: Vec<u64> = []
+    for s in slots {
+        for p in places {
+            let id = smooth.shell.uia.encode(s, p)
+            assert smooth.shell.uia.decode(id) == .Some((s, p))
+            assert !known.contains(id)
+            known.push(id)
+        }
+        assert !known.contains(smooth.shell.uia.group(s))
+        known.push(smooth.shell.uia.group(s))
+    }
+    assert smooth.shell.uia.decode(0) is .None
+    assert smooth.shell.uia.decode(99 << 20) is .None
+}
+
+priv const NAME: i32 = 30005
+priv const KIND: i32 = 30003
+
+/// A property: what kind of thing it is, and the word with it.
+priv fn property(p: u64, id: i32) -> (u16, u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    // Full of something else, as the memory of whoever asks may be.
+    let at = smooth.win.scratch(24)
+    for i in 0u64..3 { smooth.win.set_word(at, i, 0xdddd_dddd_dddd_dddd) }
+    smooth.win.ok(smooth.win.IRawElementProviderSimple.of(p)?.get_property_value_raw(id, at))?
+    (smooth.win.read<u16>(at), smooth.win.word(at, 1))
+}
+priv fn text(p: u64, id: i32) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let (kind, at) = property(p, id)?
+    if kind != 8 { return "no text" }
+    let s = smooth.win.text_at(at)
+    smooth.win.sys_free_string_raw(at)
+    s
+}
+priv fn number(p: u64, id: i32) -> i32 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let (kind, n) = property(p, id)?
+    if kind == 3 { n.to_u32().to_i32() } else { -1 }
+}
+priv fn yes(p: u64, id: i32) -> bool needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let (kind, n) = property(p, id)?
+    kind == 11 && n & 0xffff == 0xffff
+}
+/// The neighbour in a direction, or 0.
+priv fn near(p: u64, d: i32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let out = smooth.win.scratch(8)
+    smooth.win.set_word(out, 0, 77)
+    smooth.win.ok(smooth.win.IRawElementProviderFragment.of(p)?.navigate_raw(d, out))?
+    smooth.win.own(smooth.win.word(out, 0))
+}
+priv fn pattern(p: u64, id: i32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let out = smooth.win.scratch(8)
+    smooth.win.set_word(out, 0, 77)
+    smooth.win.ok(smooth.win.IRawElementProviderSimple.of(p)?.get_pattern_provider_raw(id, out))?
+    smooth.win.own(smooth.win.word(out, 0))
+}
+/// Which patterns something has, of the five we know.
+priv fn patterns(p: u64) -> Vec<i32> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let v: Vec<i32> = []
+    for id in [10000i32, 10002, 10003, 10010, 10015] { if pattern(p, id)? != 0 { v.push(id) } }
+    v
+}
+priv fn asked() -> Option<(u64, u32, f32, str)> needs { smooth.win.Os } {
+    if smooth.shell.win.next() is .Some(.Ask(_, id, what, value, text)) { .Some((id, what, value, text.clone())) } else { .None }
+}
+priv fn spot(p: smooth.shell.ui.Place, name: str, role: smooth.shell.ui.Role, x: f32, y: f32) -> smooth.shell.uia.Node {
+    smooth.shell.uia.Node { id: smooth.shell.uia.encode(.Sheet, p), parent: smooth.shell.uia.group(.Sheet), name: name.clone(), role: .Some(role), r: smooth.shapes.rect(x, y, 40.0, 20.0) }
+}
+priv fn sheet(h: u64, n: u64) -> u64 needs { smooth.win.Os, smooth.shell.uia.Calls } { smooth.shell.uia.item(h, smooth.shell.uia.encode(.Sheet, .Chrome(n))) }
+priv fn written(p: u64) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let out = smooth.win.scratch(8)
+    smooth.win.ok(smooth.win.IValueProvider { p: pattern(p, 10002)? }.value_raw(out))?
+    let s = smooth.win.text_at(smooth.win.word(out, 0))
+    smooth.win.sys_free_string_raw(smooth.win.word(out, 0))
+    s
+}
+/// Two layers: a menu with one button over a corner of a sheet with one of everything.
+priv fn shown() -> Vec<smooth.shell.uia.Node> {
+    let slider = spot(.Chrome(3), "Głośność", .Slider, 10.0, 100.0)
+    slider.value = 0.424
+    let field = spot(.Chrome(4), "Szukaj", .Field, 10.0, 130.0)
+    field.text = .Some("zażółć")
+    let secret = spot(.Chrome(5), "Password", .Field, 10.0, 160.0)
+    secret.secret = true
+    let far = spot(.Body(0), "Out of sight", .Button, 10.0, 10.0)
+    far.hidden = true
+    [
+        smooth.shell.uia.Node { id: smooth.shell.uia.group(.Menu), name: "Menu", r: smooth.shapes.rect(0.0, 0.0, 30.0, 30.0) },
+        smooth.shell.uia.Node { id: smooth.shell.uia.encode(.Menu, .Chrome(0)), parent: smooth.shell.uia.group(.Menu), name: "Open", role: .Some(.Button), r: smooth.shapes.rect(0.0, 0.0, 30.0, 10.0) },
+        smooth.shell.uia.Node { id: smooth.shell.uia.group(.Sheet), name: "Sheet", r: smooth.shapes.rect(0.0, 0.0, 90.0, 190.0) },
+        spot(.Chrome(0), "Close", .Button, 10.0, 10.0),
+        spot(.Chrome(1), "Wi-Fi", .Toggle(true), 10.0, 40.0),
+        spot(.Chrome(2), "Dark", .Radio(false), 10.0, 70.0),
+        slider,
+        field,
+        secret,
+        far,
+    ]
+}
+
+test "a screen reader finds its way" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.shell.win.Calls, smooth.shell.uia.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.shell.win.register()?
+            let (show, h) = smooth.shell.win.pair(100, 200, 90, 190)?
+            // A second window has a copy of its own.
+            smooth.shell.uia.publish(show, [smooth.shell.uia.Node { id: smooth.shell.uia.group(.Pop), name: "Other", r: smooth.shapes.rect(0.0, 0.0, 9.0, 9.0) }], 0)
+            smooth.shell.uia.publish(h, [], 0)
+            assert near(smooth.shell.uia.root(h), smooth.win.NavigateDirection_FirstChild)? == 0
+            // The new copy takes the place of the old one.
+            smooth.shell.uia.publish(h, shown(), smooth.shell.uia.encode(.Sheet, .Chrome(4)))
+
+            let root = smooth.shell.uia.root(h)
+            assert text(root, NAME)? == "Smooth" && number(root, KIND)? == 50033 && yes(root, 30009)?
+            assert property(root, 30013)?.0 == 0
+            assert patterns(root)?.is_empty()
+            let simple = smooth.win.IRawElementProviderSimple.of(root)?
+            assert simple.provider_options()? == 34
+            // The part Windows itself knows about the window.
+            assert simple.host_raw_element_provider()?.p != 0
+            let whole = smooth.win.IRawElementProviderFragment.of(root)?
+            let r = whole.bounding_rectangle()?
+            assert r.left == 100.0 && r.top == 200.0 && r.width == 90.0 && r.height == 190.0
+            assert whole.fragment_root()?.p != 0
+            whole.set_focus()?
+
+            // Down, along and up again.
+            let menu = near(root, smooth.win.NavigateDirection_FirstChild)?
+            let sheet = near(root, smooth.win.NavigateDirection_LastChild)?
+            assert text(menu, NAME)? == "Menu" && text(sheet, NAME)? == "Sheet" && number(sheet, KIND)? == 50026
+            assert text(near(menu, smooth.win.NavigateDirection_NextSibling)?, NAME)? == "Sheet"
+            assert near(menu, smooth.win.NavigateDirection_PreviousSibling)? == 0 && near(sheet, smooth.win.NavigateDirection_NextSibling)? == 0
+            assert text(near(menu, smooth.win.NavigateDirection_Parent)?, NAME)? == "Smooth"
+            assert text(near(near(menu, smooth.win.NavigateDirection_FirstChild)?, smooth.win.NavigateDirection_Parent)?, NAME)? == "Menu"
+            assert near(root, smooth.win.NavigateDirection_Parent)? == 0
+            let names: Vec<str> = []
+            let kinds: Vec<i32> = []
+            let can: Vec<Vec<i32>> = []
+            let each: Vec<u64> = []
+            let p = near(sheet, smooth.win.NavigateDirection_FirstChild)?
+            while p != 0 {
+                names.push(text(p, NAME)?)
+                kinds.push(number(p, KIND)?)
+                can.push(patterns(p)?)
+                each.push(p)
+                p = near(p, smooth.win.NavigateDirection_NextSibling)?
+            }
+            assert std.text.join(names, "|") == "Close|Wi-Fi|Dark|Głośność|Szukaj|Password|Out of sight"
+            assert kinds == [50000, 50002, 50013, 50015, 50004, 50004, 50000]
+            // Each can do what its kind can, and a group can do nothing.
+            assert can == [[10000], [10015], [10000, 10010], [10003], [10002], [10002], [10000]]
+            assert patterns(sheet)?.is_empty() && !yes(sheet, 30009)?
+            assert text(near(near(sheet, smooth.win.NavigateDirection_LastChild)?, smooth.win.NavigateDirection_PreviousSibling)?, NAME)? == "Password"
+
+            // Out of sight, secret, with the keyboard; its number as text.
+            assert yes(each[6], 30022)? && !yes(each[0], 30022)?
+            assert yes(each[5], 30019)? && !yes(each[4], 30019)?
+            assert yes(each[4], 30008)? && !yes(each[5], 30008)?
+            assert yes(each[0], 30010)? && yes(each[0], 30016)? && yes(each[0], 30017)? && yes(each[0], 30009)?
+            assert text(each[4], 30011)? == "200004"
+            assert property(each[0], 30013)?.0 == 0
+            let r = smooth.win.IRawElementProviderFragment.of(each[1])?.bounding_rectangle()?
+            assert r.left == 110.0 && r.top == 240.0 && r.width == 40.0 && r.height == 20.0
+            // Two numbers: Windows puts the window's in place of the first.
+            let ids = smooth.win.scratch(8)
+            assert smooth.win.IRawElementProviderFragment.of(each[4])?.get_runtime_id_raw(ids) == 0
+            let list = smooth.win.word(ids, 0)
+            let one = smooth.win.scratch(8)
+            let got: Vec<u32> = []
+            for i in 0i32..2 {
+                let which = smooth.win.scratch(8)
+                smooth.win.write(which, i)
+                assert smooth.win.safe_array_get_element_raw(list, which, one) == 0
+                got.push(smooth.win.read<u32>(one))
+            }
+            assert got == [3, 0x200004]
+            let _ = smooth.win.safe_array_destroy_raw(list)
+
+            // By point: the menu lies above the sheet, what is out of sight does not count.
+            let top = smooth.win.IRawElementProviderFragmentRoot.of(root)?
+            assert text(top.element_provider_from_point(105.0, 205.0)?.p, NAME)? == "Open"
+            assert text(top.element_provider_from_point(115.0, 220.0)?.p, NAME)? == "Menu"
+            assert text(top.element_provider_from_point(145.0, 215.0)?.p, NAME)? == "Close"
+            assert text(top.element_provider_from_point(185.0, 215.0)?.p, NAME)? == "Sheet"
+            assert top.element_provider_from_point(95.0, 215.0)?.p == 0
+            assert text(top.get_focus()?.p, NAME)? == "Szukaj"
+
+            smooth.shell.uia.forget(show)
+            smooth.shell.uia.forget(h)
+            smooth.shell.win.destroy(h)
+            smooth.shell.win.destroy(show)
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "what a screen reader asks for becomes an event" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.shell.win.Calls, smooth.shell.uia.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.shell.win.register()?
+            let (show, h) = smooth.shell.win.pair(0, 0, 90, 190)?
+            smooth.shell.uia.publish(h, shown(), 0)
+            while smooth.shell.win.next() is .Some(_) { }
+            let (button, toggle, radio, slider, field, secret) = (sheet(h, 0), sheet(h, 1), sheet(h, 2), sheet(h, 3), sheet(h, 4), sheet(h, 5))
+
+            smooth.win.IInvokeProvider { p: pattern(button, 10000)? }.invoke()?
+            assert smooth.shell.win.next() == .Some(.Ask(h, 0x200000, smooth.shell.uia.PRESS, 0.0, ""))
+            smooth.win.IRawElementProviderFragment.of(button)?.set_focus()?
+            assert asked() == .Some((0x200000, smooth.shell.uia.FOCUS, 0.0, ""))
+
+            let t = smooth.win.IToggleProvider { p: pattern(toggle, 10015)? }
+            assert t.toggle_state()? == 1
+            t.toggle()?
+            assert asked() == .Some((0x200001, smooth.shell.uia.PRESS, 0.0, ""))
+
+            let s = smooth.win.ISelectionItemProvider { p: pattern(radio, 10010)? }
+            assert s.is_selected()? == 0
+            s.select()?
+            s.add_to_selection()?
+            s.remove_from_selection()?
+            assert s.selection_container()?.p == 0
+            assert asked() == .Some((0x200002, smooth.shell.uia.PRESS, 0.0, ""))
+            assert asked() == .Some((0x200002, smooth.shell.uia.PRESS, 0.0, ""))
+            assert asked() is .None
+
+            let v = smooth.win.IRangeValueProvider { p: pattern(slider, 10003)? }
+            assert v.value()? == 42.0 && v.minimum()? == 0.0 && v.maximum()? == 100.0 && v.large_change()? == 10.0 && v.small_change()? == 5.0
+            // Only as much is written as there is room for.
+            let room = smooth.win.scratch(8)
+            smooth.win.set_word(room, 0, 0x7777_7777_7777_7777)
+            assert v.is_read_only_raw(room) == 0 && smooth.win.word(room, 0) == 0x7777_7777_0000_0000
+            v.set_value(75.0)?
+            v.set_value(1000.0)?
+            v.set_value(-3.0)?
+            assert asked() == .Some((0x200003, smooth.shell.uia.VALUE, 0.75, ""))
+            assert asked() == .Some((0x200003, smooth.shell.uia.VALUE, 1.0, ""))
+            assert asked() == .Some((0x200003, smooth.shell.uia.VALUE, 0.0, ""))
+
+            assert written(field)? == "zażółć" && written(secret)? == ""
+            let f = smooth.win.IValueProvider { p: pattern(field, 10002)? }
+            assert f.set_value_raw(smooth.win.wide_at("łódź 😀")) == 0
+            assert asked() == .Some((0x200004, smooth.shell.uia.TEXT, 0.0, "łódź 😀"))
+
+            // What is on: the copy says so, not the object.
+            smooth.shell.uia.publish(h, [spot(.Chrome(1), "Wi-Fi", .Toggle(false), 0.0, 0.0), spot(.Chrome(2), "Dark", .Radio(true), 0.0, 0.0)], 0)
+            assert t.toggle_state()? == 0 && s.is_selected()? != 0
+
+            // A place that is gone says so.
+            let gone = smooth.shell.uia.GONE
+            assert gone == smooth.win.UIA_E_ELEMENTNOTAVAILABLE.to_i32()
+            let out = smooth.win.scratch(64)
+            let (one, side) = (smooth.win.IRawElementProviderSimple.of(button)?, smooth.win.IRawElementProviderFragment.of(button)?)
+            assert one.get_property_value_raw(NAME, out) == gone && one.get_pattern_provider_raw(10000, out) == gone
+            assert side.navigate_raw(smooth.win.NavigateDirection_Parent, out) == gone && side.bounding_rectangle_raw(out) == gone
+            assert smooth.win.IInvokeProvider.of(button)?.invoke_raw() == gone
+            assert smooth.win.IRangeValueProvider.of(slider)?.value_raw(out) == gone && f.value_raw(out) == gone
+            assert smooth.win.IToggleProvider.of(button)?.toggle_state_raw(out) == gone && smooth.win.ISelectionItemProvider.of(button)?.is_selected_raw(out) == gone
+            assert asked() is .None
+
+            // Windows asks the window, and is told; about a window that shows nothing it is not.
+            assert smooth.shell.uia.answer(h, 0, -25) is .Some(_)
+            assert smooth.shell.uia.answer(h, 0, -4) is .None && smooth.shell.uia.answer(show, 0, -25) is .None
+            assert smooth.win.send_message_w(h, 0x003D, 0, -25) != 0
+            // Without an object there is nothing to tell anybody, but the calls themselves are right.
+            assert smooth.win.uia_raise_automation_event_raw(0, smooth.win.UIA_AutomationFocusChangedEventId) == -2147024809
+            assert smooth.win.uia_raise_notification_event_raw(0, smooth.win.NotificationKind_Other, smooth.win.NotificationProcessing_ImportantMostRecent, 0, 0) == -2147024809
+            // Nothing is said while nobody listens. If somebody does, they are left in peace.
+            if !smooth.shell.uia.listening() {
+                smooth.shell.uia.announce(h, "x")
+                smooth.shell.uia.focused(h, 0x200001)
+                // Those two stop there, so what they would have called is tried by itself.
+                let word = smooth.win.sys_alloc_string_raw(smooth.win.wide_at("x"))
+                assert smooth.win.uia_raise_automation_event_raw(smooth.shell.uia.item(h, 0x200001), smooth.win.UIA_AutomationFocusChangedEventId) == 0
+                assert smooth.win.uia_raise_notification_event_raw(smooth.shell.uia.root(h), smooth.win.NotificationKind_Other, smooth.win.NotificationProcessing_ImportantMostRecent, word, word) == 0
+                smooth.win.sys_free_string_raw(word)
+            }
+            smooth.shell.uia.forget(h)
+            smooth.shell.uia.forget(h)
+            assert smooth.shell.uia.answer(h, 0, -25) is .None
+            assert one.get_property_value_raw(NAME, out) == gone
+            smooth.shell.win.destroy(h)
+            smooth.shell.win.destroy(show)
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+// The other side: what a program that reads the screen sees of our window, through Windows itself.
+extern service Reader {
+    @c_symbol("smooth_test_reader") fn reader_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+/// Words: the window, a queue for what was found.
+@c_fn("smooth_test_reader")
+pub fn on_read(arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let q = smooth.win.Queue { p: smooth.win.word(arg, 1) }
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            read(smooth.win.word(arg, 0), q) catch { e => q.send(1, "error ${e.code}") }
+            smooth.win.Pool.drain(0)
+            smooth.win.co_uninitialize()
+        }
+        smooth.win.pool_free(at)
+        q.send(0, "")
+    } }
+    0
+}
+priv fn read(h: u64, q: smooth.win.Queue) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let u = smooth.win.IUIAutomation { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.CUIAutomation, 0, smooth.win.CLSCTX_INPROC_SERVER, smooth.win.IID_IUIAutomation)?) }
+    let walk = u.raw_view_walker()?
+    let top = u.element_from_handle(h)?
+    q.send(1, told(top)?)
+    let group = walk.get_first_child_element(top.p)?
+    q.send(1, told(group)?)
+    let p = walk.get_first_child_element(group.p)?
+    while p.p != 0 {
+        q.send(1, told(p)?)
+        // UIA_InvokePatternId
+        let press = p.get_current_pattern(10000) catch { _ => 0 }
+        if press != 0 { smooth.win.IUIAutomationInvokePattern.of(press)?.invoke()? }
+        p = walk.get_next_sibling_element(p.p)?
+    }
+}
+priv fn told(e: smooth.win.IUIAutomationElement) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let out = smooth.win.scratch(8)
+    smooth.win.ok(e.current_name_raw(out))?
+    let s = smooth.win.text_at(smooth.win.word(out, 0))
+    smooth.win.sys_free_string_raw(smooth.win.word(out, 0))
+    "$s ${e.current_control_type()?}"
+}
+
+test "Windows can read our window to another program" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.shell.win.Calls, smooth.shell.uia.Calls, Reader } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            assert smooth.win.ole_initialize_raw(0) >= 0
+            smooth.shell.win.register()?
+            let (show, h) = smooth.shell.win.pair(0, 0, 90, 190)?
+            smooth.shell.uia.publish(h, [
+                smooth.shell.uia.Node { id: smooth.shell.uia.group(.Sheet), name: "Sheet", r: smooth.shapes.rect(0.0, 0.0, 90.0, 190.0) },
+                spot(.Chrome(0), "Zażółć", .Button, 10.0, 10.0),
+                spot(.Chrome(1), "Wi-Fi", .Toggle(true), 10.0, 40.0),
+            ], 0)
+            while smooth.shell.win.next() is .Some(_) { }
+            let q = smooth.win.Queue.new()
+            let arg = smooth.win.alloc(16)
+            smooth.win.set_word(arg, 0, h)
+            smooth.win.set_word(arg, 1, q.p)
+            smooth.win.spawn(Reader.reader_p().raw(), arg)
+            let found: Vec<str> = []
+            let asks: Vec<u64> = []
+            let done = false
+            let m = smooth.win.MSG {}
+            let since = smooth.win.now()
+            // The answers are given while this thread takes its messages, as the program does.
+            while !done && smooth.win.now() - since < 20_000_000_000 {
+                while smooth.win.peek_message_w(mut m, 0, 0, 0, smooth.win.PM_REMOVE) { let _ = smooth.win.dispatch_message_w(m) }
+                while smooth.shell.win.next() is .Some(e) { if e is .Ask(_, id, _, _, _) { asks.push(id) } }
+                while q.next() is .Some((kind, text)) { if kind == 0 { done = true } else { found.push(text.clone()) } }
+                smooth.win.Base.pause(2)
+            }
+            assert done
+            assert std.text.join(found, "|") == "Smooth 50033|Sheet 50026|Zażółć 50000|Wi-Fi 50002"
+            assert asks == [0x200000]
+            smooth.shell.uia.forget(h)
+            smooth.shell.win.destroy(h)
+            smooth.shell.win.destroy(show)
+            q.close()
+            smooth.win.free(arg)
+            smooth.win.Pool.drain(0)
+            smooth.win.ole_uninitialize()
+        }
+        smooth.win.pool_free(at)
+    } }
+}

@@ -1,0 +1,27 @@
+namespace smooth.shell.views.home
+
+priv fn named(kind: smooth.core.stash.Kind) -> str needs { smooth.core.i18n.Lang } { title(smooth.core.stash.Item { id: 1, at: 0, pinned: false, kind: kind.clone() }) }
+
+test "how long ago" {
+    provide { smooth.core.i18n.English } {
+        assert since(59) == "now" && since(60) == "1 min" && since(3599) == "59 min" && since(7300) == "2 h" && since(86400) == "1 day" && since(200_000) == "2 days"
+    }
+}
+test "names of copied things" {
+    provide { smooth.core.i18n.English } {
+        assert named(.Text("https://www.example.com/a/")) == "example.com/a" && named(.Text("two\n words")) == "two words"
+        assert named(.Files([r"C:\Folder\"])) == "Folder" && named(.Files(["C:/a.txt", "C:/b.txt"])) == "a.txt +1" && named(.Files([])) == ""
+        assert named(.Image("x.png")) == "Picture" && named(.Code { code: "123456", from: "" }) == "123 456"
+    }
+}
+test "weeks of a month" {
+    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
+    let st = smooth.shell.state.State.new(smooth.core.config.Config.default(), look, 0)
+    assert weeks(st) == 1
+    st.month = true
+    // From a Monday, exactly four weeks; from a Saturday, six.
+    st.day = smooth.core.date.Date.new(2021, 2, 20)
+    assert weeks(st) == 4
+    st.day = smooth.core.date.Date.new(2026, 8, 1)
+    assert weeks(st) == 6
+}

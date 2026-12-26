@@ -1,0 +1,116 @@
+namespace smooth.win_tests
+
+extern service Calls {
+    @c_symbol("smooth_test_worker") fn worker_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_test_number") fn number_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+/// Answers every message with twice its text and one file it wrote, until it gets a 0.
+@c_fn("smooth_test_worker")
+pub fn worker(arg: u64) -> u32 {
+    provide { std.Unsafe, std.sys.SystemFs } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let q = smooth.win.Queue { p: arg }
+            while q.wait(smooth.win.FOREVER) is .Some((kind, text)) {
+                if kind == 0 { break }
+                let there = std.sys.Fs.exists("C:/Windows") ?? false
+                smooth.win.tell(kind + 1, "$text$text $there")
+                smooth.win.Pool.drain(0)
+            }
+            smooth.win.tell(99, "")
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+
+test "threads talk through queues" {
+    provide { std.Unsafe } { provide { smooth.win.Base, Calls } {
+        let q = smooth.win.Queue.new()
+        smooth.win.spawn(Calls.worker_p().raw(), q.p)
+        for i in 0u32..100 { q.send(i + 1, "żółw $i ") }
+        q.send(0, "")
+        let main = smooth.win.main_queue()
+        for i in 0u32..100 {
+            let .Some((kind, text)) = main.wait(5000) else { fail smooth.win.Hr { code: -1 } }
+            assert kind == i + 2
+            assert text == "żółw $i żółw $i  true"
+        }
+        assert main.wait(5000) is .Some((99, _))
+        assert main.next() is .None
+        assert main.wait(1) is .None
+    } }
+}
+
+/// Blood keeps memory for every thread that ends, so they must be used again.
+test "threads that are done do the next job" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let main = smooth.win.main_queue()
+        while main.next() is .Some(_) { }
+        let seen: Vec<u64> = []
+        for _ in 0u32..40 {
+            for _ in 0u32..3 { smooth.win.spawn(Calls.number_p().raw(), 5) }
+            for _ in 0u32..3 {
+                let .Some((kind, text)) = main.wait(5000) else { fail smooth.win.Hr { code: -1 } }
+                assert kind == 5
+                let n = std.num.parse_u64(text)?
+                if !seen.contains(n) { seen.push(n) }
+            }
+            // Time to become free again.
+            smooth.win.Base.pause(5)
+        }
+        assert seen.len() < 20
+    } }
+}
+/// Says which thread it is.
+@c_fn("smooth_test_number")
+pub fn number(kind: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } { smooth.win.tell(kind.to_u32(), "${smooth.win.Win.get_current_thread_id()}") } }
+    0
+}
+
+test "the program's memory is one" {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        smooth.win.set_shared(200, 7)
+        assert smooth.win.shared(200) == 7
+        assert smooth.win.shared(201) == 0
+        assert smooth.win.home() == smooth.win.home()
+    } }
+}
+
+test "the pool gives back what came after the mark" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            // More than it has room for at first.
+            for _ in 0..3000 { let _ = smooth.win.scratch(16) }
+            let m = smooth.win.Pool.mark()
+            assert m == 3000
+            let kept = smooth.win.object([smooth.win.Face { iid: smooth.win.UNKNOWN, calls: [] }], [5], 0)
+            let held = smooth.win.object([smooth.win.Face { iid: smooth.win.UNKNOWN, calls: [] }], [kept, 6], 1)
+            let _ = smooth.win.add_ref(held)
+            smooth.win.Pool.drain(m)
+            assert smooth.win.Pool.mark() == 3000
+            // Both are still there, one because the other holds it.
+            assert smooth.win.data(held, 1) == 6
+            assert smooth.win.data(smooth.win.data(held, 0), 0) == 5
+            smooth.win.release(held)
+            let h = smooth.win.hs("text")
+            assert h != 0
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "texts" {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        assert smooth.win.text(smooth.win.wide("ąę😀")) == "ąę😀"
+        let at = smooth.win.keep_wide("ąę😀")
+        assert smooth.win.text_at(at) == "ąę😀"
+        smooth.win.free(at)
+        assert smooth.win.take_hstring(smooth.win.hstring("x")) == "x"
+        assert smooth.win.take_hstring(0) == ""
+        let a = smooth.win.now()
+        assert smooth.win.now() >= a
+    } }
+}

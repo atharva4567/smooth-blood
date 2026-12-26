@@ -1,0 +1,119 @@
+namespace smooth.platform.net
+
+test "names cannot break the profile" {
+    let p = profile("a<b>&\"c", "p&<w")
+    assert p.contains("<name>a&lt;b&gt;&amp;&quot;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w</keyMaterial>")
+    let open = profile("open", "")
+    assert !open.contains("sharedKey") && open.contains(">manual<") && p.contains(">auto<")
+}
+
+test "commands survive the way to the worker" {
+    let all: Vec<Cmd> = [.Refresh, .Scan, .WifiPower(true), .BluetoothPower(false), .Connect("a\"ż", .None), .Connect("b", .Some("p&\\w")), .Check("c", 10), .Disconnect]
+    for c in all {
+        let back: Cmd = std.json.decode(std.json.encode(c))?
+        assert back == c
+    }
+}
+
+priv fn put(l: u64, i: u64, ssid: str, signal: u32, secure: i32, flags: u32, name: str) needs { smooth.win.Mem } {
+    let n = smooth.win.WLAN_AVAILABLE_NETWORK { wlan_signal_quality: signal, b_security_enabled: secure, dw_flags: flags }
+    let b = std.bytes.of_str(ssid)
+    n.dot11_ssid.u_ssid_length = b.len().to_u32()
+    for j in 0..b.len() { n.dot11_ssid.uc_ssid[j] = b[j] }
+    let w = smooth.win.wide(name)
+    for j in 0..w.len() { n.str_profile_name[j] = w[j] }
+    smooth.win.write(l + 8 + i * smooth.win.SIZEOF_WLAN_AVAILABLE_NETWORK.to_u64(), n)
+}
+test "a list of networks" {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        // As big as Windows says it is.
+        assert smooth.win.SIZEOF_WLAN_AVAILABLE_NETWORK == 628
+        let l = smooth.win.alloc(8 + 6 * 628)
+        smooth.win.write<u32>(l, 6)
+        put(l, 0, "far", 20, 1, 0, "")
+        put(l, 1, "twice", 40, 0, 0, "")
+        put(l, 2, "", 99, 0, 0, "")
+        put(l, 3, "twice", 60, 1, 2, "twice 2")
+        put(l, 4, "żółw", 10, 1, 3, "home")
+        put(l, 5, "near", 90, 0, 0, "")
+        let all = networks_at(l)
+        smooth.win.free(l)
+        assert all.len() == 4
+        assert all[0].ssid == "żółw" && all[0].connected && all[0].known && all[0].profile == "home"
+        assert all[1] == Wifi { ssid: "twice", signal: 60, secure: true, known: true, connected: false, profile: "twice 2" }
+        assert all[2].ssid == "near" && !all[2].secure
+        assert all[3].ssid == "far"
+    } }
+}
+
+test "devices in order" {
+    let all: Vec<Bluetooth> = [
+        Bluetooth { name: "b", connected: false, battery: .None },
+        Bluetooth { name: "", connected: true, battery: .None },
+        Bluetooth { name: "A", connected: false, battery: .None },
+        Bluetooth { name: "z", connected: true, battery: .Some(50) },
+    ]
+    tidy(mut all)
+    assert all.len() == 3 && all[0].name == "z" && all[1].name == "A" && all[2].name == "b"
+}
+
+test "a collection of one text" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let c = smooth.win.query(one_text("żółw"), smooth.win.IID_IIterable_String)?
+            let i: u64 = 0
+            assert smooth.win.Base.get_u64(smooth.win.slot(c, 6), c, mut i) == 0
+            let it = smooth.win.query(smooth.win.own(i), smooth.win.IID_IIterator_String)?
+            let text: u64 = 0
+            let has: u32 = 0
+            assert smooth.win.Base.get_u32(smooth.win.slot(it, 7), it, mut has) == 0 && has == 1
+            assert smooth.win.Base.get_u64(smooth.win.slot(it, 6), it, mut text) == 0
+            assert smooth.win.take_hstring(text) == "żółw"
+            assert smooth.win.Base.get_u32(smooth.win.slot(it, 8), it, mut has) == 0 && has == 0
+            assert smooth.win.Base.get_u32(smooth.win.slot(it, 7), it, mut has) == 0 && has == 0
+            assert smooth.win.Base.get_u64(smooth.win.slot(it, 6), it, mut text) < 0
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "a command that comes later" {
+    provide { std.Unsafe } { provide { smooth.win.Base, Calls } {
+        let me = Sender { q: smooth.win.Queue.new() }
+        later(me, 50, .Check("a", 3))
+        assert me.q.next() is .None
+        let .Some((1, text)) = me.q.wait(5000) else { assert false; return }
+        let c: Cmd = std.json.decode(text)?
+        assert c == Cmd.Check("a", 3)
+    } }
+}
+
+// Only looks. The list of Wi-Fi networks is left alone: asking for it can make Windows show its
+// question about the location.
+test "the network of this computer, untouched" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            let tx = start()
+            let .Some((kind, text)) = smooth.win.main_queue().wait(60000) else { assert false; return }
+            assert kind == NET
+            let now: Net = std.json.decode(text)?
+            assert now.bars <= 4 && now.networks.is_empty() && now.failed is .None
+            assert !now.online || !now.name.is_empty()
+            tx.end()
+
+            if wlan() is .Some(w) {
+                assert w.interface != smooth.win.Guid {}
+                w.close()
+            }
+            // Asked the way the worker does, but failing aloud.
+            let _ = classic()?
+            let _ = low_energy()?
+            let _ = levels()?
+            for d in paired() { assert !d.name.is_empty() && (d.battery ?? 0) <= 100 }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

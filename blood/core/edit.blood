@@ -1,0 +1,134 @@
+/// A single-line text field without the drawing. Positions count characters, not bytes.
+namespace smooth.core.edit
+
+/// Nothing that is typed here is longer; a whole log pasted by mistake is.
+priv const MOST: u64 = 2000
+
+@derive(Eq, Default)
+pub struct TextBox {
+    pub text: str
+    pub caret: u64
+    /// The other end of the selection.
+    pub anchor: u64
+}
+
+@derive(Copy, Eq)
+pub enum Move { Left, Right, WordLeft, WordRight, Start, End }
+
+pub fn TextBox.new(text: str) -> TextBox {
+    let n = text.char_count()
+    TextBox { text: text.clone(), caret: n, anchor: n }
+}
+
+pub fn TextBox.len(t: TextBox) -> u64 { t.text.char_count() }
+pub fn TextBox.is_empty(t: TextBox) -> bool { t.text.is_empty() }
+pub fn TextBox.set(mut t: TextBox, text: str) { t = TextBox.new(text) }
+
+pub fn TextBox.selection(t: TextBox) -> (u64, u64) {
+    (std.num.min(t.caret, t.anchor), std.num.max(t.caret, t.anchor))
+}
+
+pub fn TextBox.selected(t: TextBox) -> str {
+    let s = t.selection()
+    part(t.text, s.0, s.1)
+}
+
+/// The text before a position, for measuring.
+pub fn TextBox.before(t: TextBox, at: u64) -> str { part(t.text, 0, at) }
+
+pub fn TextBox.insert(mut t: TextBox, s: str) {
+    let end = s.len()
+    while end > 0 && (s.byte(end - 1) == '\r' || s.byte(end - 1) == '\n') { end -= 1 }
+    let sel = t.selection()
+    let used = t.len() - (sel.1 - sel.0)
+    let room = if used < MOST { MOST - used } else { 0 }
+    // One line only: pasted line breaks become spaces.
+    let clean = ""
+    let head = s[0..end].clone()
+    let flat = head.replace("\r\n", " ")
+    for c in flat.chars() {
+        if room == 0 { break }
+        room -= 1
+        if c < 32 || (c >= 127 && c < 160) { clean.push(" ") } else { clean.push_scalar(c) }
+    }
+    put(mut t, sel.0, sel.1, clean)
+}
+
+pub fn TextBox.go(mut t: TextBox, m: Move, select: bool) {
+    let sel = t.selection()
+    let some = sel.0 != sel.1
+    // Arrow keys drop a selection at its edge.
+    t.caret = if m is .Left && !select && some {
+        sel.0
+    } else if m is .Right && !select && some {
+        sel.1
+    } else {
+        goal(t, m)
+    }
+    if !select { t.anchor = t.caret }
+}
+
+pub fn TextBox.place(mut t: TextBox, at: u64, select: bool) {
+    t.caret = std.num.min(at, t.len())
+    if !select { t.anchor = t.caret }
+}
+
+pub fn TextBox.select_all(mut t: TextBox) {
+    t.anchor = 0
+    t.caret = t.len()
+}
+
+/// Delete the selection, or what `m` jumps over.
+pub fn TextBox.delete(mut t: TextBox, m: Move) {
+    let sel = t.selection()
+    if sel.0 != sel.1 {
+        put(mut t, sel.0, sel.1, "")
+        return
+    }
+    let to = goal(t, m)
+    let from = t.caret
+    put(mut t, std.num.min(to, from), std.num.max(to, from), "")
+}
+
+/// Characters `a` to `b` of a text.
+pub fn part(s: str, a: u64, b: u64) -> str {
+    let out = ""
+    let i: u64 = 0
+    for c in s.chars() {
+        if i >= b { break }
+        if i >= a { out.push_scalar(c) }
+        i += 1
+    }
+    out
+}
+
+priv fn put(mut t: TextBox, a: u64, b: u64, with: str) {
+    let out = part(t.text, 0, a)
+    out.push(with)
+    out.push(part(t.text, b, std.u64.MAX))
+    t.text = out
+    t.caret = a + with.char_count()
+    t.anchor = t.caret
+}
+
+priv fn goal(t: TextBox, m: Move) -> u64 {
+    let space: Vec<bool> = []
+    for c in t.text.chars() { space.push(std.text.is_whitespace(c)) }
+    let n = space.len()
+    let i = t.caret
+    match m {
+        .Left => return if i > 0 { i - 1 } else { 0 },
+        .Right => return std.num.min(i + 1, n),
+        .Start => return 0,
+        .End => return n,
+        .WordLeft => {
+            while i > 0 && space[i - 1] { i -= 1 }
+            while i > 0 && !space[i - 1] { i -= 1 }
+        }
+        .WordRight => {
+            while i < n && !space[i] { i += 1 }
+            while i < n && space[i] { i += 1 }
+        }
+    }
+    i
+}

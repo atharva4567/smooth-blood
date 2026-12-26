@@ -1,0 +1,180 @@
+/// Devices shared by the whole process, and surfaces to paint on.
+namespace smooth.compose
+
+/// A handle; all copies mean the same thing.
+@derive(Copy)
+pub struct Gfx {
+    pub compositor: smooth.win.ICompositor
+    pub factory: smooth.win.ID2D1Factory1
+    pub fonts: Fonts
+    surfaces: smooth.win.ICompositionGraphicsDevice
+    /// Words: the Direct2D device, the Direct3D device, and the generation, which goes up when they
+    /// are replaced; every surface must be painted again then.
+    state: u64
+}
+
+/// Painting happens on the processor: a page is a few milliseconds of work, once, and every
+/// movement after that belongs to the system compositor. A device on the graphics card paints no
+/// faster and costs some 80 MB of driver memory, a dozen threads, and on laptops an awake card.
+priv fn d3d_device() -> smooth.win.ID3D11Device needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let last = smooth.win.Hr { code: -2147467259 }
+    for kind in [smooth.win.D3D_DRIVER_TYPE_WARP, smooth.win.D3D_DRIVER_TYPE_HARDWARE] {
+        let out = smooth.win.scratch(8)
+        let made = try smooth.win.d3_d11_create_device(0, kind, 0, smooth.win.D3D11_CREATE_DEVICE_BGRA_SUPPORT, 0, 0, smooth.win.D3D11_SDK_VERSION, out, 0, 0)
+        match made {
+            .Ok(_) => return smooth.win.ID3D11Device { p: smooth.win.own(smooth.win.word(out, 0)) }
+            .Err(e) => last = e
+        }
+    }
+    fail last
+}
+priv fn factory() -> smooth.win.ID2D1Factory1 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let out: u64 = 0
+    smooth.win.ok(smooth.win.Win.d2_d1_create_factory(smooth.win.D2D1_FACTORY_TYPE_SINGLE_THREADED, smooth.win.IID_ID2D1Factory1, 0, mut out))?
+    smooth.win.ID2D1Factory1 { p: smooth.win.own(out) }
+}
+
+/// The calling thread needs a dispatcher queue.
+pub fn Gfx.new() -> Gfx needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let compositor = smooth.win.ICompositor.of(smooth.win.activate("Windows.UI.Composition.Compositor")?)?
+    let f = factory()?
+    let d3d = d3d_device()?
+    let device = f.create_device(smooth.win.IDXGIDevice.of(d3d.p)?.p)?
+    let surfaces = smooth.win.ICompositionGraphicsDevice.of(smooth.win.ICompositorInterop.of(compositor.p)?.create_graphics_device(device.p)?.p)?
+    let state = smooth.win.alloc(24)
+    smooth.win.set_word(state, 0, device.keep().p)
+    smooth.win.set_word(state, 1, d3d.keep().p)
+    smooth.win.set_word(state, 2, 1)
+    Gfx { compositor: compositor.keep(), factory: f.keep(), fonts: Fonts.new(f)?, surfaces: surfaces.keep(), state }
+}
+/// Only what is needed to measure text.
+pub fn fonts() -> Fonts needs { smooth.win.Os } fails { smooth.win.Hr } { Fonts.new(factory()?)? }
+
+pub fn Gfx.generation(g: Gfx) -> u64 needs { smooth.win.Os } { smooth.win.word(g.state, 2) }
+priv fn device(g: Gfx) -> smooth.win.ID2D1Device needs { smooth.win.Os } { smooth.win.ID2D1Device { p: smooth.win.word(g.state, 0) } }
+priv fn d3d(g: Gfx) -> smooth.win.ID3D11Device needs { smooth.win.Os } { smooth.win.ID3D11Device { p: smooth.win.word(g.state, 1) } }
+
+/// Call when the display changes or painting fails. True when everything must be repainted.
+pub fn Gfx.recover(g: Gfx) -> bool needs { smooth.win.Os } {
+    if (try d3d(g).get_device_removed_reason()) is .Ok(_) { return false }
+    (try replace_device(g)) is .Ok(_)
+}
+priv fn replace_device(g: Gfx) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let fresh = d3d_device()?
+    let made = g.factory.create_device(smooth.win.IDXGIDevice.of(fresh.p)?.p)?
+    smooth.win.ICompositionGraphicsDeviceInterop.of(g.surfaces.p)?.set_rendering_device(made.p)?
+    device(g).drop()
+    d3d(g).drop()
+    smooth.win.set_word(g.state, 0, made.keep().p)
+    smooth.win.set_word(g.state, 1, fresh.keep().p)
+    smooth.win.set_word(g.state, 2, g.generation() + 1)
+}
+/// Give back memory kept for speed; called when nothing is open.
+pub fn Gfx.trim(g: Gfx) needs { smooth.win.Os } {
+    device(g).clear_resources(0)
+    if (try smooth.win.IDXGIDevice3.of(d3d(g).p)) is .Ok(d) { d.trim() }
+}
+
+priv const PIXELS: smooth.win.D2D1_PIXEL_FORMAT = smooth.win.D2D1_PIXEL_FORMAT { format: smooth.win.DXGI_FORMAT_B8G8R8A8_UNORM, alpha_mode: smooth.win.D2D1_ALPHA_MODE_PREMULTIPLIED }
+
+/// Paint into memory instead of on screen. Pixels are premultiplied BGRA.
+pub fn Gfx.offscreen(g: Gfx, w: u32, h: u32, scale: f32, draw: (mut Painter) -> ()) -> Vec<u8> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let dc = device(g).create_device_context(smooth.win.D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?
+    let props = smooth.win.D2D1_BITMAP_PROPERTIES1 { pixel_format: PIXELS, dpi_x: 96.0, dpi_y: 96.0, bitmap_options: smooth.win.D2D1_BITMAP_OPTIONS_TARGET }
+    let size = smooth.win.D2D_SIZE_U { width: w, height: h }
+    let target = dc.create_bitmap(size, 0, 0, props)?
+    props.bitmap_options = smooth.win.D2D1_BITMAP_OPTIONS_CPU_READ | smooth.win.D2D1_BITMAP_OPTIONS_CANNOT_DRAW
+    let back = dc.create_bitmap(size, 0, 0, props)?
+    dc.set_target(target.p)
+    dc.begin_draw()
+    dc.clear(0)
+    let base = smooth.win.Matrix3x2 { m11: scale, m22: scale }
+    let p = Painter.new(dc, g, base, scale, (w.to_f32() / scale, h.to_f32() / scale))
+    draw(mut p)
+    p.finish()
+    dc.end_draw(0, 0)?
+    back.copy_from_bitmap(0, target.p, 0)?
+    let m = back.map(smooth.win.D2D1_MAP_OPTIONS_READ)?
+    let row = w.to_u64() * 4
+    let out = std.Vec.zeroed_u8(row * h.to_u64())
+    for y in 0..h.to_u64() { smooth.win.Base.copy_out(mut out[y * row..(y + 1) * row], m.bits + y * m.pitch.to_u64(), row) }
+    back.unmap()?
+    out
+}
+
+/// A piece of painted content: one visual, one surface. A handle like everything the compositor
+/// makes: `keep` it to store it, `drop` it when done.
+///
+/// Words of the object: visual, brush, surface; size; the generation it was painted in.
+@derive(Copy)
+pub struct Layer { gfx: Gfx, p: u64 }
+
+pub fn Gfx.layer(g: Gfx) -> Layer needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let visual = g.compositor.create_sprite_visual()?
+    let brush = g.compositor.create_surface_brush()?
+    Layer { gfx: g, p: smooth.win.object([smooth.win.Face { iid: smooth.win.UNKNOWN, calls: [] }], [visual.p, brush.p, 0, 0, 0, 0], 3) }
+}
+pub fn Layer.keep(l: Layer) -> Layer needs { smooth.win.Os } { let _ = smooth.win.add_ref(l.p); l }
+pub fn Layer.drop(l: Layer) needs { smooth.win.Os } { smooth.win.release(l.p) }
+pub fn Layer.visual(l: Layer) -> smooth.win.ISpriteVisual needs { smooth.win.Os } { smooth.win.ISpriteVisual { p: smooth.win.data(l.p, 0) } }
+pub fn Layer.brush(l: Layer) -> smooth.win.ICompositionSurfaceBrush needs { smooth.win.Os } { smooth.win.ICompositionSurfaceBrush { p: smooth.win.data(l.p, 1) } }
+
+/// Paint `w`×`h` DIPs at `scale`. The surface is reused while the size stays the same.
+pub fn Layer.paint(l: Layer, w: f32, h: f32, scale: f32, draw: (mut Painter) -> ()) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let pw = (w * scale).ceil().max(1.0)
+    let ph = (h * scale).ceil().max(1.0)
+    let size = pw.to_u64() << 32 | ph.to_u64()
+    let brush = l.brush()
+    if smooth.win.data(l.p, 2) == 0 {
+        let s = l.gfx.surfaces.create_drawing_surface(smooth.win.Size { width: pw, height: ph }, smooth.win.DirectXPixelFormat_B8G8R8A8UIntNormalized, smooth.win.DirectXAlphaMode_Premultiplied)?
+        brush.set_surface(smooth.win.ICompositionSurface.of(s.p)?.p)?
+        brush.set_stretch(smooth.win.CompositionStretch_None)?
+        brush.set_horizontal_alignment_ratio(0.0)?
+        brush.set_vertical_alignment_ratio(0.0)?
+        l.visual().set_brush(brush_of(brush.p)?)?
+        smooth.win.set_data(l.p, 2, smooth.win.add_ref(s.p))
+        smooth.win.set_data(l.p, 3, size)
+    }
+    let interop = smooth.win.ICompositionDrawingSurfaceInterop.of(smooth.win.data(l.p, 2))?
+    if smooth.win.data(l.p, 3) != size {
+        interop.resize(smooth.win.SIZE { cx: pw.to_i32(), cy: ph.to_i32() })?
+        smooth.win.set_data(l.p, 3, size)
+    }
+    visual(l.visual().p)?.set_size(smooth.win.Vector2 { x: pw, y: ph })?
+    let at = smooth.win.POINT {}
+    let out: u64 = 0
+    interop.begin_draw(0, smooth.win.IID_ID2D1DeviceContext, mut out, mut at)?
+    let dc = smooth.win.ID2D1DeviceContext { p: smooth.win.own(out) }
+    dc.set_dpi(96.0, 96.0)
+    let base = smooth.win.Matrix3x2 { m11: scale, m22: scale, m31: at.x.to_f32(), m32: at.y.to_f32() }
+    dc.set_transform(base)
+    dc.clear(0)
+    let p = Painter.new(dc, l.gfx, base, scale, (w, h))
+    draw(mut p)
+    p.finish()
+    interop.end_draw()?
+    smooth.win.set_data(l.p, 4, l.gfx.generation())
+}
+/// Pixels that scale with the visual, for things that get magnified.
+pub fn Layer.stretch(l: Layer) needs { smooth.win.Os } fails { smooth.win.Hr } { l.brush().set_stretch(smooth.win.CompositionStretch_Fill)? }
+/// The device was replaced since this was painted.
+pub fn Layer.stale(l: Layer) -> bool needs { smooth.win.Os } { smooth.win.data(l.p, 4) != l.gfx.generation() }
+
+// The same object from another side.
+
+pub fn visual(p: u64) -> smooth.win.IVisual needs { smooth.win.Os } fails { smooth.win.Hr } { smooth.win.IVisual.of(p)? }
+pub fn brush_of(p: u64) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { smooth.win.query(p, smooth.win.IID_ICompositionBrush)? }
+/// The children of a container.
+pub fn kids(p: u64) -> smooth.win.IVisualCollection needs { smooth.win.Os } fails { smooth.win.Hr } { smooth.win.IContainerVisual.of(p)?.children()? }
+/// Puts a visual on top of what a container already has.
+pub fn add(container: u64, v: u64) needs { smooth.win.Os } fails { smooth.win.Hr } { kids(container)?.insert_at_top(visual(v)?.p)? }
+
+/// The compositor needs a queue on its thread. The thread's own message loop drives it.
+pub extern service Queue {
+    fn create(move o: smooth.win.DispatcherQueueOptions, mut out: u64) -> i32 = "CreateDispatcherQueueController";
+}
+pub fn queue_here() needs { smooth.win.Os, Queue } fails { smooth.win.Hr } {
+    let q: u64 = 0
+    // This thread, without a message loop of its own kind.
+    smooth.win.ok(Queue.create(smooth.win.DispatcherQueueOptions { dw_size: 12, thread_type: 2, apartment_type: 0 }, mut q))?
+}

@@ -1,0 +1,698 @@
+/// What screen readers and other tools see: every screen is a small tree of groups with buttons,
+/// switches, sliders and fields in them.
+///
+/// The answers come from a copy of what is shown, made after every repaint, so a question never
+/// has to wait for the program or look into it halfway through a change. The copy is memory of
+/// its own behind a lock, because the questions may come on other threads.
+namespace smooth.shell.uia
+
+// Words of the shared memory (80 to 95 are ours): the lock and the first of the copies.
+priv const LOCK: u64 = 80
+priv const COPIES: u64 = 81
+
+// What somebody wants from a place: the third part of `Ev.Ask`.
+pub const PRESS: u32 = 0
+pub const FOCUS: u32 = 1
+/// The number that comes with it is the new value, from 0 to 1.
+pub const VALUE: u32 = 2
+/// The text that comes with it is the new text.
+pub const TEXT: u32 = 3
+
+pub struct Node {
+    /// From `encode` or `group`.
+    pub id: u64
+    /// The group it is in; 0 for groups.
+    pub parent: u64 = 0
+    pub name: str
+    /// `None` for groups.
+    pub role: Option<smooth.shell.ui.Role> = .None
+    /// In pixels of the window.
+    pub r: smooth.shapes.Rect
+    pub value: f32 = 0.0
+    pub text: Option<str> = .None
+    pub secret: bool = false
+    pub hidden: bool = false
+}
+
+// Numbers for places: the surface, whether it is the scrolled part, and which one in it.
+priv const GROUP: u64 = 0x7ffff
+priv fn surface_no(s: smooth.shell.ui.Slot) -> u64 {
+    match s {
+        .Menu => 1
+        .Sheet => 2
+        .Pop => 3
+        .Bar(i) => {
+            for n in 0..smooth.core.config.ISLANDS.len { if smooth.core.config.ISLANDS[n] == i { return 4 + n } }
+            4
+        }
+    }
+}
+/// The number of a whole surface.
+pub fn group(slot: smooth.shell.ui.Slot) -> u64 { surface_no(slot) << 20 | GROUP }
+pub fn encode(slot: smooth.shell.ui.Slot, place: smooth.shell.ui.Place) -> u64 {
+    let (body, n) = match place {
+        .Chrome(n) => (0u64, n)
+        .Body(n) => (1u64, n)
+    }
+    surface_no(slot) << 20 | body << 19 | (n & 0x3ffff)
+}
+pub fn decode(id: u64) -> Option<(smooth.shell.ui.Slot, smooth.shell.ui.Place)> {
+    let s = id >> 20
+    if s == 0 || s >= 4 + smooth.core.config.ISLANDS.len { return .None }
+    let slot: smooth.shell.ui.Slot = if s == 1 { .Menu } else if s == 2 { .Sheet } else if s == 3 { .Pop } else { .Bar(smooth.core.config.ISLANDS[s - 4]) }
+    let n = id & 0x3ffff
+    let place: smooth.shell.ui.Place = if id >> 19 & 1 == 1 { .Body(n) } else { .Chrome(n) }
+    .Some((slot, place))
+}
+
+// A copy: the next one, its window, the place with the keyboard, how many places. Then so many
+// words for each of them, then their texts, in UTF-16 with a zero at the end.
+priv const NEXT: u64 = 0
+priv const WINDOW: u64 = 1
+priv const FOCUSED: u64 = 2
+priv const COUNT: u64 = 3
+priv const HEAD: u64 = 4
+priv const EACH: u64 = 11
+priv const ID: u64 = 0
+priv const PARENT: u64 = 1
+priv const ROLE: u64 = 2
+priv const SECRET: u64 = 3
+priv const HIDDEN: u64 = 4
+/// Four words.
+priv const RECT: u64 = 5
+priv const LEVEL: u64 = 9
+/// Where its two texts are: a word with two halves, counted in UTF-16 units from the first text.
+priv const TEXTS: u64 = 10
+
+// Roles as numbers.
+priv const NONE: u64 = 0
+priv const BUTTON: u64 = 1
+priv const OFF: u64 = 2
+priv const ON: u64 = 3
+priv const OTHER: u64 = 4
+priv const CHOSEN: u64 = 5
+priv const SLIDER: u64 = 6
+priv const FIELD: u64 = 7
+priv fn role_no(r: Option<smooth.shell.ui.Role>) -> u64 {
+    match r {
+        .None => NONE
+        .Some(.Button) => BUTTON
+        .Some(.Toggle(on)) => if on { ON } else { OFF }
+        .Some(.Radio(on)) => if on { CHOSEN } else { OTHER }
+        .Some(.Slider) => SLIDER
+        .Some(.Field) => FIELD
+    }
+}
+
+priv fn lock() needs { smooth.win.Mem } { smooth.win.Base.lock(smooth.win.home() + LOCK * 8) }
+priv fn unlock() needs { smooth.win.Mem } { smooth.win.Base.unlock(smooth.win.home() + LOCK * 8) }
+/// The copy of a window, or 0. Only while the lock is held, like everything that takes a copy.
+priv fn copy_of(win: u64) -> u64 needs { smooth.win.Mem } {
+    let c = smooth.win.shared(COPIES)
+    while c != 0 && smooth.win.word(c, WINDOW) != win { c = smooth.win.word(c, NEXT) }
+    c
+}
+/// Takes the copy of a window out of the list and gives it back. Was there one?
+priv fn remove(win: u64) -> bool needs { smooth.win.Mem } {
+    let c = copy_of(win)
+    if c == 0 { return false }
+    if smooth.win.shared(COPIES) == c {
+        smooth.win.set_shared(COPIES, smooth.win.word(c, NEXT))
+    } else {
+        let before = smooth.win.shared(COPIES)
+        while smooth.win.word(before, NEXT) != c { before = smooth.win.word(before, NEXT) }
+        smooth.win.set_word(before, NEXT, smooth.win.word(c, NEXT))
+    }
+    smooth.win.free(c)
+    true
+}
+priv fn place(c: u64, i: u64) -> u64 { c + (HEAD + i * EACH) * 8 }
+priv fn find(c: u64, id: u64) -> u64 needs { smooth.win.Mem } {
+    if c == 0 { return 0 }
+    for i in 0..smooth.win.word(c, COUNT) { if smooth.win.word(place(c, i), ID) == id { return place(c, i) } }
+    0
+}
+
+/// Copy what a window shows now. Groups go from the top layer down, and within a group later
+/// places lie above earlier ones. `focus`: the place with the keyboard, or 0.
+pub fn publish(win: u64, move nodes: Vec<Node>, focus: u64) needs { smooth.win.Mem } {
+    let texts: Vec<u16> = []
+    let starts: Vec<u64> = []
+    for n in nodes {
+        let name = texts.len()
+        texts.append_move(smooth.win.wide(n.name))
+        starts.push(name << 32 | texts.len())
+        texts.append_move(smooth.win.wide(if n.text is .Some(t) { t.clone() } else { "" }))
+    }
+    let size = (HEAD + nodes.len() * EACH) * 8
+    let c = smooth.win.alloc(size + texts.len() * 2)
+    smooth.win.set_word(c, WINDOW, win)
+    smooth.win.set_word(c, FOCUSED, focus)
+    smooth.win.set_word(c, COUNT, nodes.len())
+    for i in 0..nodes.len() {
+        let at = place(c, i)
+        let r = nodes[i].r
+        let numbers: [f32; 5] = [r.x, r.y, r.w, r.h, nodes[i].value]
+        smooth.win.set_word(at, ID, nodes[i].id)
+        smooth.win.set_word(at, PARENT, nodes[i].parent)
+        smooth.win.set_word(at, ROLE, role_no(nodes[i].role))
+        smooth.win.set_word(at, SECRET, if nodes[i].secret { 1 } else { 0 })
+        smooth.win.set_word(at, HIDDEN, if nodes[i].hidden { 1 } else { 0 })
+        for j in 0u64..5 { smooth.win.set_word(at, RECT + j, numbers[j].to_bits().to_u64()) }
+        smooth.win.set_word(at, TEXTS, starts[i])
+    }
+    if !texts.is_empty() { smooth.win.Base.copy_in16(c + size, texts, texts.len() * 2) }
+    lock()
+    let _ = remove(win)
+    smooth.win.set_word(c, NEXT, smooth.win.shared(COPIES))
+    smooth.win.set_shared(COPIES, c)
+    unlock()
+}
+
+/// A place as the answers need it.
+@derive(Copy)
+priv struct Seen {
+    id: u64
+    parent: u64
+    role: u64
+    secret: bool
+    hidden: bool
+    r: smooth.shapes.Rect
+    value: f32
+}
+priv fn number(at: u64, n: u64) -> f32 needs { smooth.win.Mem } { std.f32.from_bits(smooth.win.word(at, n).to_u32()) }
+priv fn seen(at: u64) -> Seen needs { smooth.win.Mem } {
+    Seen {
+        id: smooth.win.word(at, ID)
+        parent: smooth.win.word(at, PARENT)
+        role: smooth.win.word(at, ROLE)
+        secret: smooth.win.word(at, SECRET) != 0
+        hidden: smooth.win.word(at, HIDDEN) != 0
+        r: smooth.shapes.rect(number(at, RECT), number(at, RECT + 1), number(at, RECT + 2), number(at, RECT + 3))
+        value: number(at, LEVEL)
+    }
+}
+/// All places of a window, and the one with the keyboard.
+priv fn all(win: u64) -> (Vec<Seen>, u64) needs { smooth.win.Mem } {
+    let v: Vec<Seen> = []
+    lock()
+    let c = copy_of(win)
+    let focus: u64 = if c == 0 { 0 } else { smooth.win.word(c, FOCUSED) }
+    if c != 0 { for i in 0..smooth.win.word(c, COUNT) { v.push(seen(place(c, i))) } }
+    unlock()
+    (v, focus)
+}
+priv fn one(win: u64, id: u64) -> Option<Seen> needs { smooth.win.Mem } {
+    lock()
+    let at = find(copy_of(win), id)
+    let s: Option<Seen> = if at == 0 { .None } else { .Some(seen(at)) }
+    unlock()
+    s
+}
+/// The name of a place, or what is written in it, as a text for Windows; 0 if the place is gone.
+priv fn told(win: u64, id: u64, name: bool) -> u64 needs { smooth.win.Mem, smooth.win.Win } {
+    lock()
+    let c = copy_of(win)
+    let at = find(c, id)
+    let s: u64 = 0
+    if at != 0 {
+        let both = smooth.win.word(at, TEXTS)
+        let texts = c + (HEAD + smooth.win.word(c, COUNT) * EACH) * 8
+        s = smooth.win.Win.sys_alloc_string_raw(texts + (if name { both >> 32 } else { both & 0xffff_ffff }) * 2)
+    }
+    unlock()
+    s
+}
+/// The places in a group, or the groups if it is 0.
+priv fn kids(v: Vec<Seen>, parent: u64) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    for n in v { if n.parent == parent { out.push(n) } }
+    out
+}
+
+/// Say something that has no place of its own, such as a notification.
+pub fn announce(win: u64, text: str) needs { smooth.win.Os, Calls } {
+    if text.is_empty() || !listening() { return }
+    let (what, who) = (smooth.win.sys_alloc_string_raw(smooth.win.wide_at(text)), smooth.win.sys_alloc_string_raw(smooth.win.wide_at("smooth")))
+    let _ = smooth.win.uia_raise_notification_event_raw(root(win), smooth.win.NotificationKind_Other, smooth.win.NotificationProcessing_ImportantMostRecent, what, who)
+    smooth.win.sys_free_string_raw(what)
+    smooth.win.sys_free_string_raw(who)
+}
+/// Is there anybody who wants to hear of changes? Questions may come without that, so `publish`
+/// does not depend on it.
+pub fn listening() -> bool needs { smooth.win.Os } { smooth.win.uia_clients_are_listening() }
+/// The keyboard is somewhere else now. `publish` before this.
+pub fn focused(win: u64, id: u64) needs { smooth.win.Os, Calls } {
+    if listening() { let _ = smooth.win.uia_raise_automation_event_raw(item(win, id), smooth.win.UIA_AutomationFocusChangedEventId) }
+}
+/// The window is about to go.
+pub fn forget(win: u64) needs { smooth.win.Os } {
+    lock()
+    let known = remove(win)
+    unlock()
+    if known { let _ = smooth.win.uia_return_raw_element_provider_raw(win, 0, 0, 0) }
+}
+/// The answer to `WM_GETOBJECT`; `None` if Windows shall give it.
+pub fn answer(h: u64, w: u64, l: i64) -> Option<i64> needs { smooth.win.Os, Calls } {
+    if l.to_i32() != smooth.win.UiaRootObjectId { return .None }
+    lock()
+    let known = copy_of(h) != 0
+    unlock()
+    if !known { return .None }
+    .Some(smooth.win.uia_return_raw_element_provider_raw(h, w, l, root(h)))
+}
+
+// What follows is called by Windows.
+
+pub extern service Calls {
+    @c_symbol("smooth_uia_options") fn options_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<i32>) -> i32>;
+    @c_symbol("smooth_uia_done") fn done_p() -> std.ffi.CFn<fn(u64) -> i32>;
+    @c_symbol("smooth_uia_no") fn no_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<i32>) -> i32>;
+    @c_symbol("smooth_uia_top") fn top_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_root_pattern") fn root_pattern_p() -> std.ffi.CFn<fn(u64, i32, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_root_property") fn root_property_p() -> std.ffi.CFn<fn(u64, i32, u64) -> i32>;
+    @c_symbol("smooth_uia_root_host") fn root_host_p() -> std.ffi.CFn<fn(u64, u64) -> i32>;
+    @c_symbol("smooth_uia_root_navigate") fn root_navigate_p() -> std.ffi.CFn<fn(u64, i32, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_root_bounds") fn root_bounds_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<smooth.win.UiaRect>) -> i32>;
+    @c_symbol("smooth_uia_root_at") fn root_at_p() -> std.ffi.CFn<fn(u64, f64, f64, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_root_focus") fn root_focus_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_pattern") fn pattern_p() -> std.ffi.CFn<fn(u64, i32, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_property") fn property_p() -> std.ffi.CFn<fn(u64, i32, u64) -> i32>;
+    @c_symbol("smooth_uia_navigate") fn navigate_p() -> std.ffi.CFn<fn(u64, i32, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_number") fn number_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_uia_bounds") fn bounds_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<smooth.win.UiaRect>) -> i32>;
+    @c_symbol("smooth_uia_focus") fn focus_p() -> std.ffi.CFn<fn(u64) -> i32>;
+    @c_symbol("smooth_uia_press") fn press_p() -> std.ffi.CFn<fn(u64) -> i32>;
+    @c_symbol("smooth_uia_toggled") fn toggled_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<i32>) -> i32>;
+    @c_symbol("smooth_uia_chosen") fn chosen_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<i32>) -> i32>;
+    @c_symbol("smooth_uia_slide") fn slide_p() -> std.ffi.CFn<fn(u64, f64) -> i32>;
+    @c_symbol("smooth_uia_level") fn level_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<f64>) -> i32>;
+    @c_symbol("smooth_uia_most") fn most_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<f64>) -> i32>;
+    @c_symbol("smooth_uia_least") fn least_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<f64>) -> i32>;
+    @c_symbol("smooth_uia_leap") fn leap_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<f64>) -> i32>;
+    @c_symbol("smooth_uia_step") fn step_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<f64>) -> i32>;
+    @c_symbol("smooth_uia_write") fn write_p() -> std.ffi.CFn<fn(u64, u64) -> i32>;
+    @c_symbol("smooth_uia_written") fn written_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u64>) -> i32>;
+}
+
+// Words of the objects: the window; the place, for everything but the window as a whole.
+priv const WIN: u64 = 0
+priv const PLACE: u64 = 1
+
+/// "There is none" is not an error: it is success and an empty answer. This one is for a place
+/// that is not shown any more: UIA_E_ELEMENTNOTAVAILABLE.
+pub const GONE: i32 = -2147220991
+
+/// The object for a whole window.
+pub fn root(win: u64) -> u64 needs { smooth.win.Os, Calls } {
+    let nothing = smooth.win.Base.nothing_p().raw()
+    let faces: Vec<smooth.win.Face> = [
+        smooth.win.Face { iid: smooth.win.IID_IRawElementProviderSimple, calls: [Calls.options_p().raw(), Calls.root_pattern_p().raw(), Calls.root_property_p().raw(), Calls.root_host_p().raw()] },
+        // It has no number of its own; the window has one.
+        smooth.win.Face { iid: smooth.win.IID_IRawElementProviderFragment, calls: [Calls.root_navigate_p().raw(), nothing, Calls.root_bounds_p().raw(), nothing, Calls.done_p().raw(), Calls.top_p().raw()] },
+        smooth.win.Face { iid: smooth.win.IID_IRawElementProviderFragmentRoot, calls: [Calls.root_at_p().raw(), Calls.root_focus_p().raw()] },
+    ]
+    smooth.win.object(faces, [win], 0)
+}
+/// The object for a group or a place in it. It has the functions of every kind of control; which of
+/// them make sense is what `on_pattern` says.
+pub fn item(win: u64, id: u64) -> u64 needs { smooth.win.Os, Calls } {
+    let nothing = smooth.win.Base.nothing_p().raw()
+    let (press, no) = (Calls.press_p().raw(), Calls.no_p().raw())
+    let faces: Vec<smooth.win.Face> = [
+        smooth.win.Face { iid: smooth.win.IID_IRawElementProviderSimple, calls: [Calls.options_p().raw(), Calls.pattern_p().raw(), Calls.property_p().raw(), nothing] },
+        smooth.win.Face { iid: smooth.win.IID_IRawElementProviderFragment, calls: [Calls.navigate_p().raw(), Calls.number_p().raw(), Calls.bounds_p().raw(), nothing, Calls.focus_p().raw(), Calls.top_p().raw()] },
+        smooth.win.Face { iid: smooth.win.IID_IInvokeProvider, calls: [press] },
+        smooth.win.Face { iid: smooth.win.IID_IToggleProvider, calls: [press, Calls.toggled_p().raw()] },
+        // Select, add to what is selected, take out of it, is it selected, what it is a part of.
+        smooth.win.Face { iid: smooth.win.IID_ISelectionItemProvider, calls: [press, press, Calls.done_p().raw(), Calls.chosen_p().raw(), nothing] },
+        smooth.win.Face { iid: smooth.win.IID_IRangeValueProvider, calls: [Calls.slide_p().raw(), Calls.level_p().raw(), no, Calls.most_p().raw(), Calls.least_p().raw(), Calls.leap_p().raw(), Calls.step_p().raw()] },
+        smooth.win.Face { iid: smooth.win.IID_IValueProvider, calls: [Calls.write_p().raw(), Calls.written_p().raw(), no] },
+    ]
+    smooth.win.object(faces, [win, id], 0)
+}
+
+/// Hands out one side of an object.
+priv fn give(p: u64, iid: smooth.win.Guid, out: std.ffi.MutPtr<u64>) -> i32 needs { smooth.win.Mem } {
+    let it: u64 = 0
+    let r = smooth.win.Base.query(smooth.win.slot(p, 0), p, iid, mut it)
+    out.write(it)
+    r
+}
+priv fn give_place(win: u64, n: Option<Seen>, out: std.ffi.MutPtr<u64>) -> i32 needs { smooth.win.Os, Calls } {
+    if n is .Some(n) { give(item(win, n.id), smooth.win.IID_IRawElementProviderFragment, out) } else { 0 }
+}
+priv fn nth(v: Vec<Seen>, i: u64) -> Option<Seen> { v.get_cloned(i) }
+priv fn last(v: Vec<Seen>) -> Option<Seen> { if v.is_empty() { .None } else { nth(v, v.len() - 1) } }
+
+// The ways of a `VARIANT`: what it is, and the thing itself eight bytes further.
+priv fn say_number(out: u64, n: i32) needs { smooth.win.Mem } {
+    smooth.win.write<u16>(out, 3)
+    smooth.win.write(out + 8, n)
+}
+priv fn say_yes(out: u64, yes: bool) needs { smooth.win.Mem } {
+    smooth.win.write<u16>(out, 11)
+    smooth.win.write<i16>(out + 8, if yes { -1 } else { 0 })
+}
+priv fn say_text(out: u64, s: u64) needs { smooth.win.Mem } {
+    smooth.win.write<u16>(out, 8)
+    smooth.win.set_word(out, 1, s)
+}
+priv fn say_nothing(out: u64) needs { smooth.win.Mem } { for i in 0u64..3 { smooth.win.set_word(out, i, 0) } }
+
+priv fn corner(win: u64) -> smooth.win.RECT needs { smooth.win.Win } {
+    let w = smooth.win.RECT {}
+    let _ = smooth.win.Win.get_window_rect(win, mut w)
+    w
+}
+priv fn ask(this: u64, what: u32, value: f32, text: str) needs { smooth.win.Mem, smooth.win.Win } {
+    let win = smooth.win.data(this, WIN)
+    smooth.shell.win.push(.Ask(win, smooth.win.data(this, PLACE), what, value, text.clone()))
+    // The question may have come in the middle of waiting, or on another thread; make the program
+    // look at the list again.
+    let _ = smooth.win.Base.post(win, smooth.win.WM_NULL, 0, 0)
+}
+priv fn me(this: u64) -> Option<Seen> needs { smooth.win.Mem } { one(smooth.win.data(this, WIN), smooth.win.data(this, PLACE)) }
+
+@c_fn("smooth_uia_options")
+pub fn on_options(_this: u64, out: std.ffi.MutPtr<i32>) -> i32 {
+    provide { std.Unsafe } { out.write(smooth.win.ProviderOptions_ServerSideProvider | smooth.win.ProviderOptions_UseComThreading) }
+    0
+}
+@c_fn("smooth_uia_done")
+pub fn on_done(_this: u64) -> i32 { 0 }
+@c_fn("smooth_uia_no")
+pub fn on_no(_this: u64, out: std.ffi.MutPtr<i32>) -> i32 {
+    provide { std.Unsafe } { out.write(0) }
+    0
+}
+/// The window as a whole.
+@c_fn("smooth_uia_top")
+pub fn on_top(this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        let r = provide { smooth.win.Pooled(at) } { give(root(smooth.win.data(this, WIN)), smooth.win.IID_IRawElementProviderFragmentRoot, out) }
+        smooth.win.pool_free(at)
+        r
+    } }
+}
+
+@c_fn("smooth_uia_root_pattern")
+pub fn on_root_pattern(_this: u64, _p: i32, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { out.write(0) }
+    0
+}
+@c_fn("smooth_uia_root_property")
+pub fn on_root_property(_this: u64, p: i32, out: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        say_nothing(out)
+        if p == smooth.win.UIA_NamePropertyId {
+            let name = smooth.win.keep_wide("Smooth")
+            say_text(out, smooth.win.Win.sys_alloc_string_raw(name))
+            smooth.win.free(name)
+        } else if p == smooth.win.UIA_ControlTypePropertyId {
+            say_number(out, smooth.win.UIA_PaneControlTypeId)
+        } else if p == smooth.win.UIA_IsKeyboardFocusablePropertyId {
+            say_yes(out, true)
+        }
+    } }
+    0
+}
+@c_fn("smooth_uia_root_host")
+pub fn on_root_host(this: u64, out: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win } { smooth.win.Win.uia_host_provider_from_hwnd_raw(smooth.win.data(this, WIN), out) } }
+}
+@c_fn("smooth_uia_root_navigate")
+pub fn on_root_navigate(this: u64, d: i32, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        out.write(0)
+        let win = smooth.win.data(this, WIN)
+        let groups = kids(all(win).0, 0)
+        let to: Option<Seen> = if d == smooth.win.NavigateDirection_FirstChild { nth(groups, 0) } else if d == smooth.win.NavigateDirection_LastChild { last(groups) } else { .None }
+        let at = smooth.win.pool_new()
+        let r = provide { smooth.win.Pooled(at) } { give_place(win, to, out) }
+        smooth.win.pool_free(at)
+        r
+    } }
+}
+@c_fn("smooth_uia_root_bounds")
+pub fn on_root_bounds(this: u64, out: std.ffi.MutPtr<smooth.win.UiaRect>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        let w = smooth.win.RECT {}
+        if smooth.win.Win.get_window_rect(smooth.win.data(this, WIN), mut w) == 0 { return smooth.win.last().code }
+        out.write(smooth.win.UiaRect { left: w.left.to_f64(), top: w.top.to_f64(), width: (w.right - w.left).to_f64(), height: (w.bottom - w.top).to_f64() })
+        0
+    } }
+}
+@c_fn("smooth_uia_root_at")
+pub fn on_root_at(this: u64, x: f64, y: f64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        out.write(0)
+        let win = smooth.win.data(this, WIN)
+        let zero = corner(win)
+        let (x, y) = ((x - zero.left.to_f64()).to_f32(), (y - zero.top.to_f64()).to_f32())
+        let v = all(win).0
+        // The groups come from the top layer down, and later places lie above earlier ones.
+        let hit: Option<Seen> = .None
+        for g in kids(v, 0) {
+            if g.r.contains(x, y) {
+                hit = .Some(g)
+                for n in kids(v, g.id) { if !n.hidden && n.r.contains(x, y) { hit = .Some(n) } }
+                break
+            }
+        }
+        let at = smooth.win.pool_new()
+        let r = provide { smooth.win.Pooled(at) } { give_place(win, hit, out) }
+        smooth.win.pool_free(at)
+        r
+    } }
+}
+@c_fn("smooth_uia_root_focus")
+pub fn on_root_focus(this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        out.write(0)
+        let win = smooth.win.data(this, WIN)
+        let focus = all(win).1
+        let at = smooth.win.pool_new()
+        let r = provide { smooth.win.Pooled(at) } { give_place(win, one(win, focus), out) }
+        smooth.win.pool_free(at)
+        r
+    } }
+}
+
+/// The interface for what can be done with a place, if it is of that kind.
+@c_fn("smooth_uia_pattern")
+pub fn on_pattern(this: u64, p: i32, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        out.write(0)
+        let .Some(n) = me(this) else { return GONE }
+        let radio = n.role == OTHER || n.role == CHOSEN
+        if p == smooth.win.UIA_InvokePatternId && (n.role == BUTTON || radio) { return give(this, smooth.win.IID_IInvokeProvider, out) }
+        if p == smooth.win.UIA_TogglePatternId && (n.role == OFF || n.role == ON) { return give(this, smooth.win.IID_IToggleProvider, out) }
+        if p == smooth.win.UIA_SelectionItemPatternId && radio { return give(this, smooth.win.IID_ISelectionItemProvider, out) }
+        if p == smooth.win.UIA_RangeValuePatternId && n.role == SLIDER { return give(this, smooth.win.IID_IRangeValueProvider, out) }
+        if p == smooth.win.UIA_ValuePatternId && n.role == FIELD { return give(this, smooth.win.IID_IValueProvider, out) }
+        0
+    } }
+}
+priv fn kind(role: u64) -> i32 {
+    if role == NONE {
+        smooth.win.UIA_GroupControlTypeId
+    } else if role == BUTTON {
+        smooth.win.UIA_ButtonControlTypeId
+    } else if role == OFF || role == ON {
+        smooth.win.UIA_CheckBoxControlTypeId
+    } else if role == OTHER || role == CHOSEN {
+        smooth.win.UIA_RadioButtonControlTypeId
+    } else if role == SLIDER {
+        smooth.win.UIA_SliderControlTypeId
+    } else {
+        smooth.win.UIA_EditControlTypeId
+    }
+}
+@c_fn("smooth_uia_property")
+pub fn on_property(this: u64, p: i32, out: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        say_nothing(out)
+        let .Some(n) = me(this) else { return GONE }
+        let win = smooth.win.data(this, WIN)
+        if p == smooth.win.UIA_NamePropertyId {
+            let name = told(win, n.id, true)
+            if name == 0 { return GONE }
+            say_text(out, name)
+        } else if p == smooth.win.UIA_ControlTypePropertyId {
+            say_number(out, kind(n.role))
+        } else if p == smooth.win.UIA_IsKeyboardFocusablePropertyId {
+            say_yes(out, n.role != NONE)
+        } else if p == smooth.win.UIA_HasKeyboardFocusPropertyId {
+            say_yes(out, all(win).1 == n.id)
+        } else if p == smooth.win.UIA_IsEnabledPropertyId || p == smooth.win.UIA_IsControlElementPropertyId || p == smooth.win.UIA_IsContentElementPropertyId {
+            say_yes(out, true)
+        } else if p == smooth.win.UIA_IsOffscreenPropertyId {
+            say_yes(out, n.hidden)
+        } else if p == smooth.win.UIA_IsPasswordPropertyId {
+            say_yes(out, n.secret)
+        } else if p == smooth.win.UIA_AutomationIdPropertyId {
+            let id = smooth.win.keep_wide(hex(n.id))
+            say_text(out, smooth.win.Win.sys_alloc_string_raw(id))
+            smooth.win.free(id)
+        }
+        0
+    } }
+}
+/// Without zeros in front.
+priv fn hex(n: u64) -> str {
+    let s = smooth.shell.place.hex(n, 16)
+    let i: u64 = 0
+    while i < 15 && s.byte(i) == '0' { i += 1 }
+    s[i..].clone()
+}
+@c_fn("smooth_uia_navigate")
+pub fn on_navigate(this: u64, d: i32, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        out.write(0)
+        let (win, id) = (smooth.win.data(this, WIN), smooth.win.data(this, PLACE))
+        let v = all(win).0
+        let .Some(i) = v.find_index({ n => n.id == id }) else { return GONE }
+        let up = v[i].parent
+        let near = kids(v, up)
+        let i = near.find_index({ n => n.id == id }) ?? 0
+        let to: Option<Seen> = if d == smooth.win.NavigateDirection_NextSibling {
+            nth(near, i + 1)
+        } else if d == smooth.win.NavigateDirection_PreviousSibling {
+            if i == 0 { .None } else { nth(near, i - 1) }
+        } else if d == smooth.win.NavigateDirection_FirstChild {
+            nth(kids(v, id), 0)
+        } else if d == smooth.win.NavigateDirection_LastChild {
+            last(kids(v, id))
+        } else if d == smooth.win.NavigateDirection_Parent {
+            one(win, up)
+        } else {
+            .None
+        }
+        let at = smooth.win.pool_new()
+        let r = provide { smooth.win.Pooled(at) } {
+            if d == smooth.win.NavigateDirection_Parent && up == 0 { give(root(win), smooth.win.IID_IRawElementProviderFragment, out) } else { give_place(win, to, out) }
+        }
+        smooth.win.pool_free(at)
+        r
+    } }
+}
+/// The number that tells this place from others: the window's, which Windows puts in front, and ours.
+@c_fn("smooth_uia_number")
+pub fn on_number(this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        // VT_I4
+        let a = smooth.win.Win.safe_array_create_vector_raw(3, 0, 2)
+        out.write(a)
+        if a == 0 { return -2147024882 }
+        // Which one, and what goes there.
+        let at = smooth.win.alloc(8)
+        let r: i32 = 0
+        for i in 0u64..2 {
+            smooth.win.write(at, i.to_i32())
+            smooth.win.write(at + 4, if i == 0 { smooth.win.UiaAppendRuntimeId } else { smooth.win.data(this, PLACE).to_u32() })
+            if r >= 0 { r = smooth.win.Win.safe_array_put_element_raw(a, at, at + 4) }
+        }
+        smooth.win.free(at)
+        if r < 0 {
+            let _ = smooth.win.Win.safe_array_destroy_raw(a)
+            out.write(0)
+        }
+        r
+    } }
+}
+@c_fn("smooth_uia_bounds")
+pub fn on_bounds(this: u64, out: std.ffi.MutPtr<smooth.win.UiaRect>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        let .Some(n) = me(this) else {
+            out.write(smooth.win.UiaRect {})
+            return GONE
+        }
+        let w = corner(smooth.win.data(this, WIN))
+        out.write(smooth.win.UiaRect { left: (w.left.to_f32() + n.r.x).to_f64(), top: (w.top.to_f32() + n.r.y).to_f64(), width: n.r.w.to_f64(), height: n.r.h.to_f64() })
+        0
+    } }
+}
+@c_fn("smooth_uia_focus")
+pub fn on_focus(this: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } { ask(this, FOCUS, 0.0, "") } }
+    0
+}
+@c_fn("smooth_uia_press")
+pub fn on_press(this: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        if me(this) is .None { return GONE }
+        ask(this, PRESS, 0.0, "")
+        0
+    } }
+}
+/// ToggleState_Off or ToggleState_On.
+@c_fn("smooth_uia_toggled")
+pub fn on_toggled(this: u64, out: std.ffi.MutPtr<i32>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        out.write(0)
+        let .Some(n) = me(this) else { return GONE }
+        out.write(if n.role == ON { 1 } else { 0 })
+        0
+    } }
+}
+@c_fn("smooth_uia_chosen")
+pub fn on_chosen(this: u64, out: std.ffi.MutPtr<i32>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        out.write(0)
+        let .Some(n) = me(this) else { return GONE }
+        out.write(if n.role == CHOSEN { 1 } else { 0 })
+        0
+    } }
+}
+
+// A slider goes from 0 to 100 here.
+@c_fn("smooth_uia_slide")
+pub fn on_slide(this: u64, v: f64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } { ask(this, VALUE, (v / 100.0).clamp(0.0, 1.0).to_f32(), "") } }
+    0
+}
+@c_fn("smooth_uia_level")
+pub fn on_level(this: u64, out: std.ffi.MutPtr<f64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        out.write(0.0)
+        let .Some(n) = me(this) else { return GONE }
+        out.write((n.value.to_f64() * 100.0).round())
+        0
+    } }
+}
+@c_fn("smooth_uia_most")
+pub fn on_most(_this: u64, out: std.ffi.MutPtr<f64>) -> i32 {
+    provide { std.Unsafe } { out.write(100.0) }
+    0
+}
+@c_fn("smooth_uia_least")
+pub fn on_least(_this: u64, out: std.ffi.MutPtr<f64>) -> i32 {
+    provide { std.Unsafe } { out.write(0.0) }
+    0
+}
+@c_fn("smooth_uia_leap")
+pub fn on_leap(_this: u64, out: std.ffi.MutPtr<f64>) -> i32 {
+    provide { std.Unsafe } { out.write(10.0) }
+    0
+}
+@c_fn("smooth_uia_step")
+pub fn on_step(_this: u64, out: std.ffi.MutPtr<f64>) -> i32 {
+    provide { std.Unsafe } { out.write(5.0) }
+    0
+}
+
+@c_fn("smooth_uia_write")
+pub fn on_write(this: u64, text: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } { ask(this, TEXT, 0.0, smooth.win.text_at(text)) } }
+    0
+}
+@c_fn("smooth_uia_written")
+pub fn on_written(this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        let s = told(smooth.win.data(this, WIN), smooth.win.data(this, PLACE), false)
+        out.write(s)
+        if s == 0 { GONE } else { 0 }
+    } }
+}

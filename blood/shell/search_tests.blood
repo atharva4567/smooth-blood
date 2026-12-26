@@ -1,0 +1,138 @@
+namespace smooth.shell.search
+
+priv fn state() -> smooth.shell.state.State {
+    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
+    let st = smooth.shell.state.State.new(smooth.core.config.Config.default(), look, 1_790_000_000)
+    for n in ["Notepad", "Notion", "Steam", "Calculator"] { st.apps.push(smooth.platform.apps.App { id: n.lower(), name: n.clone() }) }
+    st
+}
+priv fn best(st: smooth.shell.state.State, q: str) -> str needs { smooth.core.i18n.Lang } { results(st, q)[0].title.clone() }
+
+test "the obvious answer comes first" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        assert best(st, "notep") == "Notepad"
+        assert best(st, "2+2*3") == "8"
+        assert best(st, "timer 10") == "Timer 10m"
+        assert best(st, "yt lofi beats") == "YouTube: lofi beats"
+        assert best(st, "rust-lang.org") == "rust-lang.org"
+        assert best(st, "shut") == "Shut down"
+        assert best(st, "how tall is the eiffel tower") == "how tall is the eiffel tower"
+        assert results(st, "  ").is_empty()
+    }
+}
+test "commands answer to both languages" {
+    provide { smooth.core.i18n.Polish } {
+        let st = state()
+        assert best(st, "shut") == smooth.core.i18n.tr("Shut down")
+        assert best(st, smooth.core.i18n.tr("Shut down")) == smooth.core.i18n.tr("Shut down")
+        assert best(st, "minutnik 1:30") == "${smooth.core.i18n.tr("Timer")} 1m 30s"
+        // Only when there is something to show.
+        assert !(results(st, "weather").any { h => h.act is .Open(.Weather) })
+    }
+}
+test "open windows are found by their titles" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        st.wins = [smooth.platform.wins.Win { hwnd: 7, title: "Holiday plans", aumid: "", exe: "", pid: 1, minimized: false, monitor: 0 }]
+        st.owner.insert(7, "notepad")
+        let h = results(st, "holiday")[0].clone()
+        assert h.act is .Window(7) && h.sub == "Notepad" && h.kind == "Open window"
+        // Two letters are in too many titles.
+        assert !(results(st, "ho").any { h => h.act is .Window(_) })
+    }
+}
+
+priv fn can(st: smooth.shell.state.State, on: bool) -> bool {
+    for m in st.results[0].more { if m.act is .StartPin(id, x) && id == "notepad" && x == on { return true } }
+    false
+}
+test "pinning from the results can be taken back" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        st.results = results(st, "notep")
+        assert can(st, true) && !can(st, false)
+        st.cfg.bar.start_pins = .Some(["notepad"])
+        pins_changed(mut st)
+        assert can(st, false) && !can(st, true)
+        for h in st.results { assert h.act is .Launch(_) || h.more.is_empty() }
+    }
+}
+
+priv fn what(st: smooth.shell.state.State, id: str) -> Vec<str> needs { smooth.core.i18n.Lang } { with_app(st, id).all().map { m => m.name.clone() } }
+test "an app can be found and removed" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        let (at, off) = ("Open file location", "Uninstall…")
+        assert !what(st, "notepad").contains(at) && !what(st, "notepad").contains(off)
+        st.apps[0].target = r"C:\Notes\n.exe"
+        st.apps[0].remove = .Entry(smooth.core.removal.Entry {})
+        assert what(st, "notepad").contains(at) && what(st, "notepad").contains(off)
+        // Nothing goes without a question.
+        let gone = with_app(st, "notepad").gone
+        assert gone.len() == 1 && gone[0].act is .Open(.Menu(.Uninstall(id))) && id == "notepad"
+        st.apps[1].id = "Notion_x!App"
+        st.apps[1].place = r"C:\Apps\Notion"
+        assert what(st, "Notion_x!App").contains(at) && what(st, "Notion_x!App").contains("App settings")
+        assert what(st, r"D:\tool.exe").contains(at)
+    }
+}
+test "a file and its folder" {
+    provide { smooth.core.i18n.English } {
+        let h = file_hit(smooth.platform.files.Hit { name: "a.txt", path: r"C:\Texts\Old\a.txt", folder: false })
+        assert h.sub == r"C:\Texts\Old" && h.kind == "File" && h.more.len() == 2 && h.act is .Url(p) && p == r"C:\Texts\Old\a.txt"
+        assert file_hit(smooth.platform.files.Hit { name: "Texts", path: r"C:\Texts", folder: true }).sub == r"C:\"
+    }
+}
+test "the web is always an option" {
+    provide { smooth.core.i18n.English } {
+        assert (results(state(), "zzzz").any { h => if h.act is .Url(u) { u.contains("zzzz") } else { false } })
+    }
+}
+
+/// The texts in the brackets that open at `from`.
+priv fn texts(s: str, from: u64, mut out: Vec<str>) {
+    let depth: u64 = 0
+    let i = from
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '(' { depth += 1 }
+        if b == ')' {
+            depth -= 1
+            if depth == 0 { return }
+        }
+        if b == '"' {
+            let start = i + 1
+            i = start
+            while i < s.len() && s.byte(i) != '"' { i += 1 }
+            out.push(s[start..std.num.min(i, s.len())].clone())
+        }
+        i += 1
+    }
+}
+/// Reads the sources, so that no text of the interface is forgotten.
+test "everything has a translation" {
+    provide { std.Unsafe } { provide { std.sys.SystemFs } {
+        let all: Vec<str> = ["Result", "Command", "Web", "Weather", "Game", "App", "Folder", "File", "Open window", "Settings"]
+        for p in PAGES { all.push(p.name.clone()) }
+        for c in commands(state()) { all.push(c.name.clone()) }
+        for dir in ["blood/shell", "blood/shell/views"] {
+            for f in std.sys.Fs.list(dir)? {
+                if !f.name.ends_with(".blood") || f.name.ends_with("_tests.blood") { continue }
+                let s = std.sys.Fs.read_text("$dir/${f.name}")?
+                for mark in ["i18n.tr(", " more(smooth", "[more(smooth", "(more(smooth"] {
+                    let at = s.find(mark) ?? s.len()
+                    while at < s.len() {
+                        texts(s, s.find_from("(", at + 1)?, mut all)
+                        at = s.find_from(mark, at + 1) ?? s.len()
+                    }
+                }
+            }
+        }
+        assert all.len() > 60
+        let missing: Vec<str> = []
+        // Addresses are not for reading, and a name stays what it is.
+        for t in all { if !t.starts_with("ms-") && t != "GitHub" && !smooth.core.i18n.known(t) && !missing.contains(t) { missing.push(t.clone()) } }
+        assert std.text.join(missing, "|") == ""
+    } }
+}

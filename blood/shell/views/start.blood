@@ -1,0 +1,183 @@
+/// Start and search are one panel: typing turns the first into the second.
+namespace smooth.shell.views.start
+
+priv const PAD: f32 = 18.0
+priv const COLS: u64 = 6
+priv const TILE: f32 = 92.0
+pub const ROWS: u64 = 7
+priv const ROW: f32 = 50.0
+/// The card next to the results: its picture, names and button, and a line for everything else that can be done.
+priv const CARD: f32 = 198.0
+priv const LINE: f32 = 34.0
+
+/// What is pinned in Start: the user's choice, or else the taskbar's pins.
+pub fn pinned(st: smooth.shell.state.State) -> Vec<str> { if st.cfg.bar.start_pins is .Some(p) { p.clone() } else { st.pins() } }
+/// How many apps are listed below the pins: all of them or none.
+priv fn listed(st: smooth.shell.state.State) -> u64 { if st.cfg.search.all_apps { st.apps.len() } else { 0 } }
+priv fn recent(st: smooth.shell.state.State) -> u64 { if st.cfg.search.recent { std.num.min(st.recent.len(), 6) } else { 0 } }
+priv fn searching(st: smooth.shell.state.State) -> bool { !st.draft(.Search).trim().is_empty() }
+/// Rows for `n` things, `cols` of them in each.
+priv fn lines(n: u64, cols: u64) -> u64 { (n + cols - 1) / cols }
+
+pub fn size(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx) -> (f32, f32) {
+    if searching(st) {
+        let n = std.num.min(st.results.len(), ROWS)
+        let list = (n.to_f32() * ROW).max(CARD + 3.0 * LINE)
+        // Enough for any of them, so that it stays as it is while going through the list.
+        for i in 0..n { list = list.max(CARD + st.results[i].more.len().to_f32() * LINE) }
+        return ((ctx.w - 24.0).min(800.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD)
+    }
+    let pins = std.num.clamp(lines(pinned(st).len(), COLS), 1, 3).to_f32()
+    let files = lines(recent(st), 2).to_f32()
+    // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
+    let apps = if listed(st) == 0 { 0.0 } else { 34.0 + 2.4 * TILE }
+    let list = 30.0 + pins * TILE + (if files > 0.0 { 34.0 + files * 48.0 } else { 0.0 }) + apps
+    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = ui.p.area().inset(PAD, PAD)
+    let top = a.cut_top(48.0)
+    ui.field(st, top, .Search, smooth.core.i18n.tr("Search apps, files and the web"), .Some(smooth.shell.g.SEARCH), 15.0)
+    let _ = a.cut_top(12.0)
+    if searching(st) { return results(mut ui, st, a) }
+    let foot = a.cut_bottom(40.0)
+    let _ = a.cut_bottom(10.0)
+    let (pins, files, apps) = (lines(pinned(st).len(), COLS), lines(recent(st), 2), lines(listed(st), COLS))
+    let list = 30.0 + std.num.max(pins, 1).to_f32() * TILE + (if files > 0 { 34.0 + files.to_f32() * 48.0 } else { 0.0 }) + (if apps > 0 { 34.0 + apps.to_f32() * TILE } else { 0.0 })
+    ui.out.body = .Some(smooth.shell.ui.Body { r: a, h: list })
+
+    let me = foot.cut_left(260.0)
+    let pic = smooth.shapes.rect(me.x, me.cy() - 15.0, 30.0, 30.0)
+    ui.p.fill(pic, 15.0, c.accent)
+    let name = if st.user.is_empty() { st.cfg.general.name.clone() } else { st.user.clone() }
+    let initial = if name.is_empty() { "S" } else { smooth.core.i18n.capital(smooth.core.edit.part(name, 0, 1)) }
+    ui.center(initial, pic, 13.5, 600, c.on_accent)
+    ui.text(name, smooth.shapes.rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text)
+    ui.spot(me.inset(-4.0, 1.0), smooth.core.i18n.tr("Account settings"), 16.0, .Url("ms-settings:yourinfo"))
+    // Behind a menu, so that no single click turns the computer off.
+    corner(mut ui, foot.cut_right(40.0), smooth.shell.g.POWER, smooth.core.i18n.tr("Power"), .Open(.Menu(.Power)))
+    corner(mut ui, foot.cut_right(40.0), smooth.shell.g.LOCK, smooth.core.i18n.tr("Lock"), .Session(.Lock))
+    corner(mut ui, foot.cut_right(40.0), smooth.shell.g.SETTINGS, smooth.core.i18n.tr("Windows settings"), .Url("ms-settings:"))
+}
+priv fn corner(mut ui: smooth.shell.ui.Ui, r: smooth.shapes.Rect, glyph: u16, label: str, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    ui.icon_button(r.center(36.0, 36.0), glyph, label, act)
+    let n = ui.last()
+    ui.out.spots[n].tip = .Some(label.clone())
+}
+
+priv fn tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect, id: str) needs { smooth.shell.state.View } {
+    let name = st.app_name(id)
+    let q = r.inset(4.0, 3.0)
+    ui.spot(q, name, 16.0, .Launch(id.clone()))
+    let n = ui.last()
+    ui.out.spots[n].alt = .Open(.Menu(.StartApp(id.clone())))
+    ui.picture(st, .App(st.cfg.bar.icons.lookup_str(id) ?? id.clone()), smooth.shapes.rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0))
+    ui.center(name, smooth.shapes.rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text)
+}
+
+pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = ui.p.area()
+    ui.text(smooth.core.i18n.tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim)
+    let pins = pinned(st)
+    if pins.is_empty() { ui.text(smooth.core.i18n.tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint) }
+    for l in 0..lines(pins.len(), COLS) {
+        let cells = a.cut_top(TILE).columns(COLS, 0.0)
+        for i in l * COLS..std.num.min(pins.len(), (l + 1) * COLS) { tile(mut ui, st, cells[i % COLS], pins[i]) }
+    }
+    let files = recent(st)
+    if files > 0 { ui.text(smooth.core.i18n.tr("Recent"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim) }
+    for l in 0..lines(files, 2) {
+        let cells = a.cut_top(48.0).columns(2, 6.0)
+        for i in l * 2..std.num.min(files, (l + 1) * 2) {
+            let (name, path) = st.recent[i].clone()
+            let r = cells[i % 2].inset(2.0, 2.0)
+            ui.spot(r, name, 12.0, .Url(path.clone()))
+            let n = ui.last()
+            ui.out.spots[n].alt = .Open(.Menu(.File(path.clone())))
+            let _ = r.cut_left(8.0)
+            ui.picture(st, .File(path), r.cut_left(28.0).center(26.0, 26.0))
+            let _ = r.cut_left(10.0)
+            ui.text(name, r, 12.5, 400, c.text)
+        }
+    }
+    // The list takes a moment after the start.
+    let apps = listed(st)
+    if apps > 0 { ui.text(smooth.core.i18n.tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim) }
+    for l in 0..lines(apps, COLS) {
+        let cells = a.cut_top(TILE).columns(COLS, 0.0)
+        for i in l * COLS..std.num.min(apps, (l + 1) * COLS) { tile(mut ui, st, cells[i % COLS], st.apps[i].id) }
+    }
+}
+
+priv fn results(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, area: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = area
+    let foot = a.cut_bottom(20.0)
+    let keys: Vec<(str, str)> = [("Enter", smooth.core.i18n.tr("Open")), ("Ctrl + Enter", smooth.core.i18n.tr("As administrator")), ("↑ ↓", smooth.core.i18n.tr("Choose")), ("Esc", smooth.core.i18n.tr("Close"))]
+    for (key, what) in keys {
+        let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0)
+        ui.p.fill(k, 6.0, c.track)
+        ui.center(key, k, 11.0, 600, c.dim)
+        let _ = foot.cut_left(7.0)
+        let w = ui.p.measure(what, 11.5, 400) + 18.0
+        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint)
+    }
+    let _ = a.cut_bottom(12.0)
+    let side = a.cut_right(a.w * 0.4)
+    let _ = a.cut_right(14.0)
+    if st.results.is_empty() { return ui.empty(a, smooth.shell.g.SEARCH, smooth.core.i18n.tr("Nothing found"), st.draft(.Search)) }
+    for i in 0..std.num.min(st.results.len(), ROWS) { found(mut ui, st, a.cut_top(ROW), i) }
+    if st.selected >= st.results.len() { return }
+    let h = st.results[st.selected].clone()
+    ui.card(side)
+    side = side.inset(14.0, 16.0)
+    if h.icon is .File(p) {
+        ui.picture(st, .File("preview:$p"), side.cut_top(76.0).center(110.0, 72.0))
+    } else {
+        ui.picture(st, h.icon, side.cut_top(62.0).center(58.0, 58.0))
+    }
+    let _ = side.cut_top(10.0)
+    ui.center(h.title, side.cut_top(24.0), 16.0, 600, c.text)
+    ui.center(if h.sub.is_empty() { h.kind } else { h.sub }, side.cut_top(20.0), 12.0, 400, c.dim)
+    let _ = side.cut_top(12.0)
+    ui.button(side.cut_top(36.0), .None, smooth.core.i18n.tr("Open"), .Primary, .Result(st.selected))
+    for m in h.more {
+        if side.h < LINE { break }
+        let _ = side.cut_top(2.0)
+        let r = side.cut_top(32.0)
+        let bad = m.glyph == smooth.shell.g.DELETE
+        ui.spot(r, m.name, 10.0, m.act.clone())
+        let _ = r.cut_left(10.0)
+        ui.p.icon(m.glyph, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim })
+        let _ = r.cut_left(10.0)
+        ui.text(m.name, r, 13.0, 400, if bad { c.bad } else { c.text })
+    }
+}
+/// One line of the results.
+priv fn found(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, line: smooth.shapes.Rect, i: u64) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let h = st.results[i].clone()
+    let q = line.inset(0.0, 1.5)
+    let on = i == st.selected
+    if on { ui.out.ring = .Some(smooth.shell.ui.Ring { r: q, radius: 13.0 }) }
+    ui.spot(q, "${h.title}. ${h.kind}", 13.0, .Result(i))
+    let n = ui.last()
+    ui.out.spots[n].role = .Radio(on)
+    if h.act is .Launch(id) {
+        ui.out.spots[n].alt = .Open(.Menu(.StartApp(id.clone())))
+    } else if h.icon is .File(p) {
+        ui.out.spots[n].alt = .Open(.Menu(.File(p.clone())))
+    }
+    let r = q.inset(10.0, 0.0)
+    ui.picture(st, h.icon, r.cut_left(30.0).center(28.0, 28.0))
+    let _ = r.cut_left(12.0)
+    let w = ui.p.measure(h.kind, 11.5, 400) + 4.0
+    ui.right(h.kind, r.cut_right(w), 11.5, 400, c.faint)
+    let _ = r.cut_right(8.0)
+    if h.sub.is_empty() { return ui.text(h.title, r, 13.5, 600, c.text) }
+    ui.text(h.title, smooth.shapes.rect(r.x, r.y + 5.0, r.w, 20.0), 13.5, 600, c.text)
+    ui.text(h.sub, smooth.shapes.rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim)
+}

@@ -1,0 +1,166 @@
+/// The program: what it was started for, and the turns of the main loop.
+namespace smooth.shell.main
+
+priv const HELP: str = "smooth [option]\n  (nothing)     start, or open the settings of the running copy\n  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken\n  --quit        end the running copy\n  --restore     bring the Windows taskbar back\n  --install     copy to your programs, with a shortcut\n  --uninstall   remove that copy\n  --version"
+
+/// What to do after the first look at the arguments.
+priv enum Next {
+    /// Nothing more; the program ends with this number.
+    End(u8)
+    /// Be the shell; `true` beside the taskbar of Windows.
+    Run(bool)
+}
+
+priv bundle Whole = { smooth.shell.app.World, smooth.compose.Queue, smooth.core.i18n.Lang, std.sys.Stdio }
+
+priv fn number(s: str) -> u32 { std.num.parse_u32(s) catch { _ => 0 } }
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") catch { _ => () } }
+priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    1
+}
+
+/// Everything but being the shell.
+priv fn command(args: Vec<str>) -> Next needs { Whole } {
+    let first = if args.is_empty() { "" } else { args[0].clone() }
+    let second = if args.len() > 1 { args[1].clone() } else { "" }
+    let rest: Vec<str> = []
+    for i in 1..std.num.max(args.len(), 1) { rest.push(args[i].clone()) }
+    match first {
+        "" => return .Run(false)
+        "--try" => return .Run(true)
+        "--render" => return .End(render(rest))
+        "--guard" => smooth.shell.guard.detach(number(second))
+        "--watch" => smooth.shell.guard.watch(number(second))
+        "--handover" => {
+            let more: Vec<str> = []
+            for i in 3..std.num.max(args.len(), 3) { more.push(args[i].clone()) }
+            smooth.shell.update.hand_over(number(second), if args.len() > 2 { args[2].clone() } else { "" }, more)
+        }
+        "--restore" => smooth.platform.taskbar.restore()
+        "--quit" => {
+            // Come back only when it is gone, so that whatever follows can start a new one.
+            if smooth.shell.win.call(.Quit) is .Some(pid) { let _ = smooth.shell.guard.ended(pid, 10_000) }
+        }
+        "--install" => {
+            smooth.shell.install.install() catch { e => return .End(failed(e.text)) }
+        }
+        "--uninstall" => {
+            smooth.shell.install.uninstall() catch { e => return .End(failed(e.text)) }
+        }
+        "--claude-statusline" => smooth.shell.install.claude_line()
+        "--version" => say("Smooth ${smooth.core.release.OWN}")
+        "--help" | "-h" | "/?" => say(HELP)
+        _ => {
+            let _ = complain("unknown option: $first\n$HELP")
+            return .End(2)
+        }
+    }
+    .End(0)
+}
+priv fn failed(text: str) -> u8 needs { smooth.win.Os } {
+    smooth.shell.install.failed(text)
+    1
+}
+priv fn render(args: Vec<str>) -> u8 needs { Whole } {
+    let wrong = ""
+    try {
+        smooth.win.ro_initialize(smooth.win.RO_INIT_SINGLETHREADED)?
+        smooth.compose.queue_here()?
+        wrong = smooth.shell.render.run(smooth.compose.Gfx.new()?, args)?
+    } catch { e => { return complain(smooth.platform.util.message(e)) } }
+    if wrong.is_empty() { return 0 }
+    let _ = complain(wrong)
+    2
+}
+
+/// Be the only copy, or leave it to the one that is running.
+priv fn only() -> bool needs { smooth.win.Os } {
+    let since = smooth.win.now()
+    while !smooth.shell.guard.alone() {
+        // The other copy may be about to end. Then this one takes its place.
+        let other = smooth.shell.win.call(.Show)
+        if other is .Some(pid) && !smooth.shell.guard.ended(pid, 1500) { return false }
+        if smooth.win.now() - since > 5 * smooth.shell.app.SECOND { return false }
+        if other is .None { smooth.win.Base.pause(50) }
+    }
+    true
+}
+/// Screens are counted from 0 and written like `0,2`.
+priv fn how(trial: bool) -> smooth.shell.app.Run needs { smooth.win.Os } {
+    let screens: u32 = 0
+    if smooth.platform.util.env("SMOOTH_SCREEN") is .Some(s) {
+        for n in s.split(",") {
+            let k = std.num.parse_u32(n.trim()) catch { _ => 99 }
+            if k < 32 { screens |= 1u32 << k }
+        }
+    }
+    smooth.shell.app.Run { trial, hands_off: smooth.platform.util.env("SMOOTH_TEST") is .Some(_), screens }
+}
+/// Get ready for windows, animations and things being dragged.
+priv fn begin(run: smooth.shell.app.Run, cfg: smooth.core.config.Config) -> smooth.shell.app.App needs { Whole } fails { smooth.win.Hr } {
+    smooth.win.ro_initialize(smooth.win.RO_INIT_SINGLETHREADED)?
+    // Animations need it for as long as the thread runs.
+    smooth.compose.queue_here()?
+    // For dragging things onto the bar.
+    smooth.win.ole_initialize(0)?
+    smooth.shell.app.App.new(run, cfg)?
+}
+
+fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    provide { std.Unsafe, std.sys.SystemFs, std.sys.Clock.Live } { provide {
+        smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.compose.Calls, smooth.compose.Dwm, smooth.compose.Queue,
+        smooth.shell.win.Calls, smooth.shell.drop.Calls, smooth.shell.jobs.Calls, smooth.shell.update.Calls,
+        smooth.shell.take.Calls, smooth.shell.pick.Calls, smooth.shell.uia.Calls,
+        smooth.platform.util.Calls, smooth.platform.audio.Calls, smooth.platform.media.Calls, smooth.platform.net.Calls,
+        smooth.platform.power.Calls, smooth.platform.privacy.Calls, smooth.platform.notify.Calls, smooth.platform.keys.Calls,
+        smooth.platform.tray.Calls, smooth.platform.wins.Calls
+    } {
+        let pool = smooth.win.pool_new()
+        provide { smooth.win.Pooled(pool) } {
+            let first = if args.is_empty() { "" } else { args[0].clone() }
+            if first is "--render" | "--help" | "-h" | "/?" | "--version" {
+                // A program without a console can still write to the one it was started from.
+                let _ = smooth.win.attach_console(smooth.win.ATTACH_PARENT_PROCESS)
+            }
+            let _ = smooth.win.set_process_dpi_awareness_context(smooth.win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+            let look = smooth.platform.util.system_look()
+            let polish = look.polish || first == "--render" && args.contains("pl")
+            if first == "--render" { polish = args.contains("pl") }
+            smooth.win.set_shared(smooth.shell.words.POLISH, if polish { 1 } else { 0 })
+            let next = provide { smooth.core.i18n.Chosen(polish) } { command(args) }
+            let trial = false
+            match next {
+                .End(code) => return code
+                .Run(t) => { trial = t }
+            }
+            if !only() { return 0 }
+            smooth.shell.guard.report(smooth.platform.util.data_dir())
+            let run = how(trial)
+            if !trial {
+                // A copy that did not end properly may have left the taskbar hidden.
+                smooth.platform.taskbar.restore()
+                smooth.shell.guard.start()
+            }
+            let cfg = smooth.shell.app.settings()
+            polish = smooth.shell.app.polish(cfg, look)
+            smooth.win.set_shared(smooth.shell.words.POLISH, if polish { 1 } else { 0 })
+            let wrong = ""
+            let list: Vec<smooth.shell.app.App> = []
+            provide { smooth.core.i18n.Chosen(polish) } {
+                try { list.push(begin(run, cfg)?) } catch { e => { wrong = smooth.platform.util.message(e) } }
+            }
+            if !wrong.is_empty() {
+                smooth.platform.taskbar.restore()
+                return failed(wrong)
+            }
+            // The language may change from one turn to the next.
+            let .Some(a) = list.try_pop() else { return 1 }
+            let going = true
+            while going { provide { smooth.core.i18n.Chosen(smooth.shell.words.polish()) } { going = a.turn() } }
+            provide { smooth.core.i18n.Chosen(smooth.shell.words.polish()) } { a.leave() }
+            0
+        }
+    } }
+}

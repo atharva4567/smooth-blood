@@ -1,0 +1,162 @@
+/// Without the window: it would take the icons of the programs that are running.
+namespace smooth.platform.tray_tests
+
+priv fn put(mut b: Vec<u8>, at: u64, v: u32) {
+    for i in 0..4u64 { b[at + i] = (v >> (i * 8).to_u32() & 255).to_u8() }
+}
+priv fn put_text(mut b: Vec<u8>, at: u64, s: str) {
+    let units = std.utf16.utf8_to_utf16(s)
+    for i in 0..units.len() {
+        b[at + i * 2] = (units[i] & 255).to_u8()
+        b[at + i * 2 + 1] = (units[i] >> 8).to_u8()
+    }
+}
+priv fn wire(what: u32, uid: u32, flags: u32, tip: str) -> Vec<u8> {
+    let b = std.Vec.zeroed_u8(8 + 956)
+    put(mut b, 0, 0x3475_3423)
+    put(mut b, 4, what)
+    put(mut b, 8 + 4, 0xFFFF_FF00)
+    put(mut b, 8 + 8, uid)
+    put(mut b, 8 + 12, flags)
+    put(mut b, 8 + 16, 1234)
+    put_text(mut b, 8 + 24, tip)
+    b
+}
+priv fn go(mut l: Vec<smooth.platform.tray.Icon>, b: Vec<u8>, look: Option<u64>) -> Option<bool> {
+    let .Some(r) = smooth.platform.tray.parse(b) else { return .None }
+    smooth.platform.tray.apply(mut l, r, look)
+}
+
+test "life of an icon" {
+    let l: Vec<smooth.platform.tray.Icon> = []
+    // Changing an unknown icon fails.
+    assert go(mut l, wire(smooth.platform.tray.MODIFY, 7, 5, "x"), .None) is .None
+    assert go(mut l, wire(smooth.platform.tray.ADD, 7, 5, "Zażółć"), .None) is .Some(true)
+    assert l[0].tip == "Zażółć" && l[0].hwnd == 0xffff_ffff_ffff_ff00 && l[0].callback == 1234 && l[0].look == 0
+    // Same tip, nothing to redraw.
+    assert go(mut l, wire(smooth.platform.tray.MODIFY, 7, 4, "Zażółć"), .None) is .Some(false)
+    // A picture only counts when the request says there is one, and one that cannot be read changes nothing.
+    assert go(mut l, wire(smooth.platform.tray.MODIFY, 7, 4, "Zażółć"), .Some(5)) is .Some(false)
+    assert go(mut l, wire(smooth.platform.tray.MODIFY, 7, 2, ""), .Some(5)) is .Some(true)
+    assert go(mut l, wire(smooth.platform.tray.MODIFY, 7, 2, ""), .None) is .Some(false)
+    assert l[0].look == 5 && l[0].tip == "Zażółć"
+    assert go(mut l, wire(smooth.platform.tray.DELETE, 8, 0, ""), .None) is .None
+    assert go(mut l, wire(smooth.platform.tray.DELETE, 7, 0, ""), .None) is .Some(true)
+    assert l.is_empty()
+}
+test "hidden, numbered and of a version" {
+    let l: Vec<smooth.platform.tray.Icon> = []
+    let b = wire(smooth.platform.tray.ADD, 1, 8 | 32, "")
+    // Hidden, and known by the number of the volume icon.
+    put(mut b, 8 + 280, 1)
+    put(mut b, 8 + 284, 1)
+    put(mut b, 8 + 936, 0x7820_AE73)
+    assert go(mut l, b, .None) is .Some(true)
+    assert l[0].hidden && l[0].of_windows()
+    // The same icon after its program started again, in another window and in view.
+    put(mut b, 8 + 4, 0x55)
+    put(mut b, 8 + 280, 0)
+    assert go(mut l, b, .None) is .Some(true)
+    assert l.len() == 1 && l[0].hwnd == 0x55 && !l[0].hidden
+    put(mut b, 4, smooth.platform.tray.SETVERSION)
+    put(mut b, 8 + 800, 4)
+    assert go(mut l, b, .None) is .Some(false)
+    assert l[0].version == 4
+    // Another request nobody knows.
+    put(mut b, 4, 77)
+    assert go(mut l, b, .None) is .Some(false)
+}
+test "rubbish is refused" {
+    assert smooth.platform.tray.parse([]) is .None
+    assert smooth.platform.tray.parse(std.Vec.filled<u8>(40, 1)) is .None
+    let short = wire(smooth.platform.tray.ADD, 1, 0, "a").slice(0, 40)
+    let .Some(r) = smooth.platform.tray.parse(short) else { fail smooth.win.Hr { code: -1 } }
+    assert r.tip.is_empty()
+    // Cut off anywhere, it is refused or read, but never stops the program.
+    let whole = wire(smooth.platform.tray.ADD, 1, 5, "a")
+    for n in 0..whole.len() {
+        let there = smooth.platform.tray.parse(whole.slice(0, n)) is .Some(_)
+        assert there == (n >= 32)
+    }
+}
+test "what a click is" {
+    let i = smooth.platform.tray.Icon { hwnd: 1, uid: 0x12_0007, guid: smooth.platform.tray.Id {}, tip: "", look: 0, hidden: false, callback: 1, version: 0 }
+    assert smooth.platform.tray.packed(i, 0x201, -5, 10) == (0x12_0007, 0x201)
+    i.version = 4
+    // On a screen to the left the place is negative.
+    assert smooth.platform.tray.packed(i, 0x201, -5, 10) == (0x000A_FFFB, 0x0007_0201)
+    assert smooth.platform.tray.messages(.Left, 0).len() == 2 && smooth.platform.tray.messages(.Left, 4)[2] == smooth.win.NIN_SELECT
+    assert smooth.platform.tray.messages(.Right, 3)[2] == smooth.win.WM_CONTEXTMENU
+    assert smooth.platform.tray.messages(.Double, 4)[0] == smooth.win.WM_LBUTTONDBLCLK && smooth.platform.tray.messages(.Middle, 4).len() == 2
+}
+test "a picture is known by what is in it" {
+    let p = smooth.platform.image.Pixels { w: 2, h: 1, bgra: [10, 20, 30, 255, 40, 50, 60, 255] }
+    let n = smooth.platform.tray.look_of(p)
+    assert n != 0 && n == smooth.platform.tray.look_of(p.clone())
+    assert smooth.platform.tray.look_of(smooth.platform.image.Pixels { w: 1, h: 2, bgra: p.bgra.clone() }) != n
+    p.bgra[0] = 11
+    assert smooth.platform.tray.look_of(p) != n
+}
+
+priv fn heard() -> Option<smooth.platform.tray.Event> needs { smooth.win.Mem } fails { std.json.Bad } {
+    let .Some((kind, text)) = smooth.win.main_queue().next() else { return .None }
+    if kind != smooth.platform.tray.EVENT { return .None }
+    let e: smooth.platform.tray.Event = std.json.decode(text)?
+    .Some(e)
+}
+/// Requests as the window gets them, but neither the window nor Explorer has a part in it.
+test "from a request to the main loop" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            // The picture Windows has for any program; it is shared and not freed.
+            let icon = smooth.win.load_icon_w_raw(0, 32512).to_u32()
+            let add = wire(smooth.platform.tray.ADD, 7, 7, "Zażółć \"x\"")
+            put(mut add, 8 + 20, icon)
+            // Nobody collects yet.
+            assert smooth.platform.tray.receive(add, 9) == 9
+            assert heard()? is .None
+            smooth.platform.tray.open_host()
+            let album = smooth.platform.tray.Album.new()
+            assert smooth.platform.tray.receive([1, 2, 3], 9) == 9
+            assert smooth.platform.tray.receive(add, 9) == 1
+            let .Some(.Icons { icons, pictures }) = heard()? else { fail smooth.win.Hr { code: -1 } }
+            assert icons.len() == 1 && icons[0].tip == "Zażółć \"x\"" && icons[0].hwnd == 0xffff_ffff_ffff_ff00
+            assert pictures.len() == 1 && pictures[0].look == icons[0].look && icons[0].look != 0
+            album.take(icons, pictures)
+            let .Some(p) = album.of(icons[0]) else { fail smooth.win.Hr { code: -2 } }
+            assert p.w >= 16 && p.w == p.h && p.bgra.len() == p.w.to_u64() * p.h.to_u64() * 4
+            assert smooth.platform.tray.look_of(p) == icons[0].look
+            // The same again is nothing new; a second icon with that picture does not bring it again.
+            assert smooth.platform.tray.receive(add, 9) == 1
+            assert heard()? is .None
+            put(mut add, 8 + 8, 8)
+            assert smooth.platform.tray.receive(add, 9) == 1
+            let .Some(.Icons { icons, pictures }) = heard()? else { fail smooth.win.Hr { code: -3 } }
+            assert icons.len() == 2 && pictures.is_empty()
+            album.take(icons, pictures)
+            assert album.of(icons[0]) is .Some(_) && album.of(icons[1]) is .Some(_)
+            // Unknown ones are refused, as Explorer would.
+            assert smooth.platform.tray.receive(wire(smooth.platform.tray.MODIFY, 99, 4, "x"), 9) == 0
+            // A balloon, from an icon that stays the same.
+            let b = wire(smooth.platform.tray.MODIFY, 7, 16, "")
+            put_text(mut b, 8 + 288, "Text")
+            put_text(mut b, 8 + 804, "Title")
+            assert smooth.platform.tray.receive(b, 9) == 1
+            let .Some(.Balloon { hwnd, title, body }) = heard()? else { fail smooth.win.Hr { code: -4 } }
+            assert title == "Title" && body == "Text" && hwnd == icons[0].hwnd
+            // There is no such window, so its icons go.
+            smooth.platform.tray.bury()
+            let .Some(.Icons { icons, pictures }) = heard()? else { fail smooth.win.Hr { code: -5 } }
+            assert icons.is_empty() && pictures.is_empty()
+            smooth.platform.tray.bury()
+            assert heard()? is .None
+            smooth.platform.tray.close_host()
+            assert smooth.platform.tray.receive(add, 9) == 9
+            assert smooth.platform.tray.double_click_time() > 0
+            // The function of the window, with a message that says nothing and is not passed on.
+            assert smooth.platform.tray.on_message(0, 0, 0, 0) == 0
+        }
+        smooth.win.pool_free(at)
+    } }
+}

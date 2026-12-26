@@ -1,0 +1,417 @@
+/// A small vocabulary for drawing interface: rounded boxes, text, icons, rings, charts.
+/// All coordinates are device-independent pixels.
+namespace smooth.compose
+
+@derive(Copy, Eq)
+pub enum Align { Left, Center, Right }
+
+@derive(Copy)
+pub struct TextStyle {
+    pub size: f32
+    pub weight: u16
+    pub align: Align = .Left
+    pub color: smooth.shapes.Color
+    /// Break into lines instead of ending with an ellipsis.
+    pub wrap: bool = false
+}
+
+/// Fonts; the same for every device. A handle.
+@derive(Copy)
+pub struct Fonts {
+    dwrite: smooth.win.IDWriteFactory
+    round: smooth.win.ID2D1StrokeStyle
+    /// Figures of equal width, so clocks and percentages do not wobble.
+    tabular: smooth.win.IDWriteTypography
+    /// Words: the typeface for small and for large text; then how many formats are known, and for
+    /// each its key and itself; then the sizes of lines of text, each a key, a width and a height.
+    state: u64
+}
+priv const FORMATS: u64 = 256
+priv const WIDTHS: u64 = 4096
+/// The first word of the sizes.
+priv const SIZES: u64 = 3 + FORMATS * 2
+
+pub fn Fonts.new(f: smooth.win.ID2D1Factory1) -> Fonts needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let cap = smooth.win.D2D1_STROKE_STYLE_PROPERTIES {
+        start_cap: smooth.win.D2D1_CAP_STYLE_ROUND
+        end_cap: smooth.win.D2D1_CAP_STYLE_ROUND
+        line_join: smooth.win.D2D1_LINE_JOIN_ROUND
+        miter_limit: 1.0
+    }
+    let out: u64 = 0
+    smooth.win.ok(smooth.win.Win.d_write_create_factory(smooth.win.DWRITE_FACTORY_TYPE_SHARED, smooth.win.IID_IDWriteFactory, mut out))?
+    let dwrite = smooth.win.IDWriteFactory { p: smooth.win.own(out) }
+    let tabular = dwrite.create_typography()?
+    tabular.add_font_feature(smooth.win.DWRITE_FONT_FEATURE { name_tag: smooth.win.DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?
+    let round = smooth.win.ID2D1Factory.of(f.p)?.create_stroke_style(cap, 0, 0)?
+    let made = Fonts { dwrite: dwrite.keep(), round: round.keep(), tabular: tabular.keep(), state: smooth.win.alloc((SIZES + WIDTHS * 2) * 8) }
+    made.set_family("")
+    made
+}
+/// Empty name: the system's own typeface.
+pub fn Fonts.set_family(f: Fonts, name: str) needs { smooth.win.Os } {
+    let sys = name.is_empty() || !f.has_family(name)
+    smooth.win.free(smooth.win.word(f.state, 0))
+    smooth.win.free(smooth.win.word(f.state, 1))
+    smooth.win.set_word(f.state, 0, smooth.win.keep_wide(if sys { "Segoe UI Variable Text" } else { name }))
+    smooth.win.set_word(f.state, 1, smooth.win.keep_wide(if sys { "Segoe UI Variable Display" } else { name }))
+    forget_formats(f)
+    for i in 0..WIDTHS { smooth.win.set_word(f.state, SIZES + i * 2, 0) }
+}
+priv fn forget_formats(f: Fonts) needs { smooth.win.Os } {
+    for i in 0..smooth.win.word(f.state, 2) { smooth.win.release(smooth.win.word(f.state, 4 + i * 2)) }
+    smooth.win.set_word(f.state, 2, 0)
+}
+pub fn Fonts.has_family(f: Fonts, name: str) -> bool needs { smooth.win.Os } {
+    let i: u32 = 0
+    let known: i32 = 0
+    let all: u64 = 0
+    f.dwrite.get_system_font_collection(mut all, 0) catch { _ => return false }
+    let all = smooth.win.IDWriteFontCollection { p: smooth.win.own(all) }
+    all.find_family_name(.Some(smooth.win.wide(name)), mut i, mut known) catch { _ => return false }
+    known != 0
+}
+priv fn format(f: Fonts, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> smooth.win.IDWriteTextFormat needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let side: u64 = match align { .Left => 0, .Center => 1, .Right => 2 }
+    let key = (size * 100.0).to_u64() << 24 | weight.to_u64() << 8 | side << 4 | (if wrap { 2 } else { 0 }) | (if icon { 1 } else { 0 })
+    let n = smooth.win.word(f.state, 2)
+    for i in 0..n {
+        if smooth.win.word(f.state, 3 + i * 2) == key { return smooth.win.IDWriteTextFormat { p: smooth.win.word(f.state, 4 + i * 2) } }
+    }
+    let family = if icon { "Segoe Fluent Icons" } else { smooth.win.text_at(smooth.win.word(f.state, if size >= 18.0 { 1 } else { 0 })) }
+    let made = f.dwrite.create_text_format(.Some(smooth.win.wide(family)), 0, weight.to_i32(), smooth.win.DWRITE_FONT_STYLE_NORMAL, smooth.win.DWRITE_FONT_STRETCH_NORMAL, size, .Some([0]))?
+    made.set_text_alignment(match align {
+        .Left => smooth.win.DWRITE_TEXT_ALIGNMENT_LEADING
+        .Center => smooth.win.DWRITE_TEXT_ALIGNMENT_CENTER
+        .Right => smooth.win.DWRITE_TEXT_ALIGNMENT_TRAILING
+    })?
+    made.set_paragraph_alignment(if wrap { smooth.win.DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { smooth.win.DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?
+    made.set_word_wrapping(if wrap { smooth.win.DWRITE_WORD_WRAPPING_WRAP } else { smooth.win.DWRITE_WORD_WRAPPING_NO_WRAP })?
+    if !icon {
+        let dots = f.dwrite.create_ellipsis_trimming_sign(made.p)?
+        made.set_trimming(smooth.win.DWRITE_TRIMMING { granularity: smooth.win.DWRITE_TRIMMING_GRANULARITY_CHARACTER }, dots.p)?
+    }
+    if n == FORMATS {
+        forget_formats(f)
+        n = 0
+    }
+    smooth.win.set_word(f.state, 3 + n * 2, key)
+    smooth.win.set_word(f.state, 4 + n * 2, made.keep().p)
+    smooth.win.set_word(f.state, 2, n + 1)
+    made
+}
+priv fn line_of(f: Fonts, text: str, size: f32, weight: u16, wrap: Option<f32>) -> smooth.win.IDWriteTextLayout needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let kind = format(f, size, weight, .Left, wrap is .Some(_), false)?
+    let units = std.utf16.utf8_to_utf16(text)
+    let l = f.dwrite.create_text_layout(units, units.len().to_u32(), kind.p, wrap ?? 100_000.0, 100_000.0)?
+    l.set_typography(f.tabular.p, smooth.win.DWRITE_TEXT_RANGE { start_position: 0, length: std.u32.MAX })?
+    l
+}
+
+@overflow(wrap)
+priv fn hash(text: str, size: f32, weight: u16) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for b in std.bytes.of_str(text) { h = (h ^ b.to_u64()) * 0x100000001b3 }
+    h = (h ^ (size * 100.0).to_u64()) * 0x100000001b3
+    h = (h ^ weight.to_u64()) * 0x100000001b3
+    if h == 0 { 1 } else { h }
+}
+/// Width and height of one line, or of a wrapped paragraph.
+pub fn Fonts.measure(f: Fonts, text: str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) needs { smooth.win.Os } {
+    let key = hash(text, size, weight)
+    let place = SIZES + key % WIDTHS * 2
+    if wrap is .None && smooth.win.word(f.state, place) == key {
+        let at = f.state + (place + 1) * 8
+        return (smooth.win.read<f32>(at), smooth.win.read<f32>(at + 4))
+    }
+    let m = smooth.win.DWRITE_TEXT_METRICS {}
+    let l = line_of(f, text, size, weight, wrap) catch { _ => return (0.0, 0.0) }
+    l.get_metrics(mut m) catch { _ => return (0.0, 0.0) }
+    if wrap is .None {
+        let at = f.state + (place + 1) * 8
+        smooth.win.set_word(f.state, place, key)
+        smooth.win.write(at, m.width_including_trailing_whitespace)
+        smooth.win.write(at + 4, m.height)
+    }
+    (m.width_including_trailing_whitespace, m.height)
+}
+/// Which character is at `x`.
+pub fn Fonts.char_at(f: Fonts, text: str, size: f32, weight: u16, x: f32) -> u64 needs { smooth.win.Os } {
+    let trail: i32 = 0
+    let inside: i32 = 0
+    let m = smooth.win.DWRITE_HIT_TEST_METRICS {}
+    let l = line_of(f, text, size, weight, .None) catch { _ => return 0 }
+    l.hit_test_point(x, 1.0, mut trail, mut inside, mut m) catch { _ => return 0 }
+    let units = std.utf16.utf8_to_utf16(text)
+    let end = std.num.min(m.text_position.to_u64() + (if trail != 0 { m.length.to_u64() } else { 0 }), units.len())
+    let n: u64 = 0
+    // The first half of a pair does not count, only the second.
+    for i in 0..end { if units[i] & 0xfc00 != 0xd800 { n += 1 } }
+    n
+}
+
+/// An image in main memory; uploaded once per device. A handle: `keep` it to store it.
+///
+/// Words of the object: what the device made of it, the generation of that, width, height.
+@derive(Copy, Eq)
+pub struct Bitmap { p: u64 }
+
+/// `bgra` is premultiplied.
+pub fn Bitmap.new(w: u32, h: u32, bgra: [u8]) -> Bitmap needs { smooth.win.Os } {
+    let n = w.to_u64() * h.to_u64() * 4
+    assert bgra.len == n
+    let p = smooth.win.object_with([smooth.win.Face { iid: smooth.win.UNKNOWN, calls: [] }], [0, 0, w.to_u64(), h.to_u64()], 1, n + 1)
+    smooth.win.put_bytes(smooth.win.data(p, smooth.win.LAST), bgra)
+    Bitmap { p }
+}
+pub fn Bitmap.keep(b: Bitmap) -> Bitmap needs { smooth.win.Os } { let _ = smooth.win.add_ref(b.p); b }
+pub fn Bitmap.drop(b: Bitmap) needs { smooth.win.Os } { smooth.win.release(b.p) }
+pub fn Bitmap.w(b: Bitmap) -> u32 needs { smooth.win.Os } { smooth.win.data(b.p, 2).to_u32() }
+pub fn Bitmap.h(b: Bitmap) -> u32 needs { smooth.win.Os } { smooth.win.data(b.p, 3).to_u32() }
+pub fn Bitmap.bgra(b: Bitmap) -> Vec<u8> needs { smooth.win.Os } {
+    smooth.win.bytes_at(smooth.win.data(b.p, smooth.win.LAST), b.w().to_u64() * b.h().to_u64() * 4)
+}
+/// Goes through the pool, for passing between threads as a number.
+pub fn Bitmap.raw(b: Bitmap) -> u64 { b.p }
+pub fn Bitmap.from_raw(p: u64) -> Bitmap needs { smooth.win.Os } { Bitmap { p } }
+
+pub struct Painter {
+    dc: smooth.win.ID2D1DeviceContext
+    gfx: Gfx
+    base: smooth.win.Matrix3x2
+    pub scale: f32
+    pub size: (f32, f32)
+    /// What can be seen of the area; anything outside is not worth drawing.
+    seen: smooth.shapes.Rect
+    clips: Vec<smooth.shapes.Rect>
+}
+
+priv fn colour(v: smooth.shapes.Color) -> smooth.win.D2D1_COLOR_F { smooth.win.D2D1_COLOR_F { r: v.r, g: v.g, b: v.b, a: v.a } }
+priv fn box(v: smooth.shapes.Rect) -> smooth.win.D2D_RECT_F { smooth.win.D2D_RECT_F { left: v.x, top: v.y, right: v.right(), bottom: v.bottom() } }
+priv fn round_box(v: smooth.shapes.Rect, q: f32) -> smooth.win.D2D1_ROUNDED_RECT { smooth.win.D2D1_ROUNDED_RECT { rect: box(v), radius_x: q, radius_y: q } }
+priv fn v2(x: f32, y: f32) -> smooth.win.Vector2 { smooth.win.Vector2 { x, y } }
+
+pub fn Painter.new(dc: smooth.win.ID2D1DeviceContext, gfx: Gfx, base: smooth.win.Matrix3x2, scale: f32, size: (f32, f32)) -> Painter needs { smooth.win.Os } {
+    dc.set_transform(base)
+    dc.set_text_antialias_mode(smooth.win.D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE)
+    Painter { dc, gfx, base, scale, size, seen: smooth.shapes.rect(0.0, 0.0, size.0, size.1), clips: [] }
+}
+/// One that can only measure. Whoever draws with it gets a mistake for an answer.
+pub fn Painter.silent(fonts: Fonts) -> Painter {
+    let nothing = Gfx { compositor: smooth.win.ICompositor { p: 0 }, factory: smooth.win.ID2D1Factory1 { p: 0 }, fonts, surfaces: smooth.win.ICompositionGraphicsDevice { p: 0 }, state: 0 }
+    Painter { dc: smooth.win.ID2D1DeviceContext { p: 0 }, gfx: nothing, base: smooth.win.Matrix3x2 {}, scale: 1.0, size: (0.0, 0.0), seen: smooth.shapes.rect(0.0, 0.0, 0.0, 0.0), clips: [] }
+}
+/// Undoes what is still cut off.
+pub fn Painter.finish(mut p: Painter) needs { smooth.win.Os } { while !p.clips.is_empty() { p.unclip() } }
+pub fn Painter.fonts(p: Painter) -> Fonts { p.gfx.fonts }
+pub fn Painter.area(p: Painter) -> smooth.shapes.Rect { smooth.shapes.rect(0.0, 0.0, p.size.0, p.size.1) }
+/// Whether any of `a` shows.
+pub fn Painter.sees(p: Painter, a: smooth.shapes.Rect) -> bool {
+    a.x < p.seen.right() && a.right() > p.seen.x && a.y < p.seen.bottom() && a.bottom() > p.seen.y
+}
+priv fn brush(p: Painter, col: smooth.shapes.Color) -> Option<u64> needs { smooth.win.Os } {
+    let b = p.dc.create_solid_color_brush(colour(col), 0) catch { _ => return .None }
+    .Some(b.p)
+}
+priv fn gradient(p: Painter, stops: [(f32, smooth.shapes.Color)], a: (f32, f32), b: (f32, f32)) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let list: Vec<smooth.win.D2D1_GRADIENT_STOP> = []
+    for s in stops { list.push(smooth.win.D2D1_GRADIENT_STOP { position: s.0, color: colour(s.1) }) }
+    let target = smooth.win.ID2D1RenderTarget.of(p.dc.p)?
+    let col = target.create_gradient_stop_collection(list, list.len().to_u32(), smooth.win.D2D1_GAMMA_2_2, smooth.win.D2D1_EXTEND_MODE_CLAMP)?
+    p.dc.create_linear_gradient_brush(smooth.win.D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { start_point: v2(a.0, a.1), end_point: v2(b.0, b.1) }, 0, col.p)?.p
+}
+pub fn Painter.fill(p: Painter, a: smooth.shapes.Rect, radius: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !p.sees(a) { return }
+    let q = radius.min(a.w / 2.0).min(a.h / 2.0)
+    if brush(p, col) is .Some(b) { p.dc.fill_rounded_rectangle(round_box(a, q), b) }
+}
+pub fn Painter.fill_gradient(p: Painter, a: smooth.shapes.Rect, radius: f32, stops: [(f32, smooth.shapes.Color)], horizontal: bool) needs { smooth.win.Os } {
+    let q = radius.min(a.w / 2.0).min(a.h / 2.0)
+    let end = if horizontal { (a.right(), a.y) } else { (a.x, a.bottom()) }
+    let b = gradient(p, stops, (a.x, a.y), end) catch { _ => return }
+    p.dc.fill_rounded_rectangle(round_box(a, q), b)
+}
+pub fn Painter.stroke(p: Painter, a: smooth.shapes.Rect, radius: f32, width: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    let a = a.inset(width / 2.0, width / 2.0)
+    let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0)
+    if brush(p, col) is .Some(b) { p.dc.draw_rounded_rectangle(round_box(a, q), b, width, 0) }
+}
+priv fn disc(x: f32, y: f32, radius: f32) -> smooth.win.D2D1_ELLIPSE { smooth.win.D2D1_ELLIPSE { point: v2(x, y), radius_x: radius, radius_y: radius } }
+pub fn Painter.circle(p: Painter, x: f32, y: f32, radius: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    if brush(p, col) is .Some(b) { p.dc.fill_ellipse(disc(x, y, radius), b) }
+}
+/// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.
+pub fn Painter.arc(p: Painter, x: f32, y: f32, radius: f32, width: f32, start: f32, end: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    let len = (end - start).clamp(0.0, 1.0)
+    if len <= 0.002 { return }
+    let .Some(b) = brush(p, col) else { return }
+    if len >= 0.999 {
+        p.dc.draw_ellipse(disc(x, y, radius), b, width, 0)
+        return
+    }
+    arc_path(p, x, y, radius, width, start, len, b) catch { _ => () }
+}
+priv fn on_circle(x: f32, y: f32, radius: f32, t: f32) -> smooth.win.Vector2 {
+    let a = t * std.f32.TAU
+    v2(x + radius * a.sin(), y - radius * a.cos())
+}
+priv fn arc_path(p: Painter, x: f32, y: f32, radius: f32, width: f32, start: f32, len: f32, b: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let g = p.gfx.factory.create_path_geometry()?
+    let s = g.open()?
+    s.begin_figure(on_circle(x, y, radius, start), smooth.win.D2D1_FIGURE_BEGIN_HOLLOW)
+    s.add_arc(smooth.win.D2D1_ARC_SEGMENT {
+        point: on_circle(x, y, radius, start + len)
+        size: smooth.win.D2D_SIZE_F { width: radius, height: radius }
+        sweep_direction: smooth.win.D2D1_SWEEP_DIRECTION_CLOCKWISE
+        arc_size: if len > 0.5 { smooth.win.D2D1_ARC_SIZE_LARGE } else { smooth.win.D2D1_ARC_SIZE_SMALL }
+    })
+    s.end_figure(smooth.win.D2D1_FIGURE_END_OPEN)
+    s.close()?
+    p.dc.draw_geometry(g.p, b, width, p.gfx.fonts.round.p)
+}
+pub fn Painter.ring(p: Painter, x: f32, y: f32, radius: f32, width: f32, value: f32, col: smooth.shapes.Color, track: smooth.shapes.Color) needs { smooth.win.Os } {
+    p.arc(x, y, radius, width, 0.0, 1.0, track)
+    p.arc(x, y, radius, width, 0.0, value.clamp(0.0, 1.0), col)
+}
+/// A smooth line through `values` (0..=1, left to right), optionally with a soft fill below.
+pub fn Painter.chart(p: Painter, a: smooth.shapes.Rect, values: [f32], width: f32, col: smooth.shapes.Color, fill: bool) needs { smooth.win.Os } {
+    if values.len < 2 { return }
+    chart_paths(p, a, values, width, col, fill) catch { _ => () }
+}
+priv fn chart_point(a: smooth.shapes.Rect, values: [f32], i: u64) -> (f32, f32) {
+    let step = a.w / (values.len - 1).to_f32()
+    (a.x + i.to_f32() * step, a.bottom() - values[i].clamp(0.0, 1.0) * a.h)
+}
+priv fn curve(s: smooth.win.ID2D1GeometrySink, a: smooth.shapes.Rect, values: [f32]) needs { smooth.win.Os } {
+    for i in 1..values.len {
+        let (x0, y0) = chart_point(a, values, i - 1)
+        let (x1, y1) = chart_point(a, values, i)
+        let mx = (x0 + x1) / 2.0
+        s.add_bezier(smooth.win.D2D1_BEZIER_SEGMENT { point1: v2(mx, y0), point2: v2(mx, y1), point3: v2(x1, y1) })
+    }
+}
+priv fn chart_paths(p: Painter, a: smooth.shapes.Rect, values: [f32], width: f32, col: smooth.shapes.Color, fill: bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let (x, y) = chart_point(a, values, 0)
+    if fill {
+        let g = p.gfx.factory.create_path_geometry()?
+        let s = g.open()?
+        s.begin_figure(v2(a.x, a.bottom()), smooth.win.D2D1_FIGURE_BEGIN_FILLED)
+        s.add_line(v2(x, y))
+        curve(s, a, values)
+        s.add_line(v2(a.right(), a.bottom()))
+        s.end_figure(smooth.win.D2D1_FIGURE_END_CLOSED)
+        s.close()?
+        let b = gradient(p, [(0.0, col.alpha(col.a * 0.35)), (1.0, col.alpha(0.0))], (a.x, a.y), (a.x, a.bottom()))?
+        p.dc.fill_geometry(g.p, b, 0)
+    }
+    let g = p.gfx.factory.create_path_geometry()?
+    let s = g.open()?
+    s.begin_figure(v2(x, y), smooth.win.D2D1_FIGURE_BEGIN_HOLLOW)
+    curve(s, a, values)
+    s.end_figure(smooth.win.D2D1_FIGURE_END_OPEN)
+    s.close()?
+    if brush(p, col) is .Some(b) { p.dc.draw_geometry(g.p, b, width, p.gfx.fonts.round.p) }
+}
+/// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
+pub fn Painter.text(p: Painter, s: str, a: smooth.shapes.Rect, t: TextStyle) needs { smooth.win.Os } {
+    if s.is_empty() || a.w <= 0.0 || !p.sees(a) { return }
+    let .Some(b) = brush(p, t.color) else { return }
+    let f = p.gfx.fonts
+    let kind = format(f, t.size, t.weight, t.align, t.wrap, false) catch { _ => return }
+    let units = std.utf16.utf8_to_utf16(s)
+    let l = f.dwrite.create_text_layout(units, units.len().to_u32(), kind.p, a.w, a.h) catch { _ => return }
+    l.set_typography(f.tabular.p, smooth.win.DWRITE_TEXT_RANGE { start_position: 0, length: units.len().to_u32() }) catch { _ => () }
+    p.dc.draw_text_layout(v2(a.x, a.y), l.p, b, smooth.win.D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | smooth.win.D2D1_DRAW_TEXT_OPTIONS_CLIP)
+}
+pub fn Painter.measure(p: Painter, s: str, size: f32, weight: u16) -> f32 needs { smooth.win.Os } { p.gfx.fonts.measure(s, size, weight, .None).0 }
+/// How high the text gets when it is broken into lines of this width.
+pub fn Painter.height(p: Painter, s: str, size: f32, weight: u16, w: f32) -> f32 needs { smooth.win.Os } { p.gfx.fonts.measure(s, size, weight, .Some(w)).1 }
+/// A glyph from the system icon font, centred in `a`.
+pub fn Painter.icon(p: Painter, glyph: u16, a: smooth.shapes.Rect, size: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    if !p.sees(a) { return }
+    let .Some(b) = brush(p, col) else { return }
+    let kind = format(p.gfx.fonts, size, 400, .Center, false, true) catch { _ => return }
+    p.dc.draw_text([glyph], 1, kind.p, box(a.inset(-size, -size)), b, smooth.win.D2D1_DRAW_TEXT_OPTIONS_NONE, smooth.win.DWRITE_MEASURING_MODE_NATURAL)
+}
+priv fn upload(p: Painter, b: Bitmap) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let gen = p.gfx.generation()
+    let known = smooth.win.data(b.p, 0)
+    if known != 0 && smooth.win.data(b.p, 1) == gen { return known }
+    let made = p.dc.create_bitmap(
+        smooth.win.D2D_SIZE_U { width: b.w(), height: b.h() },
+        smooth.win.data(b.p, smooth.win.LAST),
+        b.w() * 4,
+        smooth.win.D2D1_BITMAP_PROPERTIES1 { pixel_format: PIXELS, dpi_x: 96.0, dpi_y: 96.0 },
+    )?
+    smooth.win.release(known)
+    smooth.win.set_data(b.p, 0, made.keep().p)
+    smooth.win.set_data(b.p, 1, gen)
+    made.p
+}
+/// The image covering `a` (cropped, never stretched), with rounded corners.
+pub fn Painter.image(p: Painter, b: Bitmap, a: smooth.shapes.Rect, radius: f32, opacity: f32) needs { smooth.win.Os } {
+    if !p.sees(a) { return }
+    let img = upload(p, b) catch { _ => return }
+    let (bw, bh) = (b.w().to_f32(), b.h().to_f32())
+    let k = (a.w / bw).max(a.h / bh)
+    let m = smooth.win.Matrix3x2 { m11: k, m22: k, m31: a.cx() - bw * k / 2.0, m32: a.cy() - bh * k / 2.0 }
+    let props = smooth.win.D2D1_BITMAP_BRUSH_PROPERTIES1 {
+        extend_mode_x: smooth.win.D2D1_EXTEND_MODE_CLAMP
+        extend_mode_y: smooth.win.D2D1_EXTEND_MODE_CLAMP
+        interpolation_mode: smooth.win.D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+    }
+    let at = smooth.win.scratch(64)
+    smooth.win.write(at, props)
+    smooth.win.write(at + 16, smooth.win.D2D1_BRUSH_PROPERTIES { opacity, transform: m })
+    let made = p.dc.create_bitmap_brush(img, at, at + 16) catch { _ => return }
+    p.dc.fill_rounded_rectangle(round_box(a, radius), made.p)
+}
+priv fn draw_bitmap(p: Painter, img: u64, to: smooth.shapes.Rect, opacity: f32, how: i32) needs { smooth.win.Os } {
+    let at = smooth.win.scratch(16)
+    smooth.win.write(at, box(to))
+    p.dc.draw_bitmap(img, at, opacity, how, 0, 0)
+}
+/// The whole image inside `a`, keeping its shape.
+pub fn Painter.image_fit(p: Painter, b: Bitmap, a: smooth.shapes.Rect, opacity: f32) needs { smooth.win.Os } {
+    if !p.sees(a) { return }
+    let img = upload(p, b) catch { _ => return }
+    let (bw, bh) = (b.w().to_f32(), b.h().to_f32())
+    let k = (a.w / bw).min(a.h / bh)
+    draw_bitmap(p, img, a.center(bw * k, bh * k), opacity, smooth.win.D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC)
+}
+/// Draw inside `r` as if it were a painter of its own.
+pub fn Painter.inner(mut p: Painter, r: smooth.shapes.Rect, draw: (mut Painter) -> ()) needs { smooth.win.Os } {
+    let q = p.sub(r)
+    draw(mut q)
+    p.end_sub(mut q)
+}
+/// The same in two steps, for when what is drawn does not fit in a closure: `end_sub` it after.
+pub fn Painter.sub(p: Painter, r: smooth.shapes.Rect) -> Painter needs { smooth.win.Os } {
+    let base = smooth.win.Matrix3x2 { m31: p.base.m31 + r.x * p.scale, m32: p.base.m32 + r.y * p.scale, ..p.base }
+    let q = Painter.new(p.dc, p.gfx, base, p.scale, (r.w, r.h))
+    // Things may stick out of `r`, so only the outer limits count.
+    q.seen = p.seen.offset(-r.x, -r.y)
+    q
+}
+pub fn Painter.end_sub(p: Painter, mut q: Painter) needs { smooth.win.Os } {
+    q.finish()
+    p.dc.set_transform(p.base)
+}
+pub fn Painter.clip(mut p: Painter, a: smooth.shapes.Rect) needs { smooth.win.Os } {
+    p.dc.push_axis_aligned_clip(box(a), smooth.win.D2D1_ANTIALIAS_MODE_PER_PRIMITIVE)
+    let s = p.seen
+    p.clips.push(s)
+    let (x, y) = (s.x.max(a.x), s.y.max(a.y))
+    p.seen = smooth.shapes.rect(x, y, (s.right().min(a.right()) - x).max(0.0), (s.bottom().min(a.bottom()) - y).max(0.0))
+}
+pub fn Painter.unclip(mut p: Painter) needs { smooth.win.Os } {
+    if p.clips.try_pop() is .Some(s) {
+        p.seen = s
+        p.dc.pop_axis_aligned_clip()
+    }
+}
+/// Pixels as they are: the shadow texture.
+pub fn Painter.pixels(p: Painter, w: u32, h: u32, bgra: [u8]) needs { smooth.win.Os } {
+    let img = upload(p, Bitmap.new(w, h, bgra)) catch { _ => return }
+    draw_bitmap(p, img, smooth.shapes.rect(0.0, 0.0, w.to_f32() / p.scale, h.to_f32() / p.scale), 1.0, smooth.win.D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR)
+}

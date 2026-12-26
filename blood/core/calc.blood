@@ -1,0 +1,133 @@
+/// The calculator inside search: `2*(3+4)`, `sqrt(2)`, `15% of 80`.
+namespace smooth.core.calc
+
+priv const DEEPEST: u64 = 64
+
+/// The value of `src`, or `None` when it is not a calculation.
+pub fn eval(src: str) -> Option<f64> {
+    let s = src.trim()
+    while s.ends_with("=") { s = s[0..s.len() - 1].clone() }
+    s = s.replace(",", ".").replace("×", "*").replace("÷", "/").replace(" of ", "*").replace(" z ", "*")
+    if s.find_byte_from(0, std.text.is_ascii_digit) is .None && !s.contains("pi") { return .None }
+    // A bare number is not a calculation.
+    if (try std.num.parse_f64(s)).is_ok() { return .None }
+    let c: Vec<u8> = []
+    for w in s.split_whitespace() { c.push_str(w) }
+    let p = P { c, i: 0, depth: 0 }
+    let v = sum(mut p) catch { No { } => return .None }
+    if p.i == p.c.len() && v.is_finite() { .Some(v) } else { .None }
+}
+
+pub fn show(v: f64) -> str {
+    if v == v.trunc() && v.abs() < 1_000_000_000_000_000.0 { return "${v.to_i64()}" }
+    let out = ""
+    out.push_f64_trimmed(v, 10)
+    out
+}
+
+priv struct No {}
+
+priv struct P {
+    c: Vec<u8>
+    i: u64
+    depth: u64
+}
+
+priv fn peek(p: P) -> u8 { if p.i < p.c.len() { p.c[p.i] } else { 0 } }
+
+priv fn eat(mut p: P, c: u8) -> bool {
+    if peek(p) != c { return false }
+    p.i += 1
+    true
+}
+
+priv fn deeper(mut p: P) fails { No } {
+    p.depth += 1
+    if p.depth > DEEPEST { fail No {} }
+}
+
+priv fn sum(mut p: P) -> f64 fails { No } {
+    deeper(mut p)?
+    let v = product(mut p)?
+    while true {
+        if eat(mut p, '+') {
+            v += product(mut p)?
+        } else if eat(mut p, '-') {
+            v -= product(mut p)?
+        } else {
+            break
+        }
+    }
+    p.depth -= 1
+    v
+}
+
+priv fn product(mut p: P) -> f64 fails { No } {
+    let v = unary(mut p)?
+    while true {
+        if eat(mut p, '*') {
+            v *= unary(mut p)?
+        } else if eat(mut p, '/') {
+            v /= unary(mut p)?
+        } else if peek(p) == '(' {
+            v *= unary(mut p)?
+        } else {
+            break
+        }
+    }
+    v
+}
+
+priv fn unary(mut p: P) -> f64 fails { No } {
+    let neg = false
+    while peek(p) == '-' || peek(p) == '+' {
+        if peek(p) == '-' { neg = !neg }
+        p.i += 1
+    }
+    let v = power(mut p)?
+    if neg { -v } else { v }
+}
+
+priv fn power(mut p: P) -> f64 fails { No } {
+    let b = atom(mut p)?
+    while eat(mut p, '%') { b /= 100.0 }
+    if eat(mut p, '^') {
+        deeper(mut p)?
+        b = b.pow(unary(mut p)?)
+        p.depth -= 1
+    }
+    b
+}
+
+priv fn atom(mut p: P) -> f64 fails { No } {
+    if eat(mut p, '(') { return inside(mut p)? }
+    let from = p.i
+    while std.text.is_ascii_digit(peek(p)) || peek(p) == '.' { p.i += 1 }
+    if p.i > from {
+        return std.num.parse_f64_bytes(p.c.view_range(from, p.i)) catch { _ => fail No {} }
+    }
+    while std.text.is_ascii_alpha(peek(p)) { p.i += 1 }
+    let name = p.c.to_str_range(from, p.i) catch { _ => fail No {} }
+    if name == "pi" { return std.f64.PI }
+    if name == "e" { return std.f64.E }
+    if !eat(mut p, '(') { fail No {} }
+    let v = inside(mut p)?
+    match name {
+        "sqrt" => v.sqrt(),
+        "sin" => v.sin(),
+        "cos" => v.cos(),
+        "tan" => v.tan(),
+        "ln" => v.ln(),
+        "log" => v.log10(),
+        "abs" => v.abs(),
+        "round" => v.round(),
+        _ => fail No {},
+    }
+}
+
+/// What is between brackets, the opening one already read.
+priv fn inside(mut p: P) -> f64 fails { No } {
+    let v = sum(mut p)?
+    if !eat(mut p, ')') { fail No {} }
+    v
+}

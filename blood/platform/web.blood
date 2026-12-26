@@ -1,0 +1,68 @@
+/// Fetching documents, and new versions of the program.
+namespace smooth.platform.web
+
+priv const LIMIT: u64 = 8 << 20
+priv const BAD: smooth.win.Hr = smooth.win.Hr { code: -2147024809 }
+
+pub fn get(url: str) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
+    std.text.from_utf8_lossy(fetch(url, LIMIT, { _ => () })?)
+}
+/// The server has answered that there is no such thing.
+pub fn missing(e: smooth.win.Hr) -> bool { e == status(404) }
+priv fn status(code: u32) -> smooth.win.Hr {
+    // 0x80190000: errors that are answers of a web server.
+    smooth.win.Hr { code: code.to_i32() - 2_145_845_248 }
+}
+
+/// Not more than about `limit` bytes. `so_far` hears how many there are.
+pub fn fetch(url: str, limit: u64, so_far: u64 -> ()) -> Vec<u8> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let units = smooth.win.wide(url)
+    let at = smooth.win.wide_at(url)
+    let parts = smooth.win.scratch(smooth.win.SIZEOF_URL_COMPONENTS.to_u64())
+    smooth.win.write(parts, smooth.win.URL_COMPONENTS { dw_struct_size: smooth.win.SIZEOF_URL_COMPONENTS, dw_host_name_length: std.u32.MAX, dw_url_path_length: std.u32.MAX })
+    if smooth.win.win_http_crack_url_raw(at, 0, 0, parts) == 0 { fail smooth.win.last() }
+    let u = smooth.win.read<smooth.win.URL_COMPONENTS>(parts)
+    // Nothing the shell fetches has a reason to travel unencrypted.
+    if u.n_scheme != smooth.win.WINHTTP_INTERNET_SCHEME_HTTPS || u.lpsz_host_name == 0 || u.lpsz_url_path == 0 { fail BAD }
+    let host = (u.lpsz_host_name - at) / 2
+    let path = (u.lpsz_url_path - at) / 2
+    ask(smooth.win.text(units[host..host + u.dw_host_name_length.to_u64()]), u.n_port, smooth.win.text(units[path..]), smooth.win.WINHTTP_FLAG_SECURE, limit, so_far)?
+}
+
+/// Every handle in here is closed whatever happens; a connection left open would stay for good.
+priv fn ask(host: str, port: u16, path: str, flags: u32, limit: u64, so_far: u64 -> ()) -> Vec<u8> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let agent = smooth.win.wide("Smooth/${smooth.core.release.OWN}")
+    let s = there(smooth.win.win_http_open(.Some(agent), smooth.win.WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, .None, .None, 0))?
+    defer close(s)
+    done(smooth.win.win_http_set_timeouts(s, 5000, 5000, 5000, 10000))?
+    // No compression: with it, reading fails on some machines, and the documents are small.
+    let c = there(smooth.win.win_http_connect(s, .Some(smooth.win.wide(host)), port, 0))?
+    defer close(c)
+    let r = there(smooth.win.win_http_open_request(c, .Some(smooth.win.wide("GET")), .Some(smooth.win.wide(path)), .None, .None, .None, flags))?
+    defer close(r)
+    done(smooth.win.win_http_send_request_raw(r, 0, 0, 0, 0, 0, 0) != 0)?
+    done(smooth.win.win_http_receive_response(r, 0))?
+    let code = smooth.win.scratch(8)
+    let n = smooth.win.scratch(8)
+    smooth.win.set_word(n, 0, 4)
+    done(smooth.win.win_http_query_headers_raw(r, smooth.win.WINHTTP_QUERY_STATUS_CODE | smooth.win.WINHTTP_QUERY_FLAG_NUMBER, 0, code, n, 0) != 0)?
+    let answer = smooth.win.read<u32>(code)
+    if answer != 200 { fail status(answer) }
+    let out: Vec<u8> = []
+    let room = smooth.win.scratch(16384)
+    loop {
+        smooth.win.set_word(n, 0, 0)
+        done(smooth.win.win_http_read_data_raw(r, room, 16384, n) != 0)?
+        let got = smooth.win.read<u32>(n).to_u64()
+        if got == 0 || out.len() > limit { break }
+        out.append_move(smooth.win.bytes_at(room, got))
+        so_far(out.len())
+    }
+    out
+}
+priv fn close(h: u64) needs { smooth.win.Os } { let _ = smooth.win.win_http_close_handle(h) }
+priv fn there(h: u64) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if h == 0 { fail smooth.win.last() }
+    h
+}
+priv fn done(ok: bool) needs { smooth.win.Os } fails { smooth.win.Hr } { if !ok { fail smooth.win.last() } }

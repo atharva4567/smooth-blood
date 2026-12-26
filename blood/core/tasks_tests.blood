@@ -1,0 +1,41 @@
+namespace smooth.core.tasks
+
+priv fn ids(t: Vec<Task>) -> str {
+    let out = ""
+    for x in t { out.push(x.id) }
+    out
+}
+
+priv fn open(window: u64, id: str) -> Open { Open { window, id: id.clone() } }
+priv fn app(id: str, exe: str) -> Installed { Installed { id: id.clone(), exe: exe.clone() } }
+
+test "pins first, then open ones" {
+    let o: Vec<str> = []
+    let w: Vec<Open> = [open(1, "x"), open(2, "b"), open(3, "y"), open(4, "x")]
+    let t = arrange(mut o, ["a", "b"], w, [])
+    assert ids(t) == "abxy"
+    assert t[2].windows == [1, 4] && !t[2].pinned && t[0].windows.is_empty()
+    // Moved by the user: the arrangement holds, a closed app leaves, a new pin finds its place.
+    o = ["x", "a", "b", "y"]
+    assert ids(arrange(mut o, ["a", "c", "b"], [open(1, "x"), open(2, "b")], [])) == "xacb"
+    assert ids(arrange(mut o, ["a"], w, ["x"])) == "aby"
+}
+
+test "whose window" {
+    let apps: Vec<Installed> = [
+        app("Brave", r"C:\Brave\brave.exe"),
+        app("Discord.Discord", r"C:\L\Discord\Update.exe"),
+        app("Edge", r"C:\Edge\msedge.exe"),
+        app("Kit", r"C:\Windows\explorer.exe"),
+        app("Microsoft.Windows.Explorer", ""),
+    ]
+    assert match_app("", r"C:\Windows\Explorer.EXE", apps) == .Some(4)
+    assert match_app("brave", r"C:\other.exe", apps) == .Some(0)
+    assert match_app("", r"c:\edge\MSEDGE.exe", apps) == .Some(2)
+    assert match_app("", r"C:\L\Discord\app-1.0\Discord.exe", apps) == .Some(1)
+    let one: Vec<Installed> = [app("Discord.Discord", r"C:\L\Discord\Discord.exe")]
+    assert match_app("", r"C:\L\discord\app-1.0\Discord.exe", one) == .Some(0)
+    assert match_app("", r"C:\L\Discord\app-1.0\Tool.exe", one) is .None
+    assert match_app("Unknown", r"C:\L\tool.exe", one) is .None
+    assert match_app("", "", [app("a", "")]) is .None
+}

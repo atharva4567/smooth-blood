@@ -1,0 +1,392 @@
+/// What is playing, from whichever app plays it.
+namespace smooth.platform.media
+
+/// Told whenever what is playing changed, as a `Told`; give it to `Player.take`.
+pub const TRACK: u32 = 110
+
+@derive(std.Json)
+pub struct Track {
+    pub app: str
+    pub title: str
+    pub artist: str
+    /// Which picture belongs to it; 0 for none. The same number is the same picture.
+    pub cover: u64
+    pub playing: bool
+    /// Seconds at the moment `at`.
+    pub position: f64
+    pub duration: f64
+    /// On the clock of `smooth.win.now`.
+    pub at: u64
+    pub can_next: bool
+    pub can_prev: bool
+    pub can_seek: bool
+    /// How many apps offer something to play.
+    pub sources: u64
+}
+pub fn Track.now(t: Track) -> f64 needs { smooth.win.Mem } { t.position_at(smooth.win.now()) }
+pub fn Track.position_at(t: Track, now: u64) -> f64 {
+    let p = t.position
+    if t.playing { p += now.saturating_sub(t.at).to_f64() / 1e9 }
+    if t.duration > 0.0 { p.min(t.duration) } else { p }
+}
+/// Nothing anybody would see is different.
+pub fn Track.same(a: Track, b: Track, now: u64) -> bool {
+    a.cover == b.cover && a.app == b.app && a.title == b.title && a.artist == b.artist && a.playing == b.playing && a.duration == b.duration
+        && a.can_next == b.can_next && a.can_prev == b.can_prev && a.can_seek == b.can_seek && a.sources == b.sources
+        && (a.position_at(now) - b.position_at(now)).abs() < 1.5
+}
+
+@derive(Eq, std.Json)
+pub enum Cmd {
+    /// Sessions came or went; look again.
+    Sessions
+    /// Something about the current one changed.
+    Changed
+    /// Title or cover changed.
+    Song
+    Toggle
+    Next
+    Prev
+    Seek(f64)
+    /// Follow the next app that has something to play.
+    Other
+}
+
+/// Where the commands go; lives as long as the program.
+@derive(Copy) pub struct Sender { pub q: smooth.win.Queue }
+pub fn Sender.send(s: Sender, c: Cmd) needs { smooth.win.Mem } { s.q.send(1, std.json.encode(c)) }
+/// Ends the thread.
+pub fn Sender.end(s: Sender) needs { smooth.win.Mem } { s.q.send(0, "") }
+
+// Pictures are big, so each crosses once: in plain memory, with the first track it belongs to.
+
+@derive(std.Json)
+pub struct Told {
+    pub track: Option<Track>
+    /// The address of a new picture, or 0. Whoever reads this has to free it.
+    pub picture: u64
+}
+/// The other end: what plays, with its picture.
+pub struct Player {
+    pub track: Option<Track>
+    /// The last picture that came, and its number. Only to be shown if the track has the same one.
+    pub cover: Option<smooth.platform.image.Pixels>
+    pub cover_id: u64
+}
+pub fn Player.new() -> Player { Player { track: .None, cover: .None, cover_id: 0 } }
+/// Takes in what came with a `TRACK`.
+pub fn Player.take(mut p: Player, text: str) needs { smooth.win.Mem } {
+    let t: Told = std.json.decode(text) catch { _ => return }
+    if t.picture != 0 {
+        p.cover = .Some(receive(t.picture))
+        p.cover_id = if t.track is .Some(n) { n.cover } else { 0 }
+    }
+    p.track = t.track.clone()
+}
+/// Words: width, height; then the pixels.
+priv fn send(p: smooth.platform.image.Pixels) -> u64 needs { smooth.win.Mem } {
+    let at = smooth.win.alloc(16 + p.bgra.len())
+    smooth.win.set_word(at, 0, p.w.to_u64())
+    smooth.win.set_word(at, 1, p.h.to_u64())
+    smooth.win.put_bytes(at + 16, p.bgra)
+    at
+}
+priv fn receive(at: u64) -> smooth.platform.image.Pixels needs { smooth.win.Mem } {
+    let (w, h) = (smooth.win.word(at, 0), smooth.win.word(at, 1))
+    let bgra = smooth.win.bytes_at(at + 16, w * h * 4)
+    smooth.win.free(at)
+    smooth.platform.image.Pixels { w: w.to_u32(), h: h.to_u32(), bgra }
+}
+
+// Covers.
+
+/// An app that does not answer for so long is not going to.
+priv const PATIENCE: u32 = 30_000
+
+priv fn cover(r: smooth.win.IRandomAccessStreamReference) -> smooth.platform.image.Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let s = smooth.win.IRandomAccessStream.of(smooth.win.own(smooth.win.result_of(r.open_read_async()?, PATIENCE)?))?
+    let n = s.size()?
+    if n == 0 || n > 20_000_000 { fail NOTHING }
+    let from = s.get_input_stream_at(0)?
+    let reader = smooth.win.IDataReaderFactory.statics("Windows.Storage.Streams.DataReader")?.create_data_reader(from.p)?
+    smooth.win.wait(reader.load_async(n.to_u32())?, PATIENCE)?
+    let b = std.Vec.zeroed_u8(n)
+    reader.read_bytes(n.to_u32(), mut b)?
+    decode(b, 400)?
+}
+priv const NOTHING: smooth.win.Hr = smooth.win.Hr { code: -2147467259 }
+/// A picture file, scaled down so that its longer side is at most `max`.
+priv fn decode(b: [u8], max: u32) -> smooth.platform.image.Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let f = smooth.win.IWICImagingFactory { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.CLSID_WICImagingFactory, 0, smooth.win.CLSCTX_INPROC_SERVER, smooth.win.IID_IWICImagingFactory)?) }
+    let s = f.create_stream()?
+    // The stream does not copy them.
+    let at = smooth.win.scratch(b.len + 1)
+    smooth.win.put_bytes(at, b)
+    smooth.win.ok(s.initialize_from_memory_raw(at, b.len.to_u32()))?
+    let d = f.create_decoder_from_stream(s.p, smooth.win.Guid {}, smooth.win.WICDecodeMetadataCacheOnDemand)?
+    let from = smooth.win.IWICBitmapSource.of(d.get_frame(0)?.p)?
+    let (w, h) = (0u32, 0u32)
+    from.get_size(mut w, mut h)?
+    if w == 0 || h == 0 { fail NOTHING }
+    let long = std.num.max(w, h)
+    if long > max {
+        let k = max.to_f64() / long.to_f64()
+        w = std.num.max((w.to_f64() * k).to_u32(), 1)
+        h = std.num.max((h.to_f64() * k).to_u32(), 1)
+        let smaller = f.create_bitmap_scaler()?
+        smaller.initialize(from.p, w, h, smooth.win.WICBitmapInterpolationModeFant)?
+        from = smooth.win.IWICBitmapSource.of(smaller.p)?
+    }
+    let c = f.create_format_converter()?
+    c.initialize(from.p, smooth.win.GUID_WICPixelFormat32bppPBGRA, smooth.win.WICBitmapDitherTypeNone, 0, 0.0, smooth.win.WICBitmapPaletteTypeCustom)?
+    let bgra = std.Vec.zeroed_u8(w.to_u64() * h.to_u64() * 4)
+    c.copy_pixels(smooth.win.WICRect { width: w.to_i32(), height: h.to_i32() }, w * 4, bgra.len().to_u32(), mut bgra)?
+    smooth.platform.image.Pixels { w, h, bgra }
+}
+
+// Events. The words of these objects: the queue of the worker, and what to tell it.
+
+pub extern service Calls {
+    @c_symbol("smooth_media") fn worker_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_media_event") fn event_p() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>;
+}
+priv const SESSIONS: u64 = 0
+priv const CHANGED: u64 = 1
+priv const SONG: u64 = 2
+@c_fn("smooth_media_event")
+pub fn on_event(this: u64, _sender: u64, _args: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        let c: Cmd = match smooth.win.data(this, 1) {
+            SESSIONS => .Sessions
+            SONG => .Song
+            _ => .Changed
+        }
+        Sender { q: smooth.win.Queue { p: smooth.win.data(this, 0) } }.send(c)
+    } }
+    0
+}
+priv fn telling(me: Sender, iid: smooth.win.Guid, what: u64) -> u64 needs { smooth.win.Os, Calls } {
+    smooth.win.delegate(iid, Calls.event_p().raw(), [me.q.p, what], 0)
+}
+
+/// The session that is followed.
+@derive(Copy)
+struct Watch {
+    s: smooth.win.IGlobalSystemMediaTransportControlsSession
+    song: i64
+    playback: i64
+    timeline: i64
+}
+priv fn follow(s: smooth.win.IGlobalSystemMediaTransportControlsSession, me: Sender) -> Watch needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let song = s.media_properties_changed(telling(me, smooth.win.IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_MediaPropertiesChangedEventArgs, SONG))?
+    let playback = s.playback_info_changed(telling(me, smooth.win.IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_PlaybackInfoChangedEventArgs, CHANGED))?
+    let timeline = s.timeline_properties_changed(telling(me, smooth.win.IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_TimelinePropertiesChangedEventArgs, CHANGED))?
+    Watch { s: s.keep(), song, playback, timeline }
+}
+pub fn Watch.drop(w: Watch) needs { smooth.win.Os } {
+    w.s.remove_media_properties_changed(w.song) catch { _ => () }
+    w.s.remove_playback_info_changed(w.playback) catch { _ => () }
+    w.s.remove_timeline_properties_changed(w.timeline) catch { _ => () }
+    w.s.drop()
+}
+
+// Reading.
+
+priv const TICKS: f64 = 10_000_000.0
+
+struct Song {
+    title: str = ""
+    artist: str = ""
+    cover: Option<smooth.platform.image.Pixels> = .None
+    /// The number of the cover; 0 for none.
+    id: u64 = 0
+}
+/// Seconds since 1970, with what comes after the point.
+priv fn clock() -> f64 needs { smooth.win.Os } {
+    let t = smooth.win.FILETIME {}
+    smooth.win.get_system_time_as_file_time(mut t)
+    unix((t.dw_high_date_time.to_u64() << 32 | t.dw_low_date_time.to_u64()).to_i64())
+}
+priv fn unix(ticks: i64) -> f64 { ticks.to_f64() / TICKS - 11_644_473_600.0 }
+/// How old a position is that was right at `stamp`. Some players never say when that was.
+priv fn age(playing: bool, stamp: f64, now: f64) -> f64 { if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 } }
+
+priv fn read(s: smooth.win.IGlobalSystemMediaTransportControlsSession, song: Song, sources: u64) -> Track needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let i = s.get_playback_info()?
+    let c = i.controls()?
+    let t = s.get_timeline_properties()?
+    let playing = i.playback_status()? == smooth.win.GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing
+    let end = t.end_time()?.duration.to_f64() / TICKS - t.start_time()?.duration.to_f64() / TICKS
+    // The position is as old as its timestamp says.
+    let old = age(playing, unix(t.last_updated_time()?.universal_time), clock())
+    Track {
+        app: s.source_app_user_model_id()?
+        title: song.title.clone()
+        artist: song.artist.clone()
+        cover: song.id
+        playing
+        position: (t.position()?.duration.to_f64() / TICKS + old).max(0.0)
+        duration: end.max(0.0)
+        at: smooth.win.now()
+        can_next: c.is_next_enabled()?
+        can_prev: c.is_previous_enabled()?
+        can_seek: c.is_playback_position_enabled()? && end > 0.0
+        sources
+    }
+}
+/// Title, artist and cover. Keeps the number of the picture when nothing changed, so that nothing
+/// is redrawn; otherwise it counts up `ids`.
+priv fn learn(s: smooth.win.IGlobalSystemMediaTransportControlsSession, mut song: Song, mut ids: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let p = smooth.win.IGlobalSystemMediaTransportControlsSessionMediaProperties.of(smooth.win.own(smooth.win.result_of(s.try_get_media_properties_async()?, PATIENCE)?))?
+    let picture: Option<smooth.platform.image.Pixels> = .None
+    if (try p.thumbnail()) is .Ok(t) && t.p != 0 { if (try cover(t)) is .Ok(c) { picture = .Some(c.clone()) } }
+    renew(mut song, mut ids, p.title() ?? "", p.artist() ?? "", move picture)
+}
+priv fn renew(mut song: Song, mut ids: u64, move title: str, move artist: str, move picture: Option<smooth.platform.image.Pixels>) {
+    if song.title == title && song.artist == artist && song.cover == picture { return }
+    let id: u64 = 0
+    if picture is .Some(_) {
+        ids += 1
+        id = ids
+    }
+    song = Song { title, artist, cover: picture, id }
+}
+
+// The worker.
+
+pub fn start() -> Sender needs { smooth.win.Mem, Calls } {
+    let q = smooth.win.Queue.new()
+    smooth.win.spawn(Calls.worker_p().raw(), q.p)
+    Sender { q }
+}
+@c_fn("smooth_media")
+pub fn worker(arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            run(Sender { q: smooth.win.Queue { p: arg } }) catch { _ => () }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn manager() -> smooth.win.IGlobalSystemMediaTransportControlsSessionManager needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let op = smooth.win.IGlobalSystemMediaTransportControlsSessionManagerStatics.statics("Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager")?.request_async()?
+    // Without it there is nothing to do here, so it may take as long as it likes.
+    smooth.win.IGlobalSystemMediaTransportControlsSessionManager.of(smooth.win.own(smooth.win.result_of(op, smooth.win.FOREVER)?))?
+}
+priv fn sessions(m: smooth.win.IGlobalSystemMediaTransportControlsSessionManager) -> Vec<smooth.win.IGlobalSystemMediaTransportControlsSession> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let l = smooth.win.List { p: m.get_sessions()? }
+    let out: Vec<smooth.win.IGlobalSystemMediaTransportControlsSession> = []
+    for i in 0..l.len()? { out.push(smooth.win.IGlobalSystemMediaTransportControlsSession.of(l.at(i)?)?) }
+    out
+}
+priv fn name(s: smooth.win.IGlobalSystemMediaTransportControlsSession) -> str needs { smooth.win.Os } { s.source_app_user_model_id() ?? "" }
+/// Whether two interfaces are of one object.
+priv fn one(a: u64, b: u64) -> bool needs { smooth.win.Os } {
+    let x = smooth.win.query(a, smooth.win.UNKNOWN) catch { _ => return false }
+    let y = smooth.win.query(b, smooth.win.UNKNOWN) catch { _ => return false }
+    x == y
+}
+/// The app after the one at `at`; the first one follows the last.
+priv fn following(names: Vec<str>, current: Option<str>) -> str {
+    let at: u64 = 0
+    if current is .Some(c) { at = names.find_index({ n => n == c }) ?? 0 }
+    names[(at + 1) % names.len()].clone()
+}
+priv fn obey(s: smooth.win.IGlobalSystemMediaTransportControlsSession, cmd: Cmd) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    // Nobody waits for these; the events tell what came of it.
+    match cmd {
+        .Toggle => { let _ = s.try_toggle_play_pause_async()? }
+        .Next => { let _ = s.try_skip_next_async()? }
+        .Prev => { let _ = s.try_skip_previous_async()? }
+        .Seek(t) => { let _ = s.try_change_playback_position_async((t * TICKS).to_i64())? }
+        _ => {}
+    }
+}
+priv fn run(me: Sender) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let m = manager()?
+    let current = m.current_session_changed(telling(me, smooth.win.IID_TypedEventHandler_GlobalSystemMediaTransportControlsSessionManager_CurrentSessionChangedEventArgs, SESSIONS)) ?? 0
+    let several = m.sessions_changed(telling(me, smooth.win.IID_TypedEventHandler_GlobalSystemMediaTransportControlsSessionManager_SessionsChangedEventArgs, SESSIONS)) ?? 0
+    // All of the above stays until the end.
+    let floor = smooth.win.Pool.mark()
+    let watch: Option<Watch> = .None
+    let picked: Option<str> = .None
+    let song = Song {}
+    let ids: u64 = 0
+    // The number of the last picture that was sent.
+    let sent: u64 = 0
+    let last: Option<Track> = .None
+    let cmd: Cmd = .Sessions
+    loop {
+        let all: Vec<smooth.win.IGlobalSystemMediaTransportControlsSession> = sessions(m) ?? []
+        if cmd is .Other && all.len() > 1 {
+            let names: Vec<str> = []
+            for s in all { names.push(name(s)) }
+            let now: Option<str> = .None
+            if watch is .Some(w) { now = .Some(name(w.s)) }
+            picked = .Some(following(names, now))
+        }
+        if cmd is .Sessions || cmd is .Other || watch is .None {
+            let chosen: Option<smooth.win.IGlobalSystemMediaTransportControlsSession> = .None
+            if picked is .Some(p) {
+                for s in all {
+                    if name(s) == p {
+                        chosen = .Some(s)
+                        break
+                    }
+                }
+            }
+            if chosen is .None { if (try m.get_current_session()) is .Ok(s) && s.p != 0 { chosen = .Some(s) } }
+            let same = false
+            if watch is .Some(w) && chosen is .Some(c) { same = one(w.s.p, c.p) }
+            if !same {
+                if watch is .Some(w) { w.drop() }
+                watch = .None
+                if chosen is .Some(c) { if (try follow(c, me)) is .Ok(w) { watch = .Some(w) } }
+                cmd = .Song
+            }
+        }
+        let now: Option<Track> = .None
+        if watch is .Some(w) {
+            obey(w.s, cmd) catch { _ => () }
+            if cmd is .Song { learn(w.s, mut song, mut ids) catch { _ => () } }
+            if (try read(w.s, song, all.len())) is .Ok(t) && !t.title.is_empty() { now = .Some(t.clone()) }
+        } else {
+            song = Song {}
+        }
+        let same = now is .None && last is .None
+        if now is .Some(a) && last is .Some(b) { same = a.same(b, smooth.win.now()) }
+        if !same {
+            let picture: u64 = 0
+            if now is .Some(t) && t.cover != 0 && t.cover != sent && song.cover is .Some(c) {
+                picture = send(c)
+                sent = t.cover
+            }
+            last = now.clone()
+            smooth.win.tell(TRACK, std.json.encode(Told { track: move now, picture }))
+        }
+        smooth.win.Pool.drain(floor)
+
+        let got = me.q.wait(smooth.win.FOREVER)
+        let ended = false
+        // Nothing is ever done twice.
+        cmd = .Changed
+        loop {
+            let .Some((kind, text)) = got else { break }
+            if kind == 0 {
+                ended = true
+                break
+            }
+            cmd = std.json.decode(text) catch { _ => Cmd.Changed }
+            // Players announce every change several times over.
+            if !(cmd is .Changed) { break }
+            got = me.q.next()
+        }
+        if ended { break }
+    }
+    if watch is .Some(w) { w.drop() }
+    m.remove_current_session_changed(current) catch { _ => () }
+    m.remove_sessions_changed(several) catch { _ => () }
+}

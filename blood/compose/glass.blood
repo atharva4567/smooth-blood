@@ -1,0 +1,512 @@
+/// A piece of glass: backdrop, tint, rim, shadow and content that all follow one shape.
+///
+/// The shape is five numbers in one property set. Springs run on those numbers inside the
+/// compositor, and everything else is an expression of them, so no part can lag behind another.
+/// Times are nanoseconds.
+namespace smooth.compose
+
+pub fn ui_color(c: smooth.shapes.Color) -> smooth.win.Color {
+    smooth.win.Color { a: byte(c.a), r: byte(c.r), g: byte(c.g), b: byte(c.b) }
+}
+priv fn byte(v: f32) -> u8 { (v.clamp(0.0, 1.0) * 255.0).round().to_u8() }
+priv fn span(ns: u64) -> smooth.win.TimeSpan { smooth.win.TimeSpan { duration: (ns / 100).to_i64() } }
+priv fn at_least_a_moment(ns: u64) -> smooth.win.TimeSpan { span(std.num.max(ns, smooth.motion.MS)) }
+
+/// How the glass is made; shared by all pieces on one screen.
+@derive(Copy)
+pub enum Backdrop {
+    /// What is behind the window, blurred live by the compositor.
+    Live
+    /// The wallpaper, blurred once. Placed at the origin of the overlay. An `ICompositionBrush`.
+    Wallpaper(u64)
+    Solid
+}
+
+pub struct GlassStyle {
+    pub backdrop: Backdrop
+    shadow: smooth.win.ICompositionNineGridBrush
+    pub shadow_reach: f32
+}
+
+pub fn GlassStyle.new(gfx: Gfx, backdrop: Backdrop, scale: f32, strength: f32) -> GlassStyle needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let reach = (34.0 * scale).round()
+    let corner = (22.0 * scale).round()
+    let inset = reach + corner
+    let n = (inset * 2.0).to_u32() + 2
+    let px = shadow_pixels(n, reach, corner, strength)
+    let layer = gfx.layer()?
+    layer.paint(n.to_f32(), n.to_f32(), 1.0, { mut p => p.pixels(n, n, px) })?
+    layer.stretch()?
+    let nine = smooth.win.ICompositor2.of(gfx.compositor.p)?.create_nine_grid_brush()?
+    nine.set_insets(inset)?
+    nine.set_source(brush_of(layer.brush().p)?)?
+    if backdrop is .Wallpaper(b) { let _ = smooth.win.add_ref(b) }
+    GlassStyle { backdrop, shadow: nine.keep(), shadow_reach: reach }
+}
+pub fn GlassStyle.drop(s: GlassStyle) needs { smooth.win.Os } {
+    s.shadow.drop()
+    if s.backdrop is .Wallpaper(b) { smooth.win.release(b) }
+}
+
+priv fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+    let half = n.to_f32() / 2.0
+    let edge = half - reach
+    let side = n.to_u64()
+    let out = std.Vec.zeroed_u8(side * side * 4)
+    for y in 0..side { for x in 0..side {
+        let qx = (x.to_f32() + 0.5 - half).abs() - edge + corner
+        let qy = (y.to_f32() + 0.5 - half).abs() - edge + corner
+        let (ox, oy) = (qx.max(0.0), qy.max(0.0))
+        let d = (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - corner
+        // A wide soft fall-off plus a tight contact shadow.
+        let far = 1.0 - (d / reach + 0.12).clamp(0.0, 1.0)
+        let near = 1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)
+        out[(y * side + x) * 4 + 3] = byte((far * far * far * 0.62 + near * near * 0.30) * strength)
+    } }
+    out
+}
+
+/// Where a piece of glass is, in physical pixels of its overlay.
+@derive(Copy)
+pub struct Shape {
+    pub rect: smooth.shapes.Rect
+    pub radius: f32
+}
+
+pub struct Glass {
+    gfx: Gfx
+    pub root: smooth.win.IContainerVisual
+    props: smooth.win.ICompositionPropertySet
+    backdrop: smooth.win.ISpriteVisual
+    tint: smooth.win.ISpriteVisual
+    shadow: smooth.win.ISpriteVisual
+    rim: smooth.win.IShapeVisual
+    /// The line of the rim.
+    edge: smooth.win.ICompositionSpriteShape
+    body: smooth.win.IContainerVisual
+    /// Clipped to the shape; its origin is the overlay's origin.
+    pub content: smooth.win.IContainerVisual
+    /// Not clipped; its origin is the overlay's origin too.
+    pub above: smooth.win.IContainerVisual
+    /// Which point of it stays put while it grows: `(0.5, 1.0)` is the middle of the bottom edge.
+    pin_at: (f32, f32)
+    values: Vec<smooth.motion.Animated>
+    shown: bool
+    pressed: bool
+    lifted: f32
+    fade_until: Option<u64>
+    /// Blurs what other glass of the same window shows underneath.
+    frost: Option<smooth.win.ISpriteVisual>
+}
+
+priv fn names() -> Vec<str> { ["px", "py", "w", "h", "r"] }
+priv const PLACE: str = "Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"
+priv const EXTENT: str = "Vector2(g.w, g.h)"
+
+/// A formula in which `name` is the object `on`.
+pub fn formula(c: smooth.win.ICompositor, text: str, name: str, on: u64) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let x = c.create_expression_animation_with_expression(text)?
+    let a = smooth.win.ICompositionAnimation.of(x.p)?
+    a.set_reference_parameter(name, smooth.win.query(on, smooth.win.IID_ICompositionObject)?)?
+    a.p
+}
+/// Start an animation, made in any of the ways, on one property of something.
+pub fn animate(o: u64, name: str, animation: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.ICompositionObject.of(o)?.start_animation(name, smooth.win.query(animation, smooth.win.IID_ICompositionAnimation)?)?
+}
+pub fn compositor_of(o: u64) -> smooth.win.ICompositor needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.ICompositor.of(smooth.win.ICompositionObject.of(o)?.compositor()?.p)?
+}
+/// A geometry, a rounded box, as `IUnknown`.
+priv fn rounded(c: smooth.win.ICompositor) -> smooth.win.ICompositionRoundedRectangleGeometry needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.ICompositor5.of(c.p)?.create_rounded_rectangle_geometry()?
+}
+priv fn geometry(p: u64) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { smooth.win.query(p, smooth.win.IID_ICompositionGeometry)? }
+/// Clips a visual to a geometry.
+priv fn clip_to(c: smooth.win.ICompositor, v: u64, geo: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let clip = smooth.win.ICompositor6.of(c.p)?.create_geometric_clip_with_geometry(geometry(geo)?)?
+    visual(v)?.set_clip(smooth.win.query(clip.p, smooth.win.IID_ICompositionClip)?)?
+}
+/// Puts a shape into a shape visual.
+priv fn add_shape(v: smooth.win.IShapeVisual, shape: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let list = smooth.win.List.of(v.shapes()?, smooth.win.IID_IVector_CompositionShape)?
+    list.push(smooth.win.query(shape, smooth.win.IID_ICompositionShape)?)?
+}
+
+pub fn Glass.new(gfx: Gfx, width: f32, height: f32) -> Glass needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = gfx.compositor
+    let props = c.create_property_set()?
+    for n in names() { props.insert_scalar(n, 0.0)? }
+    props.insert_scalar("ax", 0.0)?
+    props.insert_scalar("ay", 0.0)?
+    let full = smooth.win.Vector2 { x: width, y: height }
+    let size = formula(c, EXTENT, "g", props.p)?
+    let place = formula(c, PLACE, "g", props.p)?
+
+    let geo = rounded(c)?
+    animate(geo.p, "Offset", formula(c, "Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)", "g", props.p)?)?
+    animate(geo.p, "Size", size)?
+    animate(geo.p, "CornerRadius", formula(c, "Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))", "g", props.p)?)?
+
+    let root = c.create_container_visual()?
+    let shadow = c.create_sprite_visual()?
+    let body = c.create_container_visual()?
+    visual(body.p)?.set_size(full)?
+    clip_to(c, body.p, geo.p)?
+    let backdrop = c.create_sprite_visual()?
+    let tint = c.create_sprite_visual()?
+    for v in [backdrop, tint] {
+        animate(v.p, "Offset", place)?
+        animate(v.p, "Size", size)?
+        add(body.p, v.p)?
+    }
+    let content = c.create_container_visual()?
+    add(body.p, content.p)?
+    let above = c.create_container_visual()?
+
+    let rim = smooth.win.ICompositor5.of(c.p)?.create_shape_visual()?
+    visual(rim.p)?.set_size(full)?
+    let line = rounded(c)?
+    animate(line.p, "Offset", formula(c, "Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)", "g", props.p)?)?
+    animate(line.p, "Size", formula(c, "Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))", "g", props.p)?)?
+    animate(line.p, "CornerRadius", formula(c, "Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)", "g", props.p)?)?
+    let edge = smooth.win.ICompositor5.of(c.p)?.create_sprite_shape_with_geometry(geometry(line.p)?)?
+    edge.set_stroke_thickness(1.0)?
+    add_shape(rim, edge.p)?
+
+    add(root.p, shadow.p)?
+    add(root.p, body.p)?
+    add(root.p, rim.p)?
+    add(root.p, above.p)?
+    visual(root.p)?.set_is_visible(false)?
+    let values: Vec<smooth.motion.Animated> = []
+    for _ in 0..5 { values.push(smooth.motion.Animated.new(0.0)) }
+    Glass {
+        gfx
+        root: root.keep()
+        props: props.keep()
+        backdrop: backdrop.keep()
+        tint: tint.keep()
+        shadow: shadow.keep()
+        rim: rim.keep()
+        edge: edge.keep()
+        body: body.keep()
+        content: content.keep()
+        above: above.keep()
+        pin_at: (0.0, 0.0)
+        values
+        shown: false
+        pressed: false
+        lifted: 0.0
+        fade_until: .None
+        frost: .None
+    }
+}
+/// Takes it off the screen for good.
+pub fn Glass.drop(g: Glass) needs { smooth.win.Os } {
+    take_out(g.root.p)
+    if g.frost is .Some(f) { f.drop() }
+    for p in [g.root.p, g.props.p, g.backdrop.p, g.tint.p, g.shadow.p, g.rim.p, g.edge.p, g.body.p, g.content.p, g.above.p] { smooth.win.release(p) }
+}
+/// Removes a visual from whatever holds it.
+pub fn take_out(v: u64) needs { smooth.win.Os } { remove(v) catch { _ => () } }
+priv fn remove(v: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let me = visual(v)?
+    let up = me.parent()?
+    if up.p != 0 { up.children()?.remove(me.p)? }
+}
+
+pub fn Glass.expr(g: Glass, e: str) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { formula(g.gfx.compositor, e, "g", g.props.p)? }
+
+/// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
+/// without this the text underneath would shine through. Call it before `style`.
+pub fn Glass.over(mut g: Glass) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let v = g.gfx.compositor.create_sprite_visual()?
+    animate(v.p, "Offset", g.expr(PLACE)?)?
+    animate(v.p, "Size", g.expr(EXTENT)?)?
+    kids(g.body.p)?.insert_above(visual(v.p)?.p, visual(g.backdrop.p)?.p)?
+    g.frost = .Some(v.keep())
+}
+
+/// A brush that blurs or livens up what another brush shows.
+priv fn effect_brush(c: smooth.win.ICompositor, name: str, saturate: Option<f32>, sigma: f32, below: u64) -> u64 needs { Draw } fails { smooth.win.Hr } {
+    let param = smooth.win.ICompositionEffectSourceParameterFactory.statics("Windows.UI.Composition.CompositionEffectSourceParameter")?.create(name)?
+    let source = smooth.win.query(param.p, smooth.win.IID_IGraphicsEffectSource)?
+    let fx = if saturate is .Some(s) { saturation(source, s)? } else { blur(source, sigma)? }
+    let made = c.create_effect_factory(fx)?.create_brush()?
+    made.set_source_parameter(name, brush_of(below)?)?
+    brush_of(made.p)?
+}
+priv fn downwards(c: smooth.win.ICompositor, top: smooth.shapes.Color, bottom: smooth.shapes.Color) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = smooth.win.ICompositor4.of(c.p)?.create_linear_gradient_brush()?
+    b.set_start_point(smooth.win.Vector2 { x: 0.0, y: 0.0 })?
+    b.set_end_point(smooth.win.Vector2 { x: 0.0, y: 1.0 })?
+    stop(c, b.p, 0.0, top)?
+    stop(c, b.p, 1.0, bottom)?
+    brush_of(b.p)?
+}
+/// Adds a colour to a gradient.
+priv fn stop(c: smooth.win.ICompositor, gradient: u64, at: f32, col: smooth.shapes.Color) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let s = smooth.win.ICompositor4.of(c.p)?.create_color_gradient_stop_with_offset_and_color(at, ui_color(col))?
+    stops(gradient)?.push(s.p)?
+    s.p
+}
+priv fn stops(gradient: u64) -> smooth.win.List needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.List.of(smooth.win.ICompositionGradientBrush.of(gradient)?.color_stops()?.p, smooth.win.IID_IVector_CompositionColorGradientStop)?
+}
+
+pub fn Glass.style(g: Glass, s: GlassStyle, p: smooth.shapes.Palette) needs { Draw } fails { smooth.win.Hr } {
+    let c = g.gfx.compositor
+    let wallpaper = false
+    let live = false
+    match s.backdrop {
+        .Live => {
+            live = true
+            // Raw blur washes colours out; put some life back.
+            let host = smooth.win.ICompositor3.of(c.p)?.create_host_backdrop_brush()?
+            g.backdrop.set_brush(effect_brush(c, "behind", .Some(if p.dark { 1.55 } else { 1.35 }), 0.0, host.p)?)?
+        }
+        .Wallpaper(b) => {
+            wallpaper = true
+            g.backdrop.set_brush(b)?
+        }
+        .Solid => g.backdrop.set_brush(brush_of(c.create_color_brush_with_color(ui_color(p.solid))?.p)?)?
+    }
+    if g.frost is .Some(f) {
+        if live {
+            let below = smooth.win.ICompositor2.of(c.p)?.create_backdrop_brush()?
+            f.set_brush(effect_brush(c, "below", .None, s.shadow_reach * 0.6, below.p)?)?
+        }
+        visual(f.p)?.set_is_visible(live)?
+    }
+    if wallpaper {
+        // The wallpaper is drawn as if the sprite were the whole screen.
+        let o = smooth.win.ICompositionObject.of(g.backdrop.p)?
+        o.stop_animation("Offset")?
+        o.stop_animation("Size")?
+        let v = visual(g.backdrop.p)?
+        v.set_offset(smooth.win.Vector3 {})?
+        v.set_size(visual(g.rim.p)?.size()?)?
+    } else {
+        animate(g.backdrop.p, "Offset", g.expr(PLACE)?)?
+        animate(g.backdrop.p, "Size", g.expr(EXTENT)?)?
+    }
+    g.tint.set_brush(downwards(c, p.tint_top, p.tint_bottom)?)?
+    g.edge.set_stroke_brush(downwards(c, p.rim, p.rim.alpha(p.rim.a * 0.3))?)?
+
+    g.shadow.set_brush(brush_of(s.shadow.p)?)?
+    let r = s.shadow_reach
+    animate(g.shadow.p, "Offset", g.expr("Vector3(g.px - g.w * g.ax - $r, g.py - g.h * g.ay - $r + ${(r * 0.18).round()}, 0)")?)?
+    animate(g.shadow.p, "Size", g.expr("Vector2(g.w + ${r * 2.0}, g.h + ${r * 2.0})")?)?
+}
+
+pub fn Glass.resize_overlay(g: Glass, w: f32, h: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let s = smooth.win.Vector2 { x: w, y: h }
+    visual(g.rim.p)?.set_size(s)?
+    visual(g.body.p)?.set_size(s)?
+}
+
+/// Tie content of size `w`×`h` to the resting point: while the glass grows from its bottom edge
+/// the content stays on that edge and is only uncovered.
+pub fn Glass.pin(g: Glass, v: u64, w: f32, h: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    visual(v)?.set_size(smooth.win.Vector2 { x: w, y: h })?
+    animate(v, "Offset", g.expr("Vector3(g.px - $w * g.ax, g.py - $h * g.ay, 0)")?)?
+}
+
+/// Change the resting point without moving anything.
+pub fn Glass.set_anchor(mut g: Glass, ax: f32, ay: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if g.pin_at.0 == ax && g.pin_at.1 == ay { return }
+    let shape = g.shape(smooth.win.now())
+    g.pin_at = (ax, ay)
+    g.props.insert_scalar("ax", ax)?
+    g.props.insert_scalar("ay", ay)?
+    g.move_to(shape, .None)?
+}
+
+/// Head for a shape. `None` jumps there.
+pub fn Glass.move_to(mut g: Glass, s: Shape, spring: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let now = smooth.win.now()
+    let (ax, ay) = g.pin_at
+    let target: Vec<f32> = [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
+    let names = names()
+    for i in 0u64..5 {
+        let a = g.values[i].clone()
+        if a.target() == target[i] && (spring is .Some(_) || a.settled(now)) { continue }
+        drive(g.gfx.compositor, g.props, names[i], mut a, target[i], spring, now)?
+        g.values[i] = a
+    }
+}
+priv fn placed(g: Glass, px: f32, py: f32, w: f32, h: f32, radius: f32) -> Shape {
+    Shape { rect: smooth.shapes.rect(px - w * g.pin_at.0, py - h * g.pin_at.1, w, h), radius }
+}
+/// Where it is on screen right now.
+pub fn Glass.shape(g: Glass, now: u64) -> Shape {
+    let v = g.values
+    placed(g, v[0].value(now), v[1].value(now), v[2].value(now), v[3].value(now), v[4].value(now))
+}
+pub fn Glass.target(g: Glass) -> Shape {
+    let v = g.values
+    placed(g, v[0].target(), v[1].target(), v[2].target(), v[3].target(), v[4].target())
+}
+pub fn Glass.settled(g: Glass, now: u64) -> bool {
+    for v in g.values { if !v.settled(now) { return false } }
+    true
+}
+pub fn Glass.visible(g: Glass) -> bool { g.shown }
+pub fn Glass.show(mut g: Glass) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    g.shown = true
+    g.fade_until = .None
+    visual(g.root.p)?.set_is_visible(true)?
+    fade(g.root.p, .None, 1.0, 0, 0)?
+    scale(g.root.p, .None, 1.0, .None, 0)?
+}
+pub fn Glass.hide(mut g: Glass) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    g.shown = false
+    g.fade_until = .None
+    visual(g.root.p)?.set_is_visible(false)?
+}
+/// Give way a little under the finger.
+pub fn Glass.press(mut g: Glass, down: bool, on: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if g.pressed == down { return }
+    g.pressed = down
+    let r = g.target().rect
+    visual(g.root.p)?.set_center_point(smooth.win.Vector3 { x: r.cx(), y: r.cy() })?
+    scale(g.root.p, .None, if down { 0.955 } else { 1.0 }, on, 0)?
+}
+/// Rise towards the pointer by `dy` pixels; 0 to lie down again.
+pub fn Glass.lift(mut g: Glass, dy: f32, on: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if g.lifted == dy { return }
+    g.lifted = dy
+    go(g.root.p, "Offset.Y", .None, dy, on, 0)?
+}
+/// The point that stays while the glass grows, for expressions about it.
+pub fn Glass.rest(g: Glass, v: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    animate(v, "CenterPoint", g.expr("Vector3(g.px, g.py, 0)")?)?
+}
+pub fn Glass.anchor(g: Glass) -> (f32, f32) { g.pin_at }
+/// Fade and scale in from the point nearest its owner.
+pub fn Glass.pop_in(mut g: Glass, x: f32, y: f32, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    g.show()?
+    if time == 0 { return }
+    visual(g.root.p)?.set_center_point(smooth.win.Vector3 { x, y })?
+    fade(g.root.p, .Some(0.0), 1.0, time, 0)?
+    zoom(g.root.p, .Some(0.93), 1.0, time)?
+}
+pub fn Glass.pop_out(mut g: Glass, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if time == 0 || !g.shown {
+        g.hide()?
+        return
+    }
+    g.shown = false
+    g.fade_until = .Some(smooth.win.now() + time)
+    fade(g.root.p, .None, 0.0, time, 0)?
+    zoom(g.root.p, .None, 0.96, time)?
+}
+/// On its way out, but still to be seen.
+pub fn Glass.leaving(g: Glass) -> bool { g.fade_until is .Some(_) }
+/// Finish a `pop_out`. Returns when to call again.
+pub fn Glass.tick(mut g: Glass, now: u64) -> Option<u64> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if g.fade_until is .Some(t) && now >= t { g.hide()? }
+    g.fade_until
+}
+
+/// Run one number on a spring in the compositor, starting from where it is and how fast it moves.
+pub fn drive(c: smooth.win.ICompositor, props: smooth.win.ICompositionPropertySet, name: str, mut a: smooth.motion.Animated, target: f32, spring: Option<smooth.motion.Spring>, now: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let start = a.value(now)
+    let v = a.go(now, target, spring)
+    if spring is .Some(s) && !a.settled(now) {
+        let x = spring_animation(c, s, .Some(start), target)?
+        smooth.win.IScalarNaturalMotionAnimation.of(x)?.set_initial_velocity(v)?
+        animate(props.p, name, x)?
+    } else {
+        props.insert_scalar(name, target)?
+        put(props.p, name, target)?
+    }
+}
+priv fn spring_animation(c: smooth.win.ICompositor, s: smooth.motion.Spring, start: Option<f32>, target: f32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let x = smooth.win.ICompositor4.of(c.p)?.create_spring_scalar_animation()?
+    x.set_damping_ratio(s.zeta)?
+    x.set_period(span(s.period()))?
+    let n = smooth.win.IScalarNaturalMotionAnimation.of(x.p)?
+    n.set_final_value(boxed(target)?)?
+    if start is .Some(v) { n.set_initial_value(boxed(v)?)? }
+    x.p
+}
+/// An `IReference<f32>`.
+priv fn boxed(v: f32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { smooth.win.query(single(v)?, smooth.win.IID_IReference_Single)? }
+/// An animation of a number over time through some keys: when, what, and how it gets there.
+priv fn keyed(c: smooth.win.ICompositor, keys: [(f32, f32, u64)], time: smooth.win.TimeSpan) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let a = c.create_scalar_key_frame_animation()?
+    for k in keys {
+        if k.2 == 0 { a.insert_key_frame(k.0, k.1)? } else { a.insert_key_frame_with_easing_function(k.0, k.1, k.2)? }
+    }
+    smooth.win.IKeyFrameAnimation.of(a.p)?.set_duration(time)?
+    a.p
+}
+/// Do not start before some time has passed, but be at the first key until then.
+priv fn delay_by(a: u64, ns: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if (try smooth.win.INaturalMotionAnimation.of(a)) is .Ok(n) {
+        n.set_delay_time(span(ns))?
+        n.set_delay_behavior(smooth.win.AnimationDelayBehavior_SetInitialValueBeforeDelay)?
+        return
+    }
+    smooth.win.IKeyFrameAnimation.of(a)?.set_delay_time(span(ns))?
+    smooth.win.IKeyFrameAnimation3.of(a)?.set_delay_behavior(smooth.win.AnimationDelayBehavior_SetInitialValueBeforeDelay)?
+}
+
+pub fn fade(o: u64, start: Option<f32>, to: f32, time: u64, delay: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if time == 0 {
+        visual(o)?.set_opacity(to)?
+        put(o, "Opacity", to)?
+        return
+    }
+    let c = compositor_of(o)?
+    let keys: Vec<(f32, f32, u64)> = []
+    if start is .Some(f) { keys.push((0.0, f, 0)) }
+    keys.push((1.0, to, ease(c)?))
+    let a = keyed(c, keys, span(time))?
+    if delay > 0 { delay_by(a, delay)? }
+    animate(o, "Opacity", a)?
+}
+
+pub fn zoom(o: u64, start: Option<f32>, to: f32, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = compositor_of(o)?
+    let keys: Vec<(f32, f32, u64)> = []
+    if start is .Some(f) { keys.push((0.0, f, 0)) }
+    keys.push((1.0, to, ease(c)?))
+    let a = keyed(c, keys, at_least_a_moment(time))?
+    // Both sides on their own: other movements touch only one of them.
+    animate(o, "Scale.X", a)?
+    animate(o, "Scale.Y", a)?
+}
+
+/// Set one number of something that may be moving, at once. An animation surely takes the place of
+/// the one before. A value set after stopping that one can get lost, because the compositor skips
+/// what it believes to be there already and does not know where the animation has got to.
+pub fn put(o: u64, name: str, v: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    animate(o, name, keyed(compositor_of(o)?, [(0.0, v, 0), (1.0, v, 0)], span(smooth.motion.MS))?)?
+}
+
+/// Send one number of something to a value: on a spring that starts from where it is, as fast as it
+/// moves, or from `start`; without a spring at once. It sets out `after` a while.
+pub fn go(o: u64, name: str, start: Option<f32>, to: f32, on: Option<smooth.motion.Spring>, after: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    // A spring without a way to go would not even start, and leave everything as it is.
+    let still = if start is .Some(f) { f == to } else { false }
+    if on is .Some(s) && !still {
+        let a = spring_animation(compositor_of(o)?, s, start, to)?
+        if after > 0 { delay_by(a, after)? }
+        animate(o, name, a)?
+    } else { put(o, name, to)? }
+}
+pub fn scale(o: u64, start: Option<f32>, to: f32, on: Option<smooth.motion.Spring>, after: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    go(o, "Scale.X", start, to, on, after)?
+    go(o, "Scale.Y", start, to, on, after)?
+}
+
+/// Quick start, long soft landing. An easing function.
+pub fn ease(c: smooth.win.ICompositor) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { bezier(c, 0.16, 1.0, 0.3, 1.0)? }
+priv fn bezier(c: smooth.win.ICompositor, x1: f32, y1: f32, x2: f32, y2: f32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = c.create_cubic_bezier_easing_function(smooth.win.Vector2 { x: x1, y: y1 }, smooth.win.Vector2 { x: x2, y: y2 })?
+    easing(b.p)?
+}
+priv fn easing(p: u64) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { smooth.win.query(p, smooth.win.IID_ICompositionEasingFunction)? }

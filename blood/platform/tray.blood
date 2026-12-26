@@ -1,0 +1,377 @@
+/// Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
+/// this one stands in front of Explorer's, keeps a copy, and passes every message on.
+namespace smooth.platform.tray
+
+// Words of `smooth.win.shared`.
+priv const WINDOW: u64 = 43
+/// Where the icons are while the window is there: a length, and the list as JSON.
+priv const ICONS: u64 = 44
+
+/// What the main loop is told: an `Event` as JSON.
+pub const EVENT: u32 = 302
+
+/// The number an icon may be known by instead of its window.
+@derive(Copy, Eq, Show, Default, std.Json)
+pub struct Id {
+    pub a: u64 = 0
+    pub b: u64 = 0
+}
+@derive(Eq, Show, std.Json)
+pub struct Icon {
+    pub hwnd: u64
+    pub uid: u32
+    pub guid: Id
+    pub tip: str
+    /// Which picture it shows, see `Album`; 0 for none. The same picture has the same number.
+    pub look: u64
+    pub hidden: bool
+    pub callback: u32
+    pub version: u32
+}
+/// Volume, network, battery and notifications, which Windows itself puts there.
+pub fn Icon.of_windows(i: Icon) -> bool {
+    let n = i.guid.a & 0xffff_ffff
+    n >= 0x7820_AE73 && n <= 0x7820_AE76
+}
+
+/// A picture on its way to the main loop, which has to take it: `at` is for `Pixels.receive`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Picture {
+    pub look: u64
+    pub at: u64
+}
+@derive(Eq, Show, std.Json)
+pub enum Event {
+    /// All icons, and the picture that is new. Give both to `Album.take`.
+    Icons { icons: Vec<Icon>, pictures: Vec<Picture> }
+    /// An old-style balloon: icon owner, title, text.
+    Balloon { hwnd: u64, title: str, body: str }
+}
+
+/// The pictures of the icons, on the side of the main loop. Each comes only once.
+pub struct Album { priv pictures: Map<u64, smooth.platform.image.Pixels> }
+pub fn Album.new() -> Album { Album { pictures: Map.new() } }
+/// Takes over what came with an event and forgets what no icon shows any more.
+pub fn Album.take(mut a: Album, icons: [Icon], pictures: [Picture]) needs { smooth.win.Mem } {
+    for p in pictures { a.pictures.insert(p.look, smooth.platform.image.Pixels.receive(p.at)) }
+    let kept: Map<u64, smooth.platform.image.Pixels> = Map.new()
+    for i in icons {
+        if a.pictures.remove(i.look) is .Some(p) { kept.insert(i.look, p) }
+    }
+    a.pictures = kept
+}
+pub fn Album.of(a: Album, i: Icon) -> Option<view smooth.platform.image.Pixels> { a.pictures.get_view(i.look) }
+
+/// One request to add, change or remove an icon, as it travels between processes.
+@derive(Eq, Show)
+pub struct Request {
+    pub what: u32
+    pub hwnd: u64
+    pub uid: u32
+    pub flags: u32
+    pub callback: u32
+    pub hicon: u64
+    pub tip: str
+    pub state: u32
+    pub mask: u32
+    pub info: str
+    pub version: u32
+    pub title: str
+    pub guid: Id
+}
+priv fn number(b: [u8], at: u64) -> Option<u32> {
+    if at + 4 > b.len() { return .None }
+    .Some(b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24)
+}
+priv fn words(b: [u8], at: u64, n: u64) -> str {
+    if at + n * 2 > b.len() { return "" }
+    let units: Vec<u16> = []
+    for i in 0..n { units.push(b[at + i * 2].to_u16() | b[at + i * 2 + 1].to_u16() << 8) }
+    smooth.win.text(units)
+}
+priv fn long(b: [u8], at: u64) -> u64 { (number(b, at) ?? 0).to_u64() | (number(b, at + 4) ?? 0).to_u64() << 32 }
+/// Handles travel as 32 bits and are sign-extended.
+priv fn handle(n: u32) -> u64 { n.to_i32().to_i64().to_u64() }
+
+/// Behind the signature and the kind of request.
+priv const N: u64 = 8
+/// As much of a request as there can be.
+priv const WHOLE: u64 = 960
+pub fn parse(b: [u8]) -> Option<Request> {
+    if number(b, 0)? != 0x3475_3423 { return .None }
+    .Some(Request {
+        what: number(b, 4)?
+        hwnd: handle(number(b, N + 4)?)
+        uid: number(b, N + 8)?
+        flags: number(b, N + 12)?
+        callback: number(b, N + 16)?
+        hicon: handle(number(b, N + 20)?)
+        tip: words(b, N + 24, 128)
+        state: number(b, N + 280) ?? 0
+        mask: number(b, N + 284) ?? 0
+        info: words(b, N + 288, 256)
+        version: number(b, N + 800) ?? 0
+        title: words(b, N + 804, 64)
+        guid: if b.len() >= N + 952 { Id { a: long(b, N + 936), b: long(b, N + 944) } } else { Id {} }
+    })
+}
+
+pub const ADD: u32 = 0
+pub const MODIFY: u32 = 1
+pub const DELETE: u32 = 2
+pub const SETVERSION: u32 = 4
+
+/// Apply a request; `look` is the number of the picture that came with it. Returns whether the
+/// list changed, or `None` if there was no such icon.
+pub fn apply(mut list: Vec<Icon>, r: Request, look: Option<u64>) -> Option<bool> {
+    let by_guid = r.flags & smooth.win.NIF_GUID != 0 && r.guid != Id {}
+    let at = list.find_index { i => if by_guid { i.guid == r.guid } else { i.hwnd == r.hwnd && i.uid == r.uid } }
+    match r.what {
+        DELETE => {
+            let .Some(i) = at else { return .None }
+            let _ = list.try_remove(i)
+            .Some(true)
+        }
+        SETVERSION => {
+            let .Some(i) = at else { return .None }
+            list[i].version = r.version
+            .Some(false)
+        }
+        ADD | MODIFY => {
+            if r.what == MODIFY && at is .None { return .None }
+            if at is .None {
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { Id {} }, tip: "", look: 0, hidden: false, callback: 0, version: 0 })
+            }
+            let i = at ?? list.len() - 1
+            let before = list[i].clone()
+            let o = before.clone()
+            o.hwnd = r.hwnd
+            o.uid = r.uid
+            if r.flags & smooth.win.NIF_MESSAGE != 0 { o.callback = r.callback }
+            if r.flags & smooth.win.NIF_TIP != 0 { o.tip = r.tip.clone() }
+            if r.flags & smooth.win.NIF_ICON != 0 { o.look = look ?? o.look }
+            if r.flags & smooth.win.NIF_STATE != 0 && r.mask & smooth.win.NIS_HIDDEN != 0 { o.hidden = r.state & smooth.win.NIS_HIDDEN != 0 }
+            let changed = o != before || at is .None
+            list[i] = o
+            .Some(changed)
+        }
+        _ => .Some(false),
+    }
+}
+
+/// The number of a picture, made from what is in it; never 0.
+pub fn look_of(p: smooth.platform.image.Pixels) -> u64 {
+    let b = p.bgra.clone()
+    b.push((p.w & 255).to_u8())
+    let h = std.crypto.sha256(b)
+    let n: u64 = 1
+    for i in 0..7u64 { n = n << 8 | h[i].to_u64() }
+    n
+}
+
+// The list between two messages.
+
+pub fn open_host() needs { smooth.win.Mem } { store([]) }
+pub fn close_host() needs { smooth.win.Mem } {
+    let at = smooth.win.shared(ICONS)
+    smooth.win.set_shared(ICONS, 0)
+    smooth.win.free(at)
+}
+priv fn store(list: [Icon]) needs { smooth.win.Mem } {
+    let text = std.json.encode(list.to_vec())
+    let at = smooth.win.alloc(8 + text.len())
+    smooth.win.set_word(at, 0, text.len())
+    smooth.win.put_bytes(at + 8, std.bytes.of_str(text))
+    let old = smooth.win.shared(ICONS)
+    smooth.win.set_shared(ICONS, at)
+    smooth.win.free(old)
+}
+/// `None` when nobody collects.
+priv fn stored() -> Option<Vec<Icon>> needs { smooth.win.Mem } {
+    let at = smooth.win.shared(ICONS)
+    if at == 0 { return .None }
+    let list: Vec<Icon> = std.json.decode(std.text.from_utf8_lossy(smooth.win.bytes_at(at + 8, smooth.win.word(at, 0)))) catch { _ => [] }
+    .Some(list)
+}
+priv fn tell(e: Event) needs { smooth.win.Mem } { smooth.win.tell(EVENT, std.json.encode(e)) }
+
+/// A request arrived and Explorer answered `through`. Returns what the program is answered.
+pub fn receive(b: [u8], through: i64) -> i64 needs { smooth.win.Os } {
+    let .Some(r) = parse(b) else { return through }
+    let .Some(list) = stored() else { return through }
+    let drawn: Option<smooth.platform.image.Pixels> = if r.what <= MODIFY && r.flags & smooth.win.NIF_ICON != 0 { smooth.platform.image.from_hicon(r.hicon) } else { .None }
+    let look: Option<u64> = if drawn is .Some(p) { .Some(look_of(p)) } else { .None }
+    let known = look is .Some(n) && list.any({ i => i.look == n })
+    let done = apply(mut list, r, look)
+    if done is .Some(changed) {
+        store(list)
+        if changed {
+            let pictures: Vec<Picture> = []
+            if !known && drawn is .Some(p) { pictures.push(Picture { look: look ?? 0, at: p.send() }) }
+            tell(.Icons { icons: list, pictures })
+        }
+    }
+    if r.what <= MODIFY && r.flags & smooth.win.NIF_INFO != 0 && !r.info.is_empty() {
+        tell(.Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() })
+    }
+    if done is .Some(_) { 1 } else { 0 }
+}
+/// Programs that ended without a word leave their icons behind.
+pub fn bury() needs { smooth.win.Os } {
+    let .Some(list) = stored() else { return }
+    let live: Vec<Icon> = []
+    for i in list { if smooth.win.is_window(i.hwnd) { live.push(i.clone()) } }
+    if live.len() == list.len() { return }
+    store(live)
+    tell(.Icons { icons: live, pictures: [] })
+}
+
+// The window.
+
+pub extern service Calls {
+    @c_symbol("smooth_tray_window") fn window_p() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
+    @c_symbol("smooth_tray") fn tray_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+priv fn forward(m: u32, w: u64, l: i64) -> i64 needs { smooth.win.Os } {
+    let bars = smooth.platform.taskbar.explorer_bars()
+    if bars.is_empty() { return 0 }
+    let out = smooth.win.scratch(8)
+    let _ = smooth.win.send_message_timeout_w(bars[0], m, w, l, smooth.win.SMTO_ABORTIFHUNG | smooth.win.SMTO_NOTIMEOUTIFNOTHUNG, 1500, out)
+    smooth.win.word(out, 0).to_i64()
+}
+priv const RAISE: u64 = 1
+priv fn raise(h: u64) needs { smooth.win.Os } {
+    let _ = smooth.win.set_window_pos(h, smooth.win.HWND_TOPMOST, 0, 0, 0, 0, smooth.win.SWP_NOMOVE | smooth.win.SWP_NOSIZE | smooth.win.SWP_NOACTIVATE)
+}
+priv fn answer(h: u64, m: u32, w: u64, l: i64) -> i64 needs { smooth.win.Os } {
+    match m {
+        smooth.win.WM_COPYDATA => {
+            let through = forward(m, w, l)
+            if l == 0 { return through }
+            let c = smooth.win.read<smooth.win.COPYDATASTRUCT>(l.to_u64())
+            if c.dw_data != 1 || c.lp_data == 0 { return through }
+            receive(smooth.win.bytes_at(c.lp_data, std.num.min(c.cb_data.to_u64(), WHOLE)), through)
+        }
+        smooth.win.WM_TIMER => {
+            // Explorer raises its own window now and then; whoever is in front gets the icons.
+            let first = smooth.win.find_window_w(.Some(smooth.win.wide("Shell_TrayWnd")), .None)
+            if first != 0 && first != h { raise(h) }
+            bury()
+            0
+        }
+        smooth.win.WM_CLOSE => {
+            let _ = smooth.win.destroy_window(h)
+            0
+        }
+        smooth.win.WM_DESTROY => {
+            smooth.win.post_quit_message(0)
+            0
+        }
+        // Everything else that programs ask of the taskbar goes to the real one.
+        _ => if m >= smooth.win.WM_USER { forward(m, w, l) } else { smooth.win.def_window_proc_w(h, m, w, l) },
+    }
+}
+/// Has a pool of its own, because Windows may call it again while Explorer thinks.
+@c_fn("smooth_tray_window")
+pub fn on_message(h: u64, m: u32, w: u64, l: i64) -> i64 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        let r = provide { smooth.win.Pooled(at) } { answer(h, m, w, l) }
+        smooth.win.pool_free(at)
+        r
+    } }
+}
+/// Makes the window; 0 if that does not work.
+priv fn stand(module: u64) -> u64 needs { smooth.win.Os, Calls } {
+    let name = smooth.win.wide("Shell_TrayWnd")
+    let class = smooth.win.WNDCLASSW { lpfn_wnd_proc: Calls.window_p().raw(), h_instance: module, lpsz_class_name: smooth.win.wide_at("Shell_TrayWnd") }
+    let _ = smooth.win.register_class_w(class)
+    let ex = smooth.win.WS_EX_TOPMOST | smooth.win.WS_EX_TOOLWINDOW | smooth.win.WS_EX_NOACTIVATE
+    let h = smooth.win.create_window_ex_w(ex, .Some(name), .None, smooth.win.WS_POPUP, 0, 0, 0, 0, 0, 0, module, 0)
+    if h == 0 { return 0 }
+    // Programs look for the notification area inside.
+    let _ = smooth.win.create_window_ex_w(0, .Some(smooth.win.wide("Static")), .None, smooth.win.WS_CHILD, 0, 0, 0, 0, h, 0, module, 0)
+    // Programs running as administrator are allowed to talk to us, and so are the ones below.
+    let _ = smooth.win.change_window_message_filter_ex(h, smooth.win.WM_COPYDATA, smooth.win.MSGFLT_ALLOW, 0)
+    raise(h)
+    h
+}
+@c_fn("smooth_tray")
+pub fn on_tray(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let module = smooth.win.get_module_handle_w(.None)
+            open_host()
+            let h = stand(module)
+            if h != 0 {
+                smooth.win.set_shared(WINDOW, h)
+                let _ = smooth.win.set_timer(h, RAISE, 2000, 0)
+                let _ = smooth.win.send_notify_message_w(smooth.win.HWND_BROADCAST, smooth.win.register_window_message_w(.Some(smooth.win.wide("TaskbarCreated"))), 0, 0)
+                smooth.win.Pool.drain(0)
+                let m = smooth.win.MSG {}
+                while smooth.win.get_message_w(mut m, 0, 0, 0) { let _ = smooth.win.dispatch_message_w(m) }
+            }
+            close_host()
+            smooth.win.set_shared(WINDOW, 0)
+            let _ = smooth.win.unregister_class_w(.Some(smooth.win.wide("Shell_TrayWnd")), module)
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+
+/// Start collecting icons. Programs are asked to send theirs again. The main loop is told `EVENT`.
+pub fn start() needs { smooth.win.Os, Calls } {
+    if smooth.win.shared(WINDOW) != 0 { return }
+    smooth.win.spawn(Calls.tray_p().raw(), 0)
+}
+pub fn stop() needs { smooth.win.Os } {
+    let h = smooth.win.shared(WINDOW)
+    if h == 0 { return }
+    let _ = smooth.win.post_message_w(h, smooth.win.WM_CLOSE, 0, 0)
+    for _ in 0..100 {
+        if smooth.win.shared(WINDOW) == 0 { break }
+        smooth.win.Base.pause(2)
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Click {
+    Left
+    /// The second click; the first was already sent.
+    Double
+    Right
+    Middle
+}
+
+/// The messages a click consists of. `WM_MOUSEMOVE` comes before them.
+pub fn messages(c: Click, version: u32) -> Vec<u32> {
+    match c {
+        .Left => if version >= 3 { [smooth.win.WM_LBUTTONDOWN, smooth.win.WM_LBUTTONUP, smooth.win.NIN_SELECT] } else { [smooth.win.WM_LBUTTONDOWN, smooth.win.WM_LBUTTONUP] },
+        .Double => [smooth.win.WM_LBUTTONDBLCLK, smooth.win.WM_LBUTTONUP],
+        .Right => if version >= 3 { [smooth.win.WM_RBUTTONDOWN, smooth.win.WM_RBUTTONUP, smooth.win.WM_CONTEXTMENU] } else { [smooth.win.WM_RBUTTONDOWN, smooth.win.WM_RBUTTONUP] },
+        .Middle => [smooth.win.WM_MBUTTONDOWN, smooth.win.WM_MBUTTONUP],
+    }
+}
+/// How a message is told to the owner of an icon: with the place since version 4, with the number
+/// of the icon before.
+pub fn packed(i: Icon, msg: u32, x: i32, y: i32) -> (u64, i64) {
+    if i.version < 4 { return (i.uid.to_u64(), msg.to_i64()) }
+    ((y & 0xffff).to_u64() << 16 | (x & 0xffff).to_u64(), ((i.uid & 0xffff) << 16 | msg).to_i64())
+}
+/// Tell the icon's owner it was clicked at a point on screen.
+pub fn click(i: Icon, c: Click, x: i32, y: i32) needs { smooth.win.Os } {
+    if i.callback == 0 || !smooth.win.is_window(i.hwnd) { return }
+    let _ = smooth.win.allow_set_foreground_window(owner_pid(i))
+    let all: Vec<u32> = [smooth.win.WM_MOUSEMOVE]
+    all.append_move(messages(c, i.version))
+    for m in all {
+        let (w, l) = packed(i, m, x, y)
+        let _ = smooth.win.send_notify_message_w(i.hwnd, i.callback, w, l)
+    }
+}
+pub fn owner_pid(i: Icon) -> u32 needs { smooth.win.Os } { smooth.platform.wins.pid(i.hwnd) }
+/// In milliseconds.
+pub fn double_click_time() -> u32 needs { smooth.win.Os } { smooth.win.get_double_click_time() }

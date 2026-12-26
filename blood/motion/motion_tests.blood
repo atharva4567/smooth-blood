@@ -1,0 +1,64 @@
+namespace smooth.motion
+
+test "arrives and overshoots as configured" {
+    let s = Spring.new(15.0, 0.7)
+    let peak: f32 = 0.0
+    for i in 0u64..2000 {
+        peak = peak.max(s.sample(0.0, 0.0, 1.0, i.to_f32() / 1000.0).x)
+    }
+    assert (peak - 1.0 - s.overshoot()).abs() < 0.001
+    assert (s.sample(0.0, 0.0, 1.0, 3.0).x - 1.0).abs() < 0.0001
+}
+
+test "velocity is the derivative" {
+    let zetas: [f32; 4] = [0.5, 0.8, 1.0, 1.6]
+    let times: [f32; 3] = [0.05, 0.2, 0.5]
+    let h: f32 = 0.001
+    for z in zetas {
+        let s = Spring.new(12.0, z)
+        for t in times {
+            let d = (s.sample(3.0, -4.0, 8.0, t + h).x - s.sample(3.0, -4.0, 8.0, t - h).x) / (2.0 * h)
+            assert (d - s.sample(3.0, -4.0, 8.0, t).v).abs() < 0.05
+        }
+    }
+}
+
+test "interrupting does not jump" {
+    let t0: u64 = 5_000 * MS
+    let a = Animated.new(0.0)
+    let _ = a.go(t0, 100.0, .Some(Spring.new(15.0, 0.75)))
+    let mid = t0 + 90 * MS
+    let p = a.at(mid)
+    let _ = a.go(mid, 20.0, .Some(Spring.new(19.0, 1.0)))
+    let q = a.at(mid)
+    assert (p.x - q.x).abs() < 0.001
+    assert (p.v - q.v).abs() < 0.01
+    assert p.v > 0.0
+}
+
+test "reduced motion is instant" {
+    let m = Motion { reduced: true }
+    assert m.panel() is .None
+    assert m.content_in() == 0
+    let a = Animated.new(0.0)
+    let _ = a.go(7, 5.0, m.panel())
+    assert a.value(7) == 5.0
+}
+
+test "the wave starts at the pointer" {
+    let m = Motion {}
+    assert m.wave(0.0) == 0 && m.wave(-5.0) == 0
+    assert m.wave(100.0) < m.wave(300.0) && m.wave(1_000_000.0) <= 121 * MS
+    let .Some(near) = m.emerge(1.0) else { fail NotFound {} }
+    let .Some(far) = m.emerge(0.0) else { fail NotFound {} }
+    assert near.overshoot() > far.overshoot()
+}
+
+test "calm never overshoots" {
+    let m = Motion { style: .Calm }
+    let .Some(panel) = m.panel() else { fail NotFound {} }
+    let .Some(near) = m.emerge(1.0) else { fail NotFound {} }
+    assert panel.overshoot() == 0.0
+    assert near.overshoot() == 0.0
+    assert m.hop() == 0
+}

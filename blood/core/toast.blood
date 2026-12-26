@@ -1,0 +1,88 @@
+/// What Windows does not tell about a notification, taken from its original text (XML).
+namespace smooth.core.toast
+
+/// A picture shown beside the words, usually whoever wrote them.
+@derive(Eq, Show, std.Json)
+pub struct Face {
+    pub path: str
+    pub round: bool
+}
+
+/// The picture that stands in for the app's icon, if it is a file on this PC.
+pub fn face(xml: str) -> Option<Face> {
+    let at: u64 = 0
+    while true {
+        let i = xml.find_from("<image", at) catch { _ => return .None }
+        at = i + 6
+        let end = xml.find_from(">", at) catch { _ => return .None }
+        let tag = xml[at..end].clone()
+        let .Some(place) = attr(tag, "placement") else { continue }
+        if !std.text.eq_ignore_ascii_case(place, "appLogoOverride") { continue }
+        let .Some(src) = attr(tag, "src") else { return .None }
+        let .Some(path) = file(src) else { return .None }
+        let crop = attr(tag, "hint-crop") ?? ""
+        return .Some(Face { path, round: std.text.eq_ignore_ascii_case(crop, "circle") })
+    }
+    .None
+}
+
+priv fn skip_space(s: str, origin: u64) -> u64 { s.skip_bytes(origin, std.text.is_ascii_space) }
+
+priv fn attr(tag: str, name: str) -> Option<str> {
+    let at: u64 = 0
+    while true {
+        let i = tag.find_from(name, at) catch { _ => return .None }
+        at = i + name.len()
+        let v = skip_space(tag, at)
+        if v >= tag.len() || tag.byte(v) != '=' { continue }
+        if i == 0 || !std.text.is_ascii_space(tag.byte(i - 1)) { continue }
+        v = skip_space(tag, v + 1)
+        if v >= tag.len() { return .None }
+        let q = tag.byte(v)
+        if q != '"' && q != '\'' { return .None }
+        let end = v + 1
+        while end < tag.len() && tag.byte(end) != q { end += 1 }
+        if end == tag.len() { return .None }
+        let value = tag[v + 1..end].clone()
+        return .Some(plain(value))
+    }
+    .None
+}
+
+priv fn plain(s: str) -> str {
+    s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// `C:\…` or `file:///C:/…`. Whatever would have to be fetched is left alone.
+priv fn file(src: str) -> Option<str> {
+    let p = src.clone()
+    if src.len() >= 5 && src.is_char_boundary(5) && std.text.eq_ignore_ascii_case(src[0..5], "file:") {
+        let i: u64 = 5
+        while i < src.len() && src.byte(i) == '/' { i += 1 }
+        let rest = src[i..].clone()
+        p = decode(rest)
+    }
+    p = p.replace("/", "\\")
+    if p.len() > 3 && std.text.is_ascii_alpha(p.byte(0)) && p.byte(1) == ':' && p.byte(2) == '\\' { .Some(p) } else { .None }
+}
+
+priv fn hex(b: u8) -> u8 {
+    if b <= '9' { b - '0' } else { std.text.ascii_lower(b) - 'a' + 10 }
+}
+
+/// `%C4%85` back into letters.
+priv fn decode(s: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '%' && i + 3 <= s.len() && std.text.is_ascii_hexdigit(s.byte(i + 1)) && std.text.is_ascii_hexdigit(s.byte(i + 2)) {
+            out.push(hex(s.byte(i + 1)) * 16 + hex(s.byte(i + 2)))
+            i += 3
+        } else {
+            out.push(b)
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}

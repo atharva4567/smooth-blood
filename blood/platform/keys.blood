@@ -1,0 +1,339 @@
+/// The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
+/// rest of the program does, typing stays immediate.
+namespace smooth.platform.keys
+
+// Words of `smooth.win.shared`. The first five are switches, see `set` and `is_on`.
+
+/// The Windows key and what goes with it.
+pub const WIN: u64 = 32
+pub const ALT_TAB: u64 = 33
+pub const VOLUME: u64 = 34
+pub const CLIPS: u64 = 35
+/// Set by the shell while the window switcher is open.
+pub const SWITCHING: u64 = 36
+priv const THREAD: u64 = 37
+/// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
+priv const SNIP: u64 = 38
+/// Where the `Machine` of the hook is.
+priv const STATE: u64 = 39
+
+/// What the main loop is told: a `Key` as JSON.
+pub const KEY: u32 = 300
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Key {
+    /// The Windows key on its own.
+    Win
+    /// Win+1…9, counted from 0; with Shift: a new window.
+    App(u64, bool)
+    Quick
+    Tray
+    Search
+    /// Win+V: what was copied.
+    Clips
+    /// Alt+Tab pressed; true goes backwards.
+    Switch(bool)
+    /// Alt released: go to the chosen window.
+    SwitchDone
+    /// A key pressed while the switcher is open.
+    SwitchKey(u16)
+    VolumeUp
+    VolumeDown
+    Mute
+}
+
+pub fn set(what: u64, on: bool) needs { smooth.win.Mem } { smooth.win.set_shared(what, if on { 1 } else { 0 }) }
+pub fn is_on(what: u64) -> bool needs { smooth.win.Mem } { smooth.win.shared(what) != 0 }
+
+/// Seconds since keys for a screenshot were pressed: Print Screen or Win+Shift+S.
+pub fn since_snip() -> Option<u64> needs { smooth.win.Os } {
+    let t = smooth.win.shared(SNIP)
+    let now = smooth.win.get_tick_count64()
+    if t == 0 { .None } else { .Some(if now > t { (now - t) / 1000 } else { 0 }) }
+}
+
+/// What to do with one key event. No calls to Windows, so it can be tested. Plain numbers only:
+/// for the hook it lies in memory.
+@repr(C) @derive(Copy)
+pub struct Machine {
+    pub win: bool = false
+    /// Something else was pressed while Win was down, and Windows saw it.
+    pub used: bool = false
+    /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
+    pub kept: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub alt_kept: bool = false
+    pub down: [bool; 256] = [false; 256]
+    /// Keys whose press never got to Windows.
+    pub eaten: [bool; 256] = [false; 256]
+}
+@derive(Copy, Eq, Show)
+pub struct Verdict {
+    pub swallow: bool = false
+    /// Slip a meaningless key in, so that releasing Win or Alt does not count as pressing it alone.
+    pub mask: bool = false
+    pub key: Option<Key> = .None
+}
+@derive(Copy)
+pub struct On {
+    pub win: bool
+    pub alt_tab: bool
+    pub volume: bool
+    pub clips: bool
+    pub switching: bool
+}
+
+/// The modifiers as Windows sees them.
+@derive(Copy)
+pub struct Held {
+    pub win: bool
+    pub alt: bool
+    pub shift: bool
+    pub ctrl: bool
+}
+
+/// Some releases never arrive: after Win+L they go to the lock screen, and a program
+/// running as administrator keeps its keys to itself. Without this the letters typed next
+/// would be taken for shortcuts.
+pub fn Machine.agree(mut m: Machine, vk: u16, h: Held) {
+    match vk {
+        // These change with this very event.
+        smooth.win.VK_LWIN | smooth.win.VK_RWIN | smooth.win.VK_LMENU | smooth.win.VK_RMENU | smooth.win.VK_MENU => return,
+        smooth.win.VK_LSHIFT | smooth.win.VK_RSHIFT | smooth.win.VK_SHIFT | smooth.win.VK_LCONTROL | smooth.win.VK_RCONTROL => return,
+        _ => {}
+    }
+    m.win = m.win && h.win
+    m.alt = m.alt && h.alt
+    m.shift = m.shift && h.shift
+    if !h.ctrl {
+        m.down[smooth.win.VK_LCONTROL.to_u64()] = false
+        m.down[smooth.win.VK_RCONTROL.to_u64()] = false
+    }
+    if !h.win {
+        m.down[smooth.win.VK_LWIN.to_u64()] = false
+        m.down[smooth.win.VK_RWIN.to_u64()] = false
+    }
+}
+/// A release has to go where the press went. If Windows saw one and not the other, the key
+/// would stay down for every program.
+pub fn Machine.step(mut m: Machine, vk: u16, down: bool, on: On) -> Verdict {
+    let i = vk.to_u64() & 255
+    let was = m.down[i]
+    m.down[i] = down
+    let out = m.decide(vk, down, was, on)
+    if !down {
+        out.swallow = m.eaten[i]
+        m.eaten[i] = false
+    } else if !out.swallow {
+        m.eaten[i] = false
+    } else if !was {
+        m.eaten[i] = true
+    }
+    out
+}
+/// Ours, and Windows does not hear of it.
+priv fn taken(key: Key, tell: bool) -> Verdict { Verdict { swallow: true, key: if tell { .Some(key) } else { .None } } }
+
+pub fn Machine.decide(mut m: Machine, vk: u16, down: bool, was: bool, on: On) -> Verdict {
+    let out = Verdict {}
+    match vk {
+        smooth.win.VK_LWIN | smooth.win.VK_RWIN => {
+            if down {
+                if !was {
+                    m.win = true
+                    m.used = false
+                    m.kept = false
+                }
+            } else {
+                m.win = false
+                if !m.used && (on.win || m.kept) {
+                    out.mask = true
+                    if !m.kept { out.key = .Some(.Win) }
+                }
+            }
+            return out
+        }
+        smooth.win.VK_LMENU | smooth.win.VK_RMENU | smooth.win.VK_MENU => {
+            if !down {
+                if on.switching { out.key = .Some(.SwitchDone) }
+                out.mask = m.alt_kept
+                m.alt_kept = false
+            }
+            m.alt = down
+            if m.win { m.used = true }
+            return out
+        }
+        smooth.win.VK_LSHIFT | smooth.win.VK_RSHIFT | smooth.win.VK_SHIFT => {
+            m.shift = down
+            return out
+        }
+        smooth.win.VK_LCONTROL | smooth.win.VK_RCONTROL | smooth.win.VK_CONTROL => {
+            if m.win && down { m.used = true }
+            return out
+        }
+        _ => {}
+    }
+    if on.volume && !m.win {
+        match vk {
+            smooth.win.VK_VOLUME_UP => return taken(.VolumeUp, down),
+            smooth.win.VK_VOLUME_DOWN => return taken(.VolumeDown, down),
+            smooth.win.VK_VOLUME_MUTE => return taken(.Mute, down && !was),
+            _ => {}
+        }
+    }
+    if vk == smooth.win.VK_TAB && m.alt && !m.win && on.alt_tab {
+        m.alt_kept = true
+        return taken(.Switch(m.shift), down)
+    }
+    if on.switching && m.alt {
+        m.alt_kept = true
+        return taken(.SwitchKey(vk), down)
+    }
+    if m.win {
+        if !m.alt && !m.down[smooth.win.VK_LCONTROL.to_u64()] && !m.down[smooth.win.VK_RCONTROL.to_u64()] {
+            if with_win(vk, m.shift, on) is .Some(k) {
+                m.kept = true
+                return taken(k, down && !was)
+            }
+        }
+        if down { m.used = true }
+    }
+    out
+}
+priv fn with_win(vk: u16, shift: bool, on: On) -> Option<Key> {
+    if vk == 0x56 && on.clips && !shift { return .Some(.Clips) }
+    if !on.win { return .None }
+    if vk >= 0x31 && vk <= 0x39 { return .Some(.App(vk.to_u64() - 0x31, shift)) }
+    if shift { return .None }
+    match vk {
+        0x41 => .Some(.Quick),
+        0x42 => .Some(.Tray),
+        // Win+Shift+S is a screenshot and stays with Windows.
+        0x53 | 0x51 => .Some(.Search),
+        _ => .None,
+    }
+}
+
+/// Marks what we press ourselves, so the hook lets it pass.
+priv const OURS: u64 = 0x534d4f4f
+/// A key that means nothing to anyone.
+priv const NOTHING: u16 = 0xE8
+
+/// One key going down or up, for `SendInput`.
+pub fn press(vk: u16, up: bool) -> smooth.win.INPUT {
+    // KEYBDINPUT: the key, its flags in the upper half, then the time, then the mark.
+    let flags = if up { smooth.win.KEYEVENTF_KEYUP.to_u64() } else { 0 }
+    let i = smooth.win.INPUT { type_: smooth.win.INPUT_KEYBOARD }
+    i.anonymous.raw[0] = vk.to_u64() | flags << 32
+    i.anonymous.raw[2] = OURS
+    i
+}
+priv fn mask_key() needs { smooth.win.Win } {
+    let _ = smooth.win.Win.send_input(2, [press(NOTHING, false), press(NOTHING, true)], smooth.win.SIZEOF_INPUT.to_i32())
+}
+/// Press Ctrl+V for the user.
+pub fn paste() needs { smooth.win.Os } {
+    let (ctrl, v) = (smooth.win.VK_CONTROL, smooth.win.VK_V)
+    let _ = smooth.win.send_input(4, [press(ctrl, false), press(v, false), press(v, true), press(ctrl, true)], smooth.win.SIZEOF_INPUT.to_i32())
+}
+priv fn held(vk: u16) -> bool needs { smooth.win.Win } { smooth.win.Win.get_async_key_state(vk.to_i32()) < 0 }
+/// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
+pub fn busy() -> bool needs { smooth.win.Os } {
+    held(smooth.win.VK_LWIN) || held(smooth.win.VK_RWIN) || held(smooth.win.VK_SHIFT) || held(smooth.win.VK_CONTROL) || held(smooth.win.VK_MENU) || held(smooth.win.VK_RETURN) || held(smooth.win.VK_V)
+}
+
+pub extern service Calls {
+    @c_symbol("smooth_key") fn key_p() -> std.ffi.CFn<fn(i32, u64, i64) -> i64>;
+    @c_symbol("smooth_keys") fn keys_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+priv fn tell(k: Key) needs { smooth.win.Mem } { smooth.win.tell(KEY, std.json.encode(k)) }
+
+/// Makes the memory the hook works with. Without it the hook lets everything pass.
+pub fn remember() needs { smooth.win.Mem } {
+    let at = smooth.win.alloc(std.mem.size_of<Machine>())
+    smooth.win.write(at, Machine {})
+    smooth.win.set_shared(STATE, at)
+}
+pub fn forget() needs { smooth.win.Mem } {
+    let at = smooth.win.shared(STATE)
+    smooth.win.set_shared(STATE, 0)
+    smooth.win.free(at)
+}
+
+/// Whether to keep the key from Windows.
+priv fn ours(down: bool, vk: u16) -> bool needs { smooth.win.Mem, smooth.win.Win } {
+    let at = smooth.win.shared(STATE)
+    if at == 0 { return false }
+    let on = On { win: is_on(WIN), alt_tab: is_on(ALT_TAB), volume: is_on(VOLUME), clips: is_on(CLIPS), switching: is_on(SWITCHING) }
+    let h = Held { win: held(smooth.win.VK_LWIN) || held(smooth.win.VK_RWIN), alt: held(smooth.win.VK_MENU), shift: held(smooth.win.VK_SHIFT), ctrl: held(smooth.win.VK_CONTROL) }
+    if vk == smooth.win.VK_SNAPSHOT || (down && vk == smooth.win.VK_S && h.shift && h.win) {
+        smooth.win.set_shared(SNIP, smooth.win.Win.get_tick_count64())
+    }
+    let m = smooth.win.read<Machine>(at)
+    m.agree(vk, h)
+    if on.switching && !m.alt && !h.alt {
+        // Alt was released where we could not see it.
+        set(SWITCHING, false)
+        tell(.SwitchDone)
+    }
+    let v = m.step(vk, down, on)
+    smooth.win.write(at, m)
+    if v.key is .Some(k) {
+        // Before the shell gets to it, so the next key already goes to the switcher.
+        if k is .Switch(_) { set(SWITCHING, true) }
+        tell(k)
+    }
+    if v.mask { mask_key() }
+    v.swallow
+}
+@c_fn("smooth_key")
+pub fn on_key(code: i32, w: u64, l: i64) -> i64 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        if code == smooth.win.HC_ACTION.to_i32() {
+            let k = smooth.win.read<smooth.win.KBDLLHOOKSTRUCT>(l.to_u64())
+            let down = w == smooth.win.WM_KEYDOWN.to_u64() || w == smooth.win.WM_SYSKEYDOWN.to_u64()
+            if k.dw_extra_info != OURS && ours(down, k.vk_code.to_u16()) { return 1 }
+        }
+        smooth.win.Win.call_next_hook_ex(0, code, w, l)
+    } }
+}
+/// The thread of the hook. `ready` is an event it sets when the hook is there.
+@c_fn("smooth_keys")
+pub fn on_keys(ready: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base, Calls } {
+        let _ = smooth.win.Win.set_thread_priority(smooth.win.Win.get_current_thread(), smooth.win.THREAD_PRIORITY_TIME_CRITICAL)
+        remember()
+        let h = smooth.win.Win.set_windows_hook_ex_w(smooth.win.WH_KEYBOARD_LL, Calls.key_p().raw(), 0, 0)
+        smooth.win.set_shared(THREAD, smooth.win.Win.get_current_thread_id().to_u64())
+        let _ = smooth.win.Base.set_event(ready)
+        let m = smooth.win.MSG {}
+        while smooth.win.Win.get_message_w(mut m, 0, 0, 0) != 0 {}
+        if h != 0 { let _ = smooth.win.Win.unhook_windows_hook_ex(h) }
+        // The hook is only called on this thread, so nobody is reading it.
+        forget()
+        smooth.win.set_shared(THREAD, 0)
+    } }
+    0
+}
+
+/// Install the hook. Does nothing if it is already there. The main loop is told `KEY`.
+pub fn start() needs { smooth.win.Os, Calls } {
+    if smooth.win.shared(THREAD) != 0 { return }
+    let ready = smooth.win.Base.event(0, 0, 0, 0)
+    smooth.win.spawn(Calls.keys_p().raw(), ready)
+    // If it takes longer the event stays open, because the thread will still set it.
+    if smooth.win.Base.wait_for(ready, 2000) == 0 { let _ = smooth.win.Base.close(ready) }
+}
+/// Remove the hook entirely, for example while a game runs.
+pub fn stop() needs { smooth.win.Os } {
+    let t = smooth.win.shared(THREAD)
+    if t == 0 { return }
+    let _ = smooth.win.post_thread_message_w(t.to_u32(), smooth.win.WM_QUIT, 0, 0)
+    for _ in 0..50 {
+        if smooth.win.shared(THREAD) == 0 { break }
+        smooth.win.Base.pause(2)
+    }
+    set(SWITCHING, false)
+}

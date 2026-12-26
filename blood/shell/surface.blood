@@ -1,0 +1,819 @@
+/// A piece of glass together with what is in it. Painting happens only here; everything that
+/// moves is handed to the compositor.
+///
+/// Parts that may be missing and change while they are there are lists of at most one: what is
+/// taken out of an `Option` is a copy. Whatever is made here has to be dropped here too.
+namespace smooth.shell.surface
+
+/// What it takes to paint a view on glass.
+pub bundle Stage = { smooth.compose.Draw, smooth.core.i18n.Lang }
+
+/// What painting needs to know besides the state.
+@derive(Copy)
+pub struct Cx {
+    pub gfx: smooth.compose.Gfx
+    pub motion: smooth.motion.Motion
+    pub ctx: smooth.shell.ui.Ctx
+    pub scale: f32
+    pub lens: smooth.compose.Lens
+}
+
+/// Height of the strips a scrolled part is painted in.
+priv const TILE: f32 = 480.0
+/// How much an icon grows right under the pointer.
+priv const GROWTH: f32 = 1.4
+/// How far a hop goes when something opens, and when it only comes to the front.
+pub const LEAP: f32 = 15.0
+pub const STEP: f32 = 6.0
+
+pub fn px(r: smooth.shapes.Rect, k: f32) -> smooth.shapes.Rect {
+    let (x, y) = ((r.x * k).round(), (r.y * k).round())
+    smooth.shapes.rect(x, y, (r.right() * k).round() - x, (r.bottom() * k).round() - y)
+}
+priv fn v2(x: f32, y: f32) -> smooth.win.Vector2 { smooth.win.Vector2 { x, y } }
+priv fn v3(x: f32, y: f32) -> smooth.win.Vector3 { smooth.win.Vector3 { x, y } }
+priv fn times(t: u64, k: f32) -> u64 { (t.to_f64() * k.to_f64()).to_u64() }
+
+/// Something on its way out: until when it stays.
+pub struct Gone {
+    v: u64
+    pub at: u64
+}
+/// Holds on to a visual until then.
+pub fn gone(v: u64, at: u64) -> Gone needs { smooth.win.Os } { Gone { v: smooth.win.add_ref(v), at } }
+pub fn Gone.end(g: Gone) needs { smooth.win.Os } {
+    smooth.compose.take_out(g.v)
+    smooth.win.release(g.v)
+}
+priv fn drop_frames(mut v: Vec<smooth.compose.Frame>) needs { smooth.win.Os } {
+    for f in v { f.drop() }
+    v.clear()
+}
+
+priv struct Strip {
+    i: i32
+    l: smooth.compose.Layer
+}
+
+/// The scrolled part. It is painted in strips, and only the ones near the view exist.
+priv struct Body {
+    clip: smooth.win.IContainerVisual
+    scroller: smooth.win.IContainerVisual
+    strips: Vec<Strip> = Vec.new()
+    hover: smooth.compose.Frame
+    ring: Vec<smooth.compose.Frame> = Vec.new()
+    focus: Vec<smooth.compose.Frame> = Vec.new()
+    caret: Option<smooth.compose.Caret> = .None
+    thumb: smooth.win.ISpriteVisual
+    area: smooth.shapes.Rect
+    total: f32
+    scroll: f32 = 0.0
+    out: smooth.shell.ui.Out = smooth.shell.ui.Out {}
+}
+
+priv fn Body.new(cx: Cx, glow: smooth.shapes.Color, mark: smooth.shapes.Color, host: u64, area: smooth.shapes.Rect, total: f32) -> Body needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = cx.gfx.compositor
+    let k = cx.scale
+    let a = px(area, k)
+    let clip = c.create_container_visual()?
+    let me = smooth.compose.visual(clip.p)?
+    me.set_offset(v3(a.x, a.y))?
+    me.set_size(v2(a.w, a.h))?
+    smooth.compose.crop(clip.p)?
+    let scroller = c.create_container_visual()?
+    smooth.compose.add(clip.p, scroller.p)?
+    let hover = smooth.compose.Frame.new(cx.gfx, a.w, total * k, 0.0, glow)?
+    smooth.compose.add(scroller.p, hover.visual.p)?
+    let thumb = c.create_sprite_visual()?
+    thumb.set_brush(smooth.compose.brush_of(c.create_color_brush_with_color(smooth.compose.ui_color(mark))?.p)?)?
+    smooth.compose.visual(thumb.p)?.set_opacity(0.0)?
+    smooth.compose.add(clip.p, thumb.p)?
+    smooth.compose.add(host, clip.p)?
+    Body { clip: clip.keep(), scroller: scroller.keep(), hover, thumb: thumb.keep(), area, total }
+}
+priv fn Body.drop(mut b: Body) needs { smooth.win.Os } {
+    smooth.compose.take_out(b.clip.p)
+    for s in b.strips { s.l.drop() }
+    b.strips.clear()
+    b.hover.drop()
+    drop_frames(mut b.ring)
+    drop_frames(mut b.focus)
+    if b.caret is .Some(c) { c.drop() }
+    b.caret = .None
+    b.thumb.drop()
+    b.scroller.drop()
+    b.clip.drop()
+}
+priv fn strip_at(at: f32, last: i32) -> i32 { (at / TILE).floor().clamp(0.0, last.to_f32()).to_i32() }
+
+priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, again: bool) needs { Stage } fails { smooth.win.Hr } {
+    let k = cx.scale
+    let last = ((b.total / TILE).ceil() - 1.0).max(0.0).to_i32()
+    let from = strip_at(b.scroll - TILE * 0.5, last)
+    let to = strip_at(b.scroll + b.area.h + TILE * 0.5, last)
+    let slack: i32 = if again { 0 } else { 1 }
+    for s in b.strips {
+        if s.i < from - slack || s.i > to + slack {
+            smooth.compose.take_out(s.l.visual().p)
+            s.l.drop()
+        }
+    }
+    b.strips.retain { s => s.i >= from - slack && s.i <= to + slack }
+    for i in from..to + 1 {
+        let old = b.strips.find_index { s => s.i == i }
+        if old is .Some(_) && !again { continue }
+        let y = i.to_f32() * TILE
+        let h = TILE.min(b.total - y).max(1.0)
+        let l = if old is .Some(n) { b.strips[n].l } else { cx.gfx.layer()?.keep() }
+        if old is .None { b.strips.push(Strip { i, l }) }
+        let whole = smooth.shapes.rect(0.0, -y, b.area.w, b.total)
+        let out = smooth.shell.ui.Out {}
+        l.paint(b.area.w, h, k, { mut p =>
+            let ui = smooth.shell.ui.Ui.new(p.sub(whole), st, cx.ctx)
+            smooth.shell.views.body(mut ui, st, w)
+            p.end_sub(mut ui.p)
+            out = std.mem.replace(mut ui.out, smooth.shell.ui.Out {})
+        })?
+        let wanted = std.mem.replace(mut b.out.wanted, Vec.new())
+        out.wanted.append_move(move wanted)
+        b.out = move out
+        if old is .None {
+            let top = (y * k).round()
+            smooth.compose.visual(l.visual().p)?.set_offset(v3(0.0, top))?
+            if b.limit() > 0.0 { smooth.compose.soft_edges(cx.gfx, l, b.scroller.p, top, b.area.h * k, b.total * k, 26.0 * k)? }
+            smooth.compose.add_below(b.scroller.p, l.visual().p)?
+        }
+    }
+    if b.out.ring is .Some(r) {
+        if b.ring.is_empty() {
+            let f = smooth.compose.Frame.new(cx.gfx, b.area.w * k, b.total * k, (2.0 * k).round(), st.pal.accent)?
+            smooth.compose.add(b.scroller.p, f.visual.p)?
+            b.ring.push(f)
+        }
+        b.ring[0].go(px(r.r, k), r.radius * k, cx.motion.follow(), 0)?
+    } else { drop_frames(mut b.ring) }
+    b.caret = carets(cx, st, b.scroller.p, b.caret, b.out.caret)?
+}
+/// Make, move or remove the caret of a container.
+priv fn carets(cx: Cx, st: smooth.shell.state.State, host: u64, have: Option<smooth.compose.Caret>, want: Option<smooth.shapes.Rect>) -> Option<smooth.compose.Caret> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if want is .Some(r) {
+        let at = px(r, cx.scale)
+        if have is .Some(c) {
+            c.place(at)?
+            have
+        } else {
+            let c = smooth.compose.Caret.new(cx.gfx, st.pal.accent)?
+            smooth.compose.add(host, c.visual.p)?
+            c.place(at)?
+            .Some(c)
+        }
+    } else {
+        if have is .Some(c) { c.drop() }
+        .None
+    }
+}
+/// How the content follows the wheel: like everything that follows, without swinging.
+priv fn steady(m: smooth.motion.Motion) -> Option<smooth.motion.Spring> { if m.follow() is .Some(s) { .Some(smooth.motion.Spring.new(s.omega, 1.0)) } else { .None } }
+
+/// Scroll no further than it takes to see everything of `r`.
+priv fn Body.show(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, r: smooth.shapes.Rect) needs { Stage } fails { smooth.win.Hr } {
+    // Clear of the edges, where everything fades. At the top the heading above it comes along.
+    let edge: f32 = 24.0
+    if r.y < 60.0 { b.go(cx, st, w, 0.0)? }
+    else if r.y - edge < b.scroll { b.go(cx, st, w, r.y - edge)? }
+    else if r.bottom() + edge > b.scroll + b.area.h { b.go(cx, st, w, r.bottom() + edge - b.area.h)? }
+}
+priv fn Body.limit(b: Body) -> f32 { (b.total - b.area.h).max(0.0) }
+/// Put the mark on the right edge where the scrolling has got to.
+priv fn Body.mark(b: Body, k: f32, spring: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let h = (b.area.h * b.area.h / b.total.max(1.0)).max(24.0)
+    let y = (b.area.h - h) * b.scroll / b.limit().max(1.0)
+    smooth.compose.visual(b.thumb.p)?.set_size(v2((3.0 * k).round(), h * k))?
+    smooth.compose.glide(b.thumb.p, ((b.area.w - 4.0) * k).round(), y * k, spring)?
+}
+priv fn Body.go(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, goal: f32) needs { Stage } fails { smooth.win.Hr } {
+    let to = goal.clamp(0.0, b.limit())
+    if to == b.scroll { return }
+    b.scroll = to
+    b.paint(cx, st, w, false)?
+    let spring = steady(cx.motion)
+    smooth.compose.glide(b.scroller.p, 0.0, -(to * cx.scale).round(), spring)?
+    // Show for a moment where we are.
+    b.mark(cx.scale, spring)?
+    smooth.compose.flash(b.thumb.p, 900 * smooth.motion.MS)?
+}
+/// A place in the scrolled part as a place on the page.
+priv fn Body.outside(b: Body, r: smooth.shapes.Rect) -> smooth.shapes.Rect { r.offset(b.area.x, b.area.y - b.scroll) }
+
+/// A sprite on screen. A picture has two parts: the outer one glides to its place and grows under
+/// the pointer, the picture inside gives way and hops.
+priv struct Live {
+    sprite: smooth.shell.ui.Sprite
+    pic: Option<Pic> = .None
+    dot: Vec<smooth.compose.Frame> = Vec.new()
+}
+@derive(Copy)
+priv struct Pic {
+    holder: smooth.win.IContainerVisual
+    l: smooth.compose.Layer
+}
+priv fn Live.drop(mut s: Live) needs { smooth.win.Os } {
+    if s.pic is .Some(p) {
+        smooth.compose.take_out(p.holder.p)
+        p.l.drop()
+        p.holder.drop()
+    }
+    s.pic = .None
+    drop_frames(mut s.dot)
+}
+
+/// What can happen to a picture.
+@derive(Copy)
+pub enum Poke {
+    Down,
+    Up,
+    /// So many units high.
+    Hop(f32),
+    Dip,
+}
+
+priv struct Music {
+    r: smooth.shapes.Rect
+    color: smooth.shapes.Color
+    wave: smooth.compose.Wave
+}
+priv struct Passing {
+    r: smooth.shapes.Rect
+    text: str
+    line: smooth.compose.Marquee
+}
+
+/// One content of the glass. When the content becomes something else, a new page fades in.
+pub struct Page {
+    root: smooth.win.IContainerVisual
+    above: smooth.win.IContainerVisual
+    chrome: smooth.compose.Layer
+    size: smooth.shapes.Rect = smooth.shapes.Rect {}
+    body: Vec<Body> = Vec.new()
+    hover: Vec<smooth.compose.Frame> = Vec.new()
+    ring: Vec<smooth.compose.Frame> = Vec.new()
+    focus: Vec<smooth.compose.Frame> = Vec.new()
+    caret: Option<smooth.compose.Caret> = .None
+    wave: Vec<Music> = Vec.new()
+    marquee: Vec<Passing> = Vec.new()
+    sprites: Vec<Live> = Vec.new()
+    /// On their way out.
+    gone: Vec<Gone> = Vec.new()
+    turned: bool = false
+    /// Follows the pointer, so it is not told where to be.
+    pub held: Option<str> = .None
+    pub out: smooth.shell.ui.Out = smooth.shell.ui.Out {}
+}
+
+priv fn Page.new(cx: Cx, glass: smooth.compose.Glass) -> Page needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = cx.gfx.compositor
+    let (root, above) = (c.create_container_visual()?, c.create_container_visual()?)
+    let chrome = cx.gfx.layer()?
+    smooth.compose.add(root.p, chrome.visual().p)?
+    smooth.compose.add(glass.content.p, root.p)?
+    smooth.compose.add(glass.above.p, above.p)?
+    Page { root: root.keep(), above: above.keep(), chrome: chrome.keep() }
+}
+/// Off the glass, with everything that belongs to it.
+priv fn Page.drop(mut s: Page) needs { smooth.win.Os } {
+    smooth.compose.take_out(s.root.p)
+    smooth.compose.take_out(s.above.p)
+    for b in mut s.body { b.drop() }
+    s.body.clear()
+    drop_frames(mut s.hover)
+    drop_frames(mut s.ring)
+    drop_frames(mut s.focus)
+    if s.caret is .Some(c) { c.drop() }
+    s.caret = .None
+    for w in s.wave { w.wave.drop() }
+    s.wave.clear()
+    for m in s.marquee { m.line.drop() }
+    s.marquee.clear()
+    for l in mut s.sprites { l.drop() }
+    s.sprites.clear()
+    for g in s.gone { g.end() }
+    s.gone.clear()
+    s.chrome.drop()
+    s.root.drop()
+    s.above.drop()
+}
+
+/// `at`: the glass' target in units of the interface.
+priv fn Page.paint(mut s: Page, cx: Cx, st: smooth.shell.state.State, glass: smooth.compose.Glass, w: smooth.shell.state.What, at: smooth.shapes.Rect) needs { Stage } fails { smooth.win.Hr } {
+    let k = cx.scale
+    let p = px(at, k)
+    if p.w != s.size.w || p.h != s.size.h {
+        s.size = p
+        glass.pin(s.root.p, p.w, p.h)?
+        glass.pin(s.above.p, p.w, p.h)?
+        // These are as large as the page.
+        drop_frames(mut s.hover)
+        drop_frames(mut s.ring)
+        drop_frames(mut s.focus)
+    }
+    let out = smooth.shell.ui.Out {}
+    s.chrome.paint(at.w, at.h, k, { mut p =>
+        let ui = smooth.shell.ui.Ui.new(p.sub(p.area()), st, cx.ctx)
+        smooth.shell.views.draw(mut ui, st, w)
+        p.end_sub(mut ui.p)
+        out = std.mem.replace(mut ui.out, smooth.shell.ui.Out {})
+    })?
+    let wanted = std.mem.replace(mut s.out.wanted, Vec.new())
+    out.wanted.append_move(move wanted)
+    s.out = move out
+    s.parts(cx, st)?
+    s.pictures(cx, st)?
+    if s.out.body is .Some(want) {
+        let fits = !s.body.is_empty() && s.body[0].area == want.r && s.body[0].total == want.h
+        if !fits {
+            let scroll: Option<f32> = if s.body.is_empty() { .None } else { .Some(s.body[0].scroll) }
+            for b in mut s.body { b.drop() }
+            s.body.clear()
+            let b = Body.new(cx, st.pal.glow, st.pal.faint, s.root.p, want.r, want.h)?
+            if scroll is .Some(y) {
+                b.scroll = y.clamp(0.0, b.limit())
+                smooth.compose.glide(b.scroller.p, 0.0, -(b.scroll * k).round(), .None)?
+            }
+            // It must be in its place before it is seen for the first time.
+            b.mark(k, .None)?
+            s.body.push(b)
+        }
+        s.body[0].paint(cx, st, w, true)?
+    } else {
+        for b in mut s.body { b.drop() }
+        s.body.clear()
+    }
+}
+
+priv fn Page.parts(mut s: Page, cx: Cx, st: smooth.shell.state.State) needs { Stage } fails { smooth.win.Hr } {
+    let k = cx.scale
+    if s.out.ring is .Some(r) {
+        if s.ring.is_empty() {
+            let f = smooth.compose.Frame.new(cx.gfx, s.size.w, s.size.h, (2.0 * k).round(), st.pal.accent)?
+            smooth.compose.add(s.root.p, f.visual.p)?
+            s.ring.push(f)
+        }
+        s.ring[0].go(px(r.r, k), r.radius * k, cx.motion.follow(), 0)?
+    } else { drop_frames(mut s.ring) }
+
+    if s.out.wave is .Some(b) {
+        let r = px(b.r, k)
+        if !s.wave.is_empty() && s.wave[0].r == r {
+            if s.wave[0].color != b.color {
+                s.wave[0].color = b.color
+                s.wave[0].wave.color(cx.gfx, b.color)?
+            }
+        } else {
+            for w in s.wave { w.wave.drop() }
+            s.wave.clear()
+            let wave = smooth.compose.Wave.new(cx.gfx, r, b.color)?
+            smooth.compose.add(s.root.p, wave.visual.p)?
+            s.wave.push(Music { r, color: b.color, wave })
+        }
+    } else {
+        for w in s.wave { w.wave.drop() }
+        s.wave.clear()
+    }
+
+    if s.out.marquee is .Some(m) {
+        let r = px(m.r, k)
+        if s.marquee.is_empty() || s.marquee[0].r != r || s.marquee[0].text != m.text {
+            for o in s.marquee { o.line.drop() }
+            s.marquee.clear()
+            let line = smooth.compose.Marquee.new(cx.gfx, r, k, m.text, m.style)?
+            smooth.compose.add(s.root.p, line.visual.p)?
+            s.marquee.push(Passing { r, text: m.text.clone(), line })
+        }
+    } else {
+        for o in s.marquee { o.line.drop() }
+        s.marquee.clear()
+    }
+    s.caret = carets(cx, st, s.root.p, s.caret, s.out.caret)?
+}
+
+/// Match the sprites on screen with the ones the view declared: move, change, add, remove.
+priv fn Page.pictures(mut s: Page, cx: Cx, st: smooth.shell.state.State) needs { Stage } fails { smooth.win.Hr } {
+    let first = s.sprites.is_empty()
+    let old = std.mem.replace(mut s.sprites, Vec.new())
+    for sprite in s.out.sprites {
+        let was = old.find_index { l => l.sprite.key == sprite.key }
+        let fresh = was is .None
+        let live = if was is .Some(n) { old.remove(n) ?? Live { sprite: sprite.clone() } } else { Live { sprite: sprite.clone() } }
+        let held = if s.held is .Some(h) { h == sprite.key } else { false }
+        live.follow(cx, st, s.above.p, (s.size.w, s.size.h), sprite, fresh, first, held)?
+        live.sprite = sprite.clone()
+        s.sprites.push(move live)
+    }
+    let time = cx.motion.popover()
+    let at = smooth.win.now() + time
+    for l in old {
+        if l.pic is .Some(p) {
+            smooth.compose.zoom(p.l.visual().p, .None, 0.4, time)?
+            smooth.compose.fade(p.holder.p, .None, 0.0, time, 0)?
+            s.gone.push(gone(p.holder.p, at))
+            // The visual keeps what it shows.
+            p.l.drop()
+            p.holder.drop()
+        }
+        for d in l.dot {
+            smooth.compose.fade(d.visual.p, .None, 0.0, time, 0)?
+            s.gone.push(gone(d.visual.p, at))
+            d.let_go()
+        }
+    }
+}
+/// Bring one sprite in line with what the view wants.
+priv fn Live.follow(mut live: Live, cx: Cx, st: smooth.shell.state.State, host: u64, size: (f32, f32), s: smooth.shell.ui.Sprite, fresh: bool, first: bool, held: bool) needs { Stage } fails { smooth.win.Hr } {
+    let k = cx.scale
+    let r = px(s.r, k)
+    let same = live.sprite.draw.same(s.draw)
+    if s.draw is .Dot(col) {
+        if live.dot.is_empty() {
+            let f = smooth.compose.Frame.new(cx.gfx, size.0 * 4.0, size.1 * 2.0, 0.0, col)?
+            smooth.compose.add_below(host, f.visual.p)?
+            live.dot.push(f)
+        }
+        if !same { live.dot[0].color(cx.gfx, col)? }
+        live.dot[0].go(r, r.h / 2.0, cx.motion.follow(), cx.motion.content_in())?
+        return
+    }
+    let new = live.pic is .None
+    let pic = if live.pic is .Some(p) { p } else {
+        let (holder, l) = (cx.gfx.compositor.create_container_visual()?, cx.gfx.layer()?)
+        smooth.compose.add(holder.p, l.visual().p)?
+        smooth.compose.add(host, holder.p)?
+        Pic { holder: holder.keep(), l: l.keep() }
+    }
+    if new { live.pic = .Some(pic) }
+    let inner = smooth.compose.visual(pic.l.visual().p)?
+    let outer = smooth.compose.visual(pic.holder.p)?
+    if new || !same || live.sprite.r.w != s.r.w || pic.l.stale() {
+        // Twice the pixels where the picture may grow.
+        let more: f32 = if s.magnify { 2.0 } else { 1.0 }
+        pic.l.paint(s.r.w, s.r.h, k * more, { mut p => smooth.shell.ui.draw_sprite(p, st.pal, s.draw, p.area()) })?
+        pic.l.stretch()?
+        inner.set_size(v2(r.w, r.h))?
+        outer.set_size(v2(r.w, r.h))?
+    }
+    if fresh {
+        // It stands on the edge of the screen; the mark turns around its middle.
+        let stand = if s.draw is .Mark { r.h / 2.0 } else { ground(st, r.h) }
+        inner.set_center_point(v3(r.w / 2.0, stand))?
+    }
+    if fresh && s.magnify {
+        outer.set_center_point(v3(r.w / 2.0, ground(st, r.h)))?
+        if st.cfg.bar.magnify && !cx.motion.reduced { cx.lens.attach(pic.holder.p, 92.0 * k, GROWTH)? }
+    }
+    if !held { smooth.compose.glide(pic.holder.p, r.x, r.y, if fresh { .None } else { cx.motion.follow() })? }
+    if fresh && !first {
+        smooth.compose.fade(pic.holder.p, .Some(0.0), 1.0, cx.motion.content_in(), 0)?
+        smooth.compose.scale(pic.l.visual().p, .Some(0.35), 1.0, cx.motion.bounce(), 0)?
+    }
+}
+/// The side of a picture that is towards the edge of the screen.
+priv fn ground(st: smooth.shell.state.State, h: f32) -> f32 { if st.cfg.bar.edge is .Bottom { h } else { 0.0 } }
+
+priv fn Page.pic(s: Page, key: str) -> Option<Pic> {
+    for l in s.sprites { if l.sprite.key == key { return l.pic } }
+    .None
+}
+/// Put a held sprite under the pointer.
+pub fn Page.carry(s: Page, key: str, x: f32, k: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    for l in s.sprites {
+        if l.sprite.key == key && l.pic is .Some(p) { smooth.compose.glide(p.holder.p, ((x - l.sprite.r.w / 2.0) * k).round(), (l.sprite.r.y * k).round(), .None)? }
+    }
+}
+/// Let a picture feel what happened to it.
+pub fn Page.poke(s: Page, cx: Cx, st: smooth.shell.state.State, key: str, p: Poke) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if cx.motion.reduced { return }
+    if s.pic(key) is .Some(pic) {
+        let up = if st.cfg.bar.edge is .Bottom { cx.scale } else { -cx.scale }
+        let v = pic.l.visual().p
+        match p {
+            .Down => smooth.compose.scale(v, .None, 0.8, cx.motion.feedback(), 0)?
+            .Up => smooth.compose.scale(v, .None, 1.0, cx.motion.bounce(), 0)?
+            .Hop(high) => if cx.motion.hop() == 0 {
+                smooth.compose.scale(v, .None, 1.0, cx.motion.bounce(), 0)?
+            } else {
+                // A smaller hop takes less time.
+                smooth.compose.hop(v, high * up, times(cx.motion.hop(), (high / LEAP).sqrt().min(1.0)))?
+            }
+            .Dip => smooth.compose.dip(v, 7.0 * up, cx.motion.bounce())?
+        }
+    }
+}
+/// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
+pub fn Page.emerge(s: Page, cx: Cx, st: smooth.shell.state.State, x: f32, after: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let down = (if st.cfg.bar.edge is .Bottom { 30.0f32 } else { -30.0f32 }) * cx.scale
+    for l in s.sprites {
+        if l.sprite.magnify && l.pic is .Some(p) {
+            let far = (l.sprite.r.cx() - x).abs()
+            let wait = after + cx.motion.wave(far * 2.2)
+            let on = cx.motion.emerge((1.0 - far / 400.0).max(0.0))
+            let start: Option<f32> = if on is .Some(_) { .Some(down) } else { .None }
+            let small: Option<f32> = if on is .Some(_) { .Some(0.3) } else { .None }
+            smooth.compose.go(p.l.visual().p, "Offset.Y", start, 0.0, on, wait)?
+            smooth.compose.scale(p.l.visual().p, small, 1.0, on, wait)?
+        }
+    }
+}
+/// The mark lies on its side while Start is open.
+pub fn Page.turn(mut s: Page, cx: Cx, on: bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if s.turned == on { return }
+    s.turned = on
+    for l in s.sprites {
+        if l.sprite.draw is .Mark && l.pic is .Some(p) {
+            smooth.compose.go(p.l.visual().p, "RotationAngleInDegrees", .None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), 0)?
+            return
+        }
+    }
+}
+
+/// A place gives way under the finger and lights up from there; `None` when it is let go.
+pub fn Page.press(mut s: Page, cx: Cx, st: smooth.shell.state.State, p: smooth.shell.ui.Place, at: Option<(f32, f32)>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let k = cx.scale
+    let by: f32 = if at is .Some(_) { 2.0 * k } else { 0.0 }
+    let on = if at is .Some(_) { cx.motion.feedback() } else { cx.motion.bounce() }
+    let inside = p is .Body(_) && !s.body.is_empty()
+    if inside { s.body[0].hover.squeeze(by, on)? } else if p is .Chrome(_) && !s.hover.is_empty() { s.hover[0].squeeze(by, on)? }
+    let time = cx.motion.bloom()
+    if time == 0 { return }
+    if at is .Some((x, y)) && s.spot(p) is .Some(spot) && spot.glow is .Some(q) {
+        let c = st.pal.glow
+        let light = c.alpha((c.a * 3.2).min(0.5))
+        // Above what is painted, below what moves.
+        let (hx, hy) = if inside { (x - s.body[0].area.x, y - s.body[0].area.y + s.body[0].scroll) } else { (x, y) }
+        let v = smooth.compose.bloom(cx.gfx, px(spot.r, k), q * k, (hx * k, hy * k), light, time)?
+        if inside { smooth.compose.add_above(s.body[0].scroller.p, v.p, s.body[0].hover.visual.p)? } else { smooth.compose.add_above(s.root.p, v.p, s.chrome.visual().p)? }
+        s.gone.push(gone(v.p, smooth.win.now() + time))
+    }
+}
+
+pub fn Page.levels(s: Page, v: [f32], time: u64) needs { smooth.win.Os } {
+    for w in s.wave { w.wave.set(v, time) catch { _ => () } }
+}
+pub fn Page.has_wave(s: Page) -> bool { !s.wave.is_empty() }
+
+priv fn top_spot(v: Vec<smooth.shell.ui.Spot>, x: f32, y: f32) -> Option<u64> {
+    let i = v.len()
+    while i > 0 {
+        i -= 1
+        if v[i].r.contains(x, y) { return .Some(i) }
+    }
+    .None
+}
+/// What is at a point of the page. Later spots lie on top of earlier ones.
+pub fn Page.hit(s: Page, x: f32, y: f32) -> Option<smooth.shell.ui.Place> {
+    for b in s.body {
+        if b.area.contains(x, y) {
+            return if top_spot(b.out.spots, x - b.area.x, y - b.area.y + b.scroll) is .Some(i) { .Some(.Body(i)) } else { .None }
+        }
+    }
+    if top_spot(s.out.spots, x, y) is .Some(i) { .Some(.Chrome(i)) } else { .None }
+}
+pub fn Page.spot(s: Page, p: smooth.shell.ui.Place) -> Option<smooth.shell.ui.Spot> {
+    match p {
+        .Chrome(i) => if i < s.out.spots.len() { .Some(s.out.spots[i].clone()) } else { .None }
+        .Body(i) => if !s.body.is_empty() && i < s.body[0].out.spots.len() { .Some(s.body[0].out.spots[i].clone()) } else { .None }
+    }
+}
+/// Where a spot is on the page, scrolling included.
+pub fn Page.place(s: Page, p: smooth.shell.ui.Place) -> Option<smooth.shapes.Rect> {
+    match p {
+        .Chrome(i) => if i < s.out.spots.len() { .Some(s.out.spots[i].r) } else { .None }
+        .Body(i) => if !s.body.is_empty() && i < s.body[0].out.spots.len() { .Some(s.body[0].outside(s.body[0].out.spots[i].r)) } else { .None }
+    }
+}
+/// Whether something in the scrolled part can be seen.
+pub fn Page.in_view(s: Page, r: smooth.shapes.Rect) -> bool {
+    for b in s.body { return r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0 }
+    true
+}
+/// Every place in reading order: what is above the scrolled part, the part itself, the rest.
+pub fn Page.order(s: Page) -> Vec<smooth.shell.ui.Place> {
+    let v: Vec<smooth.shell.ui.Place> = []
+    let edge: f32 = if s.body.is_empty() { 1.0e9 } else { s.body[0].area.y }
+    for i in 0..s.out.spots.len() { if s.out.spots[i].r.y < edge { v.push(.Chrome(i)) } }
+    for b in s.body { for i in 0..b.out.spots.len() { v.push(.Body(i)) } }
+    for i in 0..s.out.spots.len() { if s.out.spots[i].r.y >= edge { v.push(.Chrome(i)) } }
+    v
+}
+/// The place of a field's text on the page and the size of its letters.
+pub fn Page.edit(s: Page, f: smooth.shell.state.Field) -> Option<(smooth.shapes.Rect, f32)> {
+    for e in s.out.edits { if e.field == f { return .Some((e.r, e.size)) } }
+    for b in s.body { for e in b.out.edits { if e.field == f { return .Some((b.outside(e.r), e.size)) } } }
+    .None
+}
+/// The caret on the page, for input methods.
+pub fn Page.caret_at(s: Page) -> Option<smooth.shapes.Rect> {
+    if s.out.caret is .Some(r) { return .Some(r) }
+    for b in s.body { if b.out.caret is .Some(r) { return .Some(b.outside(r)) } }
+    .None
+}
+
+/// Within a list the highlight slides, across the page it does not.
+priv fn near(f: smooth.compose.Frame, r: smooth.shapes.Rect, spring: Option<smooth.motion.Spring>) -> Option<smooth.motion.Spring> {
+    if f.at() is .Some(a) {
+        let (dx, dy) = ((a.cx() - r.cx()).abs(), (a.cy() - r.cy()).abs())
+        if (a.w - r.w).abs() < 1.0 && dx.min(dy) < 1.0 && (dx * dx + dy * dy).sqrt() < r.w.max(r.h) * 1.6 { return spring }
+    }
+    .None
+}
+pub fn Page.point(mut s: Page, cx: Cx, st: smooth.shell.state.State, p: Option<smooth.shell.ui.Place>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let k = cx.scale
+    let (time, spring) = (times(cx.motion.content_in(), 0.6), cx.motion.feedback())
+    let (top, low) = (false, false)
+    if p is .Some(place) && s.spot(place) is .Some(spot) && spot.glow is .Some(q) {
+        let r = px(spot.r, k)
+        if place is .Chrome(_) {
+            if s.hover.is_empty() {
+                let f = smooth.compose.Frame.new(cx.gfx, s.size.w, s.size.h, 0.0, st.pal.glow)?
+                smooth.compose.add_above(s.root.p, f.visual.p, s.chrome.visual().p)?
+                s.hover.push(f)
+            }
+            let on = near(s.hover[0], r, spring)
+            s.hover[0].go(r, q * k, on, time)?
+            top = true
+        } else {
+            let on = near(s.body[0].hover, r, spring)
+            s.body[0].hover.go(r, q * k, on, time)?
+            low = true
+        }
+    }
+    if !top { for f in mut s.hover { f.hide(time)? } }
+    if !low { for b in mut s.body { b.hover.hide(time)? } }
+}
+
+/// The frame that shows where the keyboard is.
+pub fn Page.focus_on(mut s: Page, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, p: Option<smooth.shell.ui.Place>) needs { Stage } fails { smooth.win.Hr } {
+    for f in mut s.focus { f.hide(0)? }
+    for b in mut s.body { for f in mut b.focus { f.hide(0)? } }
+    let k = cx.scale
+    if p is .Some(place) && s.spot(place) is .Some(spot) {
+        let q = (spot.glow ?? 10.0) * k
+        let line = (2.0 * k).round()
+        if place is .Chrome(_) {
+            if s.focus.is_empty() {
+                let f = smooth.compose.Frame.new(cx.gfx, s.size.w, s.size.h, line, st.pal.text)?
+                smooth.compose.add(s.root.p, f.visual.p)?
+                s.focus.push(f)
+            }
+            s.focus[0].go(px(spot.r, k), q, .None, 0)?
+        } else {
+            if s.body[0].focus.is_empty() {
+                let f = smooth.compose.Frame.new(cx.gfx, s.body[0].area.w * k, s.body[0].total * k, line, st.pal.text)?
+                smooth.compose.add(s.body[0].scroller.p, f.visual.p)?
+                s.body[0].focus.push(f)
+            }
+            s.body[0].focus[0].go(px(spot.r, k), q, .None, 0)?
+            s.body[0].show(cx, st, w, spot.r)?
+        }
+    }
+}
+
+/// Bring what is selected in the scrolled part into view.
+pub fn Page.reveal(mut s: Page, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What) needs { Stage } fails { smooth.win.Hr } {
+    for b in mut s.body { if b.out.ring is .Some(r) { b.show(cx, st, w, r.r)? } }
+}
+/// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
+pub fn Page.scroll(mut s: Page, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, by: f32) -> bool needs { Stage } fails { smooth.win.Hr } {
+    for b in mut s.body {
+        if b.limit() > 0.0 {
+            let to = b.scroll + by
+            b.go(cx, st, w, to)?
+            return true
+        }
+    }
+    false
+}
+
+/// The pictures the views asked for since the last time.
+priv fn Page.wanted(mut s: Page, mut into: Vec<str>) {
+    into.append_move(std.mem.replace(mut s.out.wanted, Vec.new()))
+    for b in mut s.body { into.append_move(std.mem.replace(mut b.out.wanted, Vec.new())) }
+}
+priv fn Page.leave(s: Page, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.compose.fade(s.root.p, .None, 0.0, time, 0)?
+    smooth.compose.fade(s.above.p, .None, 0.0, time, 0)?
+}
+pub fn sooner(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => .Some(std.num.min(x, y))
+        (.Some(x), .None) => .Some(x)
+        _ => b
+    }
+}
+priv fn Page.tick(mut s: Page, now: u64) -> Option<u64> needs { smooth.win.Os } {
+    // Touching the compositor without need would wake this thread again, forever.
+    for g in s.gone { if now >= g.at { g.end() } }
+    s.gone.retain { g => now < g.at }
+    let next: Option<u64> = .None
+    for g in s.gone { next = sooner(next, .Some(g.at)) }
+    next
+}
+
+priv struct Old {
+    page: Page
+    at: u64
+}
+pub struct Surface {
+    pub what: smooth.shell.state.What
+    key: str
+    pub glass: smooth.compose.Glass
+    pub page: Page
+    old: Vec<Old> = Vec.new()
+    /// Where it is or is heading, in units of the interface.
+    pub rect: smooth.shapes.Rect
+}
+
+/// `anchor`: the point that stays while the glass grows. `overlay`: size of the window.
+pub fn Surface.new(cx: Cx, st: smooth.shell.state.State, style: smooth.compose.GlassStyle, overlay: (f32, f32), what: smooth.shell.state.What, r: smooth.shapes.Rect, anchor: (f32, f32)) -> Surface needs { Stage } fails { smooth.win.Hr } {
+    let glass = smooth.compose.Glass.new(cx.gfx, overlay.0, overlay.1)?
+    if what is .Menu(_) { glass.over()? }
+    glass.style(style, st.pal)?
+    glass.set_anchor(anchor.0, anchor.1)?
+    glass.move_to(shape(cx, what, r), .None)?
+    let page = Page.new(cx, glass)?
+    page.paint(cx, st, glass, what, r)?
+    Surface { what: what.clone(), key: smooth.shell.views.key(st, what), glass, page, rect: r }
+}
+pub fn Surface.drop(mut s: Surface) needs { smooth.win.Os } {
+    for o in mut s.old { o.page.drop() }
+    s.old.clear()
+    s.page.drop()
+    s.glass.drop()
+}
+priv fn shape(cx: Cx, what: smooth.shell.state.What, r: smooth.shapes.Rect) -> smooth.compose.Shape {
+    smooth.compose.Shape { rect: px(r, cx.scale), radius: smooth.shell.views.radius(what, r.h) * cx.scale }
+}
+/// Show `what` at `r`. Paints only when `dirty` touches what is shown.
+pub fn Surface.update(mut s: Surface, cx: Cx, st: smooth.shell.state.State, what: smooth.shell.state.What, r: smooth.shapes.Rect, dirty: u32, spring: Option<smooth.motion.Spring>) needs { Stage } fails { smooth.win.Hr } {
+    let key = smooth.shell.views.key(st, what)
+    let other = s.what != what
+    let same = s.key == key && (!other || smooth.shell.views.flows(s.what, what))
+    s.what = what.clone()
+    let p = px(r, cx.scale)
+    let sized = p.w != s.page.size.w || p.h != s.page.size.h
+    if !same {
+        s.key = move key
+        let ring: Option<smooth.shapes.Rect> = if s.page.ring.is_empty() { .None } else { s.page.ring[0].at() }
+        let next = Page.new(cx, s.glass)?
+        // The selection frame crosses over from the old page.
+        if ring is .Some(at) {
+            let f = smooth.compose.Frame.new(cx.gfx, p.w, p.h, (2.0 * cx.scale).round(), st.pal.accent)?
+            f.go(at, 12.0 * cx.scale, .None, 0)?
+            smooth.compose.add(next.root.p, f.visual.p)?
+            next.size = p
+            s.glass.pin(next.root.p, p.w, p.h)?
+            s.glass.pin(next.above.p, p.w, p.h)?
+            next.ring.push(f)
+        }
+        next.paint(cx, st, s.glass, what, r)?
+        let (out, into) = (cx.motion.content_out(), cx.motion.content_in())
+        if into != 0 {
+            let (ax, ay) = s.glass.anchor()
+            for v in [next.root.p, next.above.p] {
+                smooth.compose.fade(v, .Some(0.0), 1.0, into, out / 2)?
+                // It opens up together with the glass.
+                smooth.compose.visual(v)?.set_center_point(v3(p.w * ax, p.h * ay))?
+                smooth.compose.zoom(v, .Some(0.95), 1.0, into * 3)?
+            }
+        }
+        let was = std.mem.replace(mut s.page, move next)
+        was.leave(out)?
+        s.old.push(Old { page: move was, at: smooth.win.now() + out })
+    } else if sized || other || (dirty & smooth.shell.views.topics(what)) != 0 {
+        s.page.paint(cx, st, s.glass, what, r)?
+    }
+    s.rect = r
+    s.glass.move_to(shape(cx, what, r), spring)?
+}
+/// Colours or sizes changed: start over, without a transition.
+pub fn Surface.redo(mut s: Surface, cx: Cx, st: smooth.shell.state.State, style: smooth.compose.GlassStyle) needs { Stage } fails { smooth.win.Hr } {
+    s.glass.style(style, st.pal)?
+    for o in mut s.old { o.page.drop() }
+    s.old.clear()
+    let next = Page.new(cx, s.glass)?
+    next.paint(cx, st, s.glass, s.what, s.rect)?
+    let was = std.mem.replace(mut s.page, move next)
+    was.drop()
+}
+/// A point of the overlay as a point of the page, if it is on this glass.
+pub fn Surface.local(s: Surface, x: f32, y: f32) -> Option<(f32, f32)> {
+    if s.rect.contains(x, y) { .Some((x - s.rect.x, y - s.rect.y)) } else { .None }
+}
+/// Collects the pictures the views asked for and did not get.
+pub fn Surface.wanted(mut s: Surface, mut into: Vec<str>) { s.page.wanted(mut into) }
+pub fn Surface.tick(mut s: Surface, now: u64) -> Option<u64> needs { smooth.win.Os } {
+    for o in mut s.old { if now >= o.at { o.page.drop() } }
+    s.old.retain { o => now < o.at }
+    let next = s.glass.tick(now) catch { _ => .None }
+    next = sooner(next, s.page.tick(now))
+    for o in s.old { next = sooner(next, .Some(o.at)) }
+    next
+}

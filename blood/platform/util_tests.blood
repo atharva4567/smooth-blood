@@ -1,0 +1,58 @@
+namespace smooth.platform.util_tests
+
+test "what Windows says about itself" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.platform.util.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let user = smooth.win.HKEY_CURRENT_USER
+            let all = smooth.platform.util.monitors()
+            assert all.len() > 0
+            assert all[0].primary && all[0].w > 0 && all[0].scale >= 1.0 && all[0].name.starts_with(r"\\.\")
+            assert smooth.platform.util.top_windows().len() > 0
+            assert smooth.platform.util.env("USERNAME") is .Some(_)
+            assert smooth.platform.util.env("SMOOTH_NO_SUCH_VARIABLE") is .None
+            assert smooth.platform.util.data_dir().ends_with("/Smooth") || smooth.platform.util.env("SMOOTH_HOME") is .Some(_)
+            let now = smooth.platform.util.now()
+            assert now > 1_700_000_000
+            // No place on Earth is further from UTC.
+            assert (smooth.platform.util.to_local(now) - now).abs() <= 14 * 3600
+            assert smooth.platform.util.is_dir("C:/Windows") && !smooth.platform.util.is_file("C:/Windows")
+            assert smooth.platform.util.is_file("C:/Windows/explorer.exe")
+            assert (smooth.platform.util.process_path(smooth.win.get_current_process_id()) ?? "").ends_with(".exe")
+            assert smooth.platform.util.reg_keys(user, "Software").len() > 0
+            assert !smooth.platform.util.user_name().is_empty()
+            let _ = smooth.platform.util.system_look()
+            let _ = smooth.platform.util.idle_seconds()
+
+            let key = r"Software\Smooth-tests"
+            smooth.platform.util.reg_set_text(user, key, "a", "żółw")?
+            smooth.platform.util.reg_set_u32(user, key, "b", 77)?
+            assert smooth.platform.util.reg_text(user, key, "a") is .Some("żółw")
+            assert smooth.platform.util.reg_u32(user, key, "b") is .Some(77)
+            assert smooth.platform.util.reg_u32(user, key, "a") is .None
+            smooth.platform.util.reg_delete(user, key, "a")
+            assert smooth.platform.util.reg_text(user, key, "a") is .None
+            smooth.platform.util.reg_delete_tree(user, key)
+            assert smooth.platform.util.reg_u32(user, key, "b") is .None
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "names and sums" {
+    assert smooth.platform.util.sha256(std.bytes.of_str("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert smooth.platform.util.file_stem(r"C:\a b\c.d.exe") == "c.d"
+    assert smooth.platform.util.file_stem("x/.hidden") == ".hidden"
+    assert smooth.platform.util.file_stem("plain") == "plain"
+}
+test "errors have words" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            // File not found, in whatever language.
+            assert smooth.platform.util.message(smooth.win.Hr { code: -2147024894 }).len() > 5
+            assert smooth.platform.util.message(smooth.win.Hr { code: -2145844844 }) == "HTTP 404"
+            assert smooth.platform.util.message(smooth.win.Hr { code: -559038737 }) == ""
+        }
+        smooth.win.pool_free(at)
+    } }
+}

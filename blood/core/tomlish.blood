@@ -1,0 +1,320 @@
+/// As much of TOML as a settings file has: tables, texts of all four kinds, numbers, lists.
+/// Values are kept as JSON, which the rest of the program knows how to read.
+namespace smooth.core.tomlish
+
+/// The text is not TOML.
+@derive(Copy, Eq, Show)
+pub struct Slip { pub at: u64 }
+
+pub struct Leaf {
+    pub key: str
+    pub json: str
+}
+pub struct Named {
+    pub key: str
+    pub table: Table
+}
+pub struct Table {
+    pub leaves: Vec<Leaf> = Vec.new()
+    pub tables: Vec<Named> = Vec.new()
+}
+
+pub fn Table.get(t: Table, key: str) -> Option<Table> {
+    let .Some(i) = t.tables.find_index { x => x.key == key } else { return .None }
+    .Some(t.tables[i].table.clone())
+}
+pub fn Table.json(t: Table) -> str {
+    let out = "{"
+    for l in t.leaves {
+        if out.len() > 1 { out.push(",") }
+        out.push("${std.json.encode(l.key)}:${l.json}")
+    }
+    for n in t.tables {
+        if out.len() > 1 { out.push(",") }
+        out.push("${std.json.encode(n.key)}:${n.table.json()}")
+    }
+    out.push("}")
+    out
+}
+
+/// Makes the table at a path if it is not there. False when something else has that name.
+priv fn make(mut t: Table, path: Vec<str>, at: u64) -> bool {
+    if at == path.len() { return true }
+    if t.leaves.find_index({ l => l.key == path[at] }) is .Some(_) { return false }
+    let i = t.tables.find_index({ x => x.key == path[at] }) ?? t.tables.len()
+    if i == t.tables.len() { t.tables.push(Named { key: path[at].clone(), table: Table {} }) }
+    make(mut t.tables[i].table, path, at + 1)
+}
+priv fn put(mut t: Table, path: Vec<str>, at: u64, json: str) -> bool {
+    let known = t.leaves.find_index({ l => l.key == path[at] }) is .Some(_)
+    let i = t.tables.find_index({ x => x.key == path[at] }) ?? t.tables.len()
+    if at + 1 < path.len() {
+        if known { return false }
+        if i == t.tables.len() { t.tables.push(Named { key: path[at].clone(), table: Table {} }) }
+        return put(mut t.tables[i].table, path, at + 1, json)
+    }
+    if known || i < t.tables.len() { return false }
+    t.leaves.push(Leaf { key: path[at].clone(), json: json.clone() })
+    true
+}
+
+priv struct Reader {
+    s: str
+    at: u64 = 0
+}
+/// The next byte, or 0 at the end.
+priv fn Reader.peek(r: Reader) -> u8 { if r.at < r.s.len() { r.s.byte(r.at) } else { 0 } }
+priv fn Reader.ahead(r: Reader, what: str) -> bool { r.at + what.len() <= r.s.len() && r.s.matches_at(r.at, what) }
+priv fn Reader.blanks(mut r: Reader) { while r.peek() == ' ' || r.peek() == '\t' { r.at += 1 } }
+/// Blanks, comments and new lines.
+priv fn Reader.gap(mut r: Reader) {
+    while true {
+        r.blanks()
+        if r.peek() == '#' { while r.at < r.s.len() && r.peek() != '\n' { r.at += 1 } }
+        if r.peek() != '\n' && r.peek() != '\r' { break }
+        r.at += 1
+    }
+}
+/// Nothing but a comment may follow on the same line.
+priv fn Reader.line_end(mut r: Reader) fails { Slip } {
+    r.blanks()
+    if r.peek() == '#' { while r.at < r.s.len() && r.peek() != '\n' { r.at += 1 } }
+    if r.at < r.s.len() && r.peek() != '\n' && r.peek() != '\r' { fail Slip { at: r.at } }
+}
+priv fn Reader.expect(mut r: Reader, b: u8) fails { Slip } {
+    if r.peek() != b || r.at >= r.s.len() { fail Slip { at: r.at } }
+    r.at += 1
+}
+
+priv fn bare(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '_' }
+
+priv fn Reader.path(mut r: Reader) -> Vec<str> fails { Slip } {
+    let out: Vec<str> = []
+    while true {
+        r.blanks()
+        if r.peek() == '"' || r.peek() == '\'' {
+            if r.ahead("\"\"\"") || r.ahead("'''") { fail Slip { at: r.at } }
+            out.push(r.text()?)
+        } else {
+            let from = r.at
+            r.at = r.s.skip_bytes(from, bare)
+            if r.at == from { fail Slip { at: r.at } }
+            out.push(r.s[from..r.at].clone())
+        }
+        r.blanks()
+        if r.peek() != '.' { break }
+        r.at += 1
+    }
+    out
+}
+
+/// `"…"`, `'…'`, and both of them three times.
+priv fn Reader.text(mut r: Reader) -> str fails { Slip } {
+    let q = r.peek()
+    let long = r.ahead("\"\"\"") || r.ahead("'''")
+    let mark = if q == '"' { if long { "\"\"\"" } else { "\"" } } else if long { "'''" } else { "'" }
+    r.at += mark.len()
+    // The new line right after the opening does not count.
+    if long && r.ahead("\r\n") { r.at += 2 } else if long && r.peek() == '\n' { r.at += 1 }
+    let out = ""
+    let from = r.at
+    while true {
+        if r.at >= r.s.len() { fail Slip { at: r.at } }
+        if r.ahead(mark) { break }
+        let b = r.peek()
+        if b == '\n' && !long { fail Slip { at: r.at } }
+        if b == '\\' && q == '"' {
+            out.push(r.s[from..r.at])
+            r.escape(mut out, long)?
+            from = r.at
+        } else {
+            r.at += 1
+        }
+    }
+    out.push(r.s[from..r.at])
+    r.at += mark.len()
+    // Up to two more may stand right before the end of a long one.
+    while long && r.at < r.s.len() && r.peek() == q {
+        out.push_byte(q)
+        r.at += 1
+    }
+    out
+}
+priv fn Reader.escape(mut r: Reader, mut out: str, long: bool) fails { Slip } {
+    r.at += 1
+    let c = r.peek()
+    r.at += 1
+    match c {
+        'n' => out.push("\n"),
+        't' => out.push("\t"),
+        'r' => out.push("\r"),
+        'b' => out.push("\u{8}"),
+        'f' => out.push("\u{c}"),
+        'e' => out.push("\u{1b}"),
+        '"' => out.push("\""),
+        '\\' => out.push("\\"),
+        'u' | 'U' => {
+            let n: u64 = if c == 'u' { 4 } else { 8 }
+            let hex = ""
+            if r.s.get_view(r.at, r.at + n) is .Some(h) { hex = h.to_owned() }
+            let code = std.num.parse_u64_radix(hex, 16) catch { _ => fail Slip { at: r.at } }
+            if code > 0x10ffff || (code >= 0xd800 && code < 0xe000) { fail Slip { at: r.at } }
+            out.push_scalar(code.to_u32())
+            r.at += n
+        },
+        ' ' | '\n' | '\r' | '\t' => {
+            // A line that goes on: everything up to the next word is left out.
+            if !long { fail Slip { at: r.at } }
+            r.at = r.s.skip_bytes(r.at, std.text.is_ascii_space)
+        },
+        _ => fail Slip { at: r.at },
+    }
+}
+
+/// Any value, as JSON. Lists and inline tables can hold others, but not without end.
+priv fn Reader.value(mut r: Reader, depth: u64) -> str fails { Slip } {
+    if depth > 32 { fail Slip { at: r.at } }
+    let b = r.peek()
+    if b == '"' || b == '\'' { return std.json.encode(r.text()?) }
+    if b == '[' {
+        r.at += 1
+        let out = "["
+        while true {
+            r.gap()
+            if r.peek() == ']' { break }
+            if out.len() > 1 { out.push(",") }
+            out.push(r.value(depth + 1)?)
+            r.gap()
+            if r.peek() == ',' { r.at += 1 } else if r.peek() != ']' { fail Slip { at: r.at } }
+        }
+        r.at += 1
+        out.push("]")
+        return out
+    }
+    if b == '{' {
+        r.at += 1
+        let t = Table {}
+        while true {
+            r.gap()
+            if r.peek() == '}' { break }
+            r.pair(mut t, [], depth + 1)?
+            r.gap()
+            if r.peek() == ',' { r.at += 1 } else if r.peek() != '}' { fail Slip { at: r.at } }
+        }
+        r.at += 1
+        return t.json()
+    }
+    let from = r.at
+    r.at = r.s.skip_bytes(from, { c => bare(c) || c == '+' || c == '.' || c == ':' })
+    let word = r.s[from..r.at].clone()
+    if word == "true" || word == "false" { return word }
+    number(word) ?? (fail Slip { at: from })
+}
+
+priv fn number(word: str) -> Option<str> {
+    let plain = word.replace("_", "")
+    let w = plain.strip_prefix("+") catch { _ => plain.clone() }
+    for base in [("0x", 16u8), ("0o", 8u8), ("0b", 2u8)] {
+        if w.starts_with(base.0) {
+            let n = std.num.parse_u64_radix(w[2..], base.1) catch { _ => return .None }
+            return .Some("$n")
+        }
+    }
+    // There are no such numbers in JSON, so nothing that wants a number takes them.
+    if w.ends_with("inf") || w.ends_with("nan") { return .Some("null") }
+    if w.is_empty() || !(std.text.is_ascii_digit(w.byte(0)) || w.byte(0) == '-') { return .None }
+    let whole: Option<i64> = try std.num.parse_i64(w)
+    if whole is .Some(n) { return .Some("$n") }
+    // A day or a time.
+    if std.text.is_ascii_digit(w.byte(0)) && (w.contains(":") || w.count("-") == 2) { return .Some(std.json.encode(w)) }
+    let x = std.num.parse_f64(w) catch { _ => return .None }
+    .Some(std.json.Value.from_f64(x).encode())
+}
+
+/// `key = value`, put into the table at `under`.
+priv fn Reader.pair(mut r: Reader, mut t: Table, under: Vec<str>, depth: u64) fails { Slip } {
+    let start = r.at
+    let path = under.clone()
+    path.append_cloned(r.path()?)
+    r.expect('=')?
+    r.blanks()
+    if r.peek() == '{' {
+        // Kept as a table, so that it does not matter how it was written.
+        r.at += 1
+        if !make(mut t, path, 0) { fail Slip { at: start } }
+        while true {
+            r.gap()
+            if r.peek() == '}' { break }
+            if depth > 32 { fail Slip { at: r.at } }
+            r.pair(mut t, path, depth + 1)?
+            r.gap()
+            if r.peek() == ',' { r.at += 1 } else if r.peek() != '}' { fail Slip { at: r.at } }
+        }
+        r.at += 1
+        return
+    }
+    let json = r.value(depth)?
+    if !put(mut t, path, 0, json) { fail Slip { at: start } }
+}
+
+pub fn parse(text: str) -> Table fails { Slip } {
+    let r = Reader { s: text.clone() }
+    let out = Table {}
+    // What stands in a list of tables; no setting is one.
+    let other = Table {}
+    let under: Vec<str> = []
+    let listed = false
+    while true {
+        r.gap()
+        if r.at >= r.s.len() { break }
+        if r.peek() == '[' {
+            let start = r.at
+            listed = r.ahead("[[")
+            r.at += if listed { 2 } else { 1 }
+            under = r.path()?
+            r.expect(']')?
+            if listed {
+                r.expect(']')?
+                other = Table {}
+                under = []
+            } else if !make(mut out, under, 0) {
+                fail Slip { at: start }
+            }
+        } else if listed {
+            r.pair(mut other, under, 0)?
+        } else {
+            r.pair(mut out, under, 0)?
+        }
+        r.line_end()?
+    }
+    out
+}
+
+/// A name the way it stands in front of `=`.
+pub fn key(name: str) -> str {
+    if !name.is_empty() && name.skip_bytes(0, bare) == name.len() { name.clone() } else { std.json.encode(name) }
+}
+
+/// An object as TOML. What is null or empty is left out, and tables follow after the plain values.
+pub fn write(v: std.json.Value) -> str {
+    let out = ""
+    table(v, "", mut out)
+    out
+}
+priv fn table(v: std.json.Value, name: str, mut out: str) {
+    let .Object { keys, values } = v else { return }
+    if !name.is_empty() {
+        if !out.is_empty() { out.push("\n") }
+        out.push("[$name]\n")
+    }
+    for i in 0..keys.len() {
+        if values[i].is_null() || values[i].is_object() { continue }
+        // JSON writes texts, numbers and lists the way TOML does.
+        out.push("${key(keys[i])} = ${values[i].encode()}\n")
+    }
+    for i in 0..keys.len() {
+        if !values[i].is_object() || values[i].len() == 0 { continue }
+        let own = key(keys[i])
+        table(values[i], if name.is_empty() { own.clone() } else { "$name.$own" }, mut out)
+    }
+}

@@ -1,0 +1,83 @@
+namespace smooth.platform.agents_tests
+
+test "a folder without T3 Code" {
+    provide { std.Unsafe, std.sys.SystemFs } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            assert smooth.platform.agents.root() is .Some(_)
+            let dir = "out/tests/t3"
+            std.sys.Fs.make_dir_all("$dir/userdata")?
+            assert smooth.platform.agents.stamp(dir) is .None
+            assert smooth.platform.agents.read(dir) is .None
+            assert smooth.platform.agents.link(dir, "a b") is .None
+            std.sys.Fs.write("$dir/userdata/environment-id", std.bytes.of_str("one/two\n"))?
+            assert smooth.platform.agents.link(dir, "a b") is .Some("t3code://threads/one%2Ftwo/a%20b")
+            // Not a database, but something to watch.
+            std.sys.Fs.write("$dir/userdata/statev2.sqlite", std.bytes.of_str("12345"))?
+            assert smooth.platform.agents.stamp(dir) is .Some((5, _))
+            assert smooth.platform.agents.read(dir) is .None
+            std.sys.Fs.write("$dir/userdata/statev2.sqlite-wal", std.bytes.of_str("123"))?
+            assert smooth.platform.agents.stamp(dir) is .Some((3, _))
+            std.sys.Fs.remove_tree(dir)?
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+priv const TABLES: [str; 6] = [
+    "CREATE TABLE projection_projects (project_id, title)",
+    "CREATE TABLE orchestration_v2_projection_threads (thread_id, title, project_id, payload_json, active_provider_thread_id, updated_at, archived_at, deleted_at)",
+    "CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, status, ordinal)",
+    "CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id, kind, status, created_at)",
+    "CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id, payload_json)",
+    "INSERT INTO projection_projects VALUES ('p', 'Smooth')",
+]
+priv const NOW: str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+
+/// The program itself only ever reads.
+priv fn run(db: u64, sql: str) needs { smooth.win.Os } {
+    let st: u64 = 0
+    let at = smooth.win.scratch(sql.len() + 1)
+    smooth.win.put_bytes(at, std.bytes.of_str(sql))
+    assert smooth.win.sqlite3_prepare_v2(db, at, -1, mut st, 0) == 0
+    assert smooth.win.sqlite3_step(st) == 101
+    let _ = smooth.win.sqlite3_finalize(st)
+}
+
+test "threads out of a made-up database" {
+    provide { std.Unsafe, std.sys.SystemFs } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let dir = "out/tests/t3-full"
+            std.sys.Fs.remove_tree(dir) catch { _ => () }
+            std.sys.Fs.make_dir_all("$dir/userdata")?
+            let name = "$dir/userdata/statev2.sqlite"
+            let path = smooth.win.scratch(name.len() + 1)
+            smooth.win.put_bytes(path, std.bytes.of_str(name))
+            let db: u64 = 0
+            // To read, write and create.
+            assert smooth.win.sqlite3_open_v2(path, mut db, 6, 0) == 0
+            for t in TABLES { run(db, t) }
+            let threads = "INSERT INTO orchestration_v2_projection_threads VALUES"
+            run(db, "$threads ('t', 'Zażółć', 'p', '{}', 'x', $NOW, NULL, NULL)")
+            run(db, "$threads ('h', 'Help', 'p', '{\"lineage\":{\"relationshipToParent\":\"subagent\",\"parentThreadId\":\"t\"}}', NULL, $NOW, NULL, NULL)")
+            run(db, "$threads ('old', 'Old', 'p', '{}', NULL, '2020-01-01T00:00:00.000Z', NULL, NULL)")
+            run(db, "$threads ('gone', 'Gone', 'p', '{}', NULL, $NOW, $NOW, NULL)")
+            let runs = "INSERT INTO orchestration_v2_projection_runs VALUES"
+            run(db, "$runs ('r1', 't', 'failed', 1)")
+            run(db, "$runs ('r2', 't', 'completed', 2)")
+            run(db, "$runs ('r3', 't', 'queued', 3)")
+            run(db, "INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('h', 'user_input', 'pending', 1)")
+            run(db, "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('x', '{\"pendingBackgroundTasks\":[{\"kind\":\"command\"}]}')")
+            assert smooth.win.sqlite3_close(db) == 0
+
+            let .Some(rows) = smooth.platform.agents.read(dir) else { fail smooth.win.Hr { code: -1 } }
+            rows.sort_by { (a: smooth.core.agents.Row, b: smooth.core.agents.Row) -> Ordering => b.id.cmp(a.id) }
+            assert rows.len() == 2
+            assert rows[0] == smooth.core.agents.Row { id: "t", title: "Zażółć", project: "Smooth", run: "r2", status: "completed", queued: true, background: "[{\"kind\":\"command\"}]" }
+            assert rows[1] == smooth.core.agents.Row { id: "h", title: "Help", project: "Smooth", parent: "t", request: "user_input" }
+            std.sys.Fs.remove_tree(dir)?
+        }
+        smooth.win.pool_free(at)
+    } }
+}

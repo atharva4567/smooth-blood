@@ -1,0 +1,110 @@
+namespace smooth.platform.audio
+
+test "a tone lights up its band" {
+    let tones: Vec<(f32, u64)> = [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)]
+    for (hz, band) in tones {
+        let ring: Vec<f32> = []
+        for i in 0..N { ring.push((std.f32.TAU * hz * i.to_f32() / 48000.0).sin() * 0.5) }
+        let b = bands(ring, 0, 48000.0)
+        let top: u64 = 0
+        for i in 0..BANDS { if b[i] > b[top] { top = i } }
+        assert top == band
+    }
+    let silence: Vec<f32> = std.Vec.filled(N, 0.0)
+    for v in bands(silence, 0, 48000.0) { assert v == 0.0 }
+}
+
+test "commands that pile up" {
+    assert merge(.Refresh, .Volume(0.5)) is .Some(.Volume(_))
+    assert merge(.Volume(0.2), .Refresh) is .Some(.Volume(_))
+    let .Some(.Volume(x)) = merge(.Volume(0.2), .Volume(0.7)) else { assert false; return }
+    assert x == 0.7
+    let .Some(.Step(n)) = merge(.Step(2), .Step(-5)) else { assert false; return }
+    assert n == -3
+    assert merge(.Session("a", 0.1), .Session("a", 0.2)) is .Some(_)
+    assert merge(.Session("a", 0.1), .Session("b", 0.2)) is .None
+    assert merge(.ToggleMute, .ToggleMute) is .None
+    assert merge(.Volume(0.2), .ToggleMute) is .None
+}
+
+test "what plays comes first" {
+    let all: Vec<Session> = [
+        Session { exe: "", volume: 1.0, muted: false, playing: true },
+        Session { exe: "C:/b.exe", volume: 1.0, muted: false, playing: false },
+        Session { exe: "C:/A.exe", volume: 1.0, muted: false, playing: false },
+        Session { exe: "C:/z.exe", volume: 1.0, muted: false, playing: true },
+    ]
+    sort(mut all)
+    assert all[0].exe == "C:/z.exe" && all[1].exe == "C:/A.exe" && all[2].exe == "C:/b.exe" && all[3].exe == ""
+}
+
+extern service Probe {
+    @indirect fn changed(fp: u64, this: u64, flow: i32, role: i32, id: u64) -> i32;
+    @indirect fn heard(fp: u64, this: u64, data: u64) -> i32;
+}
+test "Windows tells the worker through our object" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls, Probe } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let q = smooth.win.Queue.new()
+            let ours = listener(q)
+            let volume = smooth.win.query(ours, smooth.win.IID_IAudioEndpointVolumeCallback)?
+            let devices = smooth.win.query(ours, smooth.win.IID_IMMNotificationClient)?
+            assert Probe.heard(smooth.win.slot(volume, 3), volume, 0) == 0
+            assert q.next() is .Some((1, "\"Refresh\""))
+            // The default output changed, then one was added.
+            assert Probe.changed(smooth.win.slot(devices, 6), devices, 0, 1, 0) == 0
+            assert q.next() is .Some((1, _))
+            assert Probe.heard(smooth.win.slot(devices, 4), devices, 0) == 0
+            assert q.next() is .None
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "the sound of this computer, untouched" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            // The undocumented part is there, with the interface we expect.
+            assert (try policy()) is .Ok(_)
+            let e = enumerator()?
+            // Without an output, on a server for instance, there is nothing more to see.
+            if (try e.get_default_audio_endpoint(smooth.win.eRender, smooth.win.eMultimedia)) is .Ok(_) {
+                let main = smooth.win.main_queue()
+                let tx = start()
+                let .Some((kind, text)) = main.wait(10000) else { assert false; return }
+                assert kind == SOUND
+                let now: Sound = std.json.decode(text)?
+                assert now.volume >= 0.0 && now.volume <= 1.0
+                assert !now.device.is_empty() && now.sessions.is_empty()
+                let known = now.devices.any { d => d.id == now.device && !d.name.is_empty() }
+                assert known
+                // The list of programs always has the sounds of the system once somebody looks.
+                tx.send(.Watch(true))
+                if main.wait(5000) is .Some((_, text)) {
+                    let more: Sound = std.json.decode(text)?
+                    assert more.sessions.len() > 0
+                    assert more.volume == now.volume && more.muted == now.muted
+                }
+                tx.end()
+
+                while main.next() is .Some(_) {}
+                listen()
+                let heard: u64 = 0
+                for _ in 0u64..3 {
+                    let .Some((kind, text)) = main.wait(5000) else { break }
+                    if kind != LEVELS { continue }
+                    let l: Vec<f32> = std.json.decode(text)?
+                    assert l.len() == BANDS
+                    for v in l { assert v >= 0.0 && v <= 1.0 }
+                    heard += 1
+                }
+                assert heard > 0
+                stop_listening()
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

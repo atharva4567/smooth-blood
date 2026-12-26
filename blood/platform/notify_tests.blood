@@ -1,0 +1,55 @@
+namespace smooth.platform.notify_tests
+
+priv fn note(id: u32, at: i64) -> smooth.platform.notify.Note { smooth.platform.notify.Note { id, at, title: "n$id" } }
+
+test "only what came later is news" {
+    let s = smooth.platform.notify.Seen {}
+    let first: Vec<smooth.platform.notify.Note> = [note(1, 10), note(2, 20)]
+    assert !s.same([])
+    assert s.unknown(first) == [1, 2]
+    let xml: Vec<(u32, str)> = [(2, "<image placement='appLogoOverride' src='C:\\a.png' hint-crop='circle'/>")]
+    let .Some(.All { notes, fresh }) = s.next(move first, xml) else { fail smooth.win.Hr { code: -1 } }
+    // The newest first, and nothing of it is new.
+    assert notes.len() == 2 && notes[0].id == 2 && fresh.is_empty()
+    assert notes[0].face is .Some(f) && f.path == r"C:\a.png" && f.round
+    assert notes[1].face is .None
+    assert s.same([1, 2]) && !s.same([1]) && !s.same([1, 3])
+
+    // One came, one went; the old one keeps its face without being looked up again.
+    let second: Vec<smooth.platform.notify.Note> = [note(2, 20), note(3, 15)]
+    assert s.unknown(second) == [3]
+    let .Some(.All { notes, fresh }) = s.next(move second, []) else { fail smooth.win.Hr { code: -1 } }
+    assert notes[0].id == 2 && notes[0].face is .Some(_) && notes[1].id == 3
+    assert fresh == [3]
+    // The same again is nothing to tell.
+    let again: Vec<smooth.platform.notify.Note> = [note(3, 15), note(2, 20)]
+    assert s.next(move again, []) is .None
+    let .Some(.All { notes, fresh }) = s.next([], []) else { fail smooth.win.Hr { code: -1 } }
+    assert notes.is_empty() && fresh.is_empty() && s.same([])
+}
+test "events go through a message unchanged" {
+    let e: smooth.platform.notify.Event = .All { notes: [smooth.platform.notify.Note { id: 7, title: "Żółw\n\"x\"", at: -5, face: .Some(smooth.core.toast.Face { path: r"C:\a", round: true }) }], fresh: [7] }
+    let back: smooth.platform.notify.Event = std.json.decode(std.json.encode(e))?
+    assert back == e
+    let denied: smooth.platform.notify.Event = std.json.decode(std.json.encode(smooth.platform.notify.Event.Denied))?
+    assert denied is .Denied
+}
+/// Never asks for the right to read them: that could put a question on the screen.
+test "one look, if Windows lets us" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let _ = smooth.win.co_initialize_ex_raw(0, smooth.win.COINIT_MULTITHREADED.to_u32())
+            if (try smooth.platform.notify.listener()) is .Ok(l) && smooth.platform.notify.allowed(l) {
+                let s = smooth.platform.notify.Seen {}
+                let e = smooth.platform.notify.look(l, mut s)?
+                let few = e is .None
+                if e is .Some(.All { notes, fresh }) {
+                    few = notes.len() < 1000 && fresh.is_empty() && notes.all({ n => n.at > 1_000_000_000 })
+                }
+                assert few
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

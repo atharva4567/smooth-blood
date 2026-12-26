@@ -1,0 +1,108 @@
+/// The desktop picture: which it is, what it looks like, and changing it.
+namespace smooth.platform.wallpaper
+
+priv fn desktop() -> smooth.win.IDesktopWallpaper needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IDesktopWallpaper { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.DesktopWallpaper, 0, smooth.win.CLSCTX_ALL, smooth.win.IID_IDesktopWallpaper)?) }
+}
+
+/// The picture shown at a point of the desktop, or a plain colour if there is none.
+@derive(Eq, Show, std.Json)
+pub enum Picture {
+    File(str)
+    Colour(u8, u8, u8)
+}
+priv const DARK: Picture = .Colour(20, 22, 30)
+
+pub fn current(x: i32, y: i32) -> Picture needs { smooth.win.Os } { shown(x, y) catch { _ => DARK } }
+priv fn shown(x: i32, y: i32) -> Picture needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let d = desktop()?
+    let path = ""
+    for i in 0..d.get_monitor_device_path_count()? {
+        let m = smooth.win.wide(smooth.platform.util.take(d.get_monitor_device_path_at(i)?))
+        // A screen that is not connected has a path, but no place.
+        let r = d.get_monitor_rect(.Some(m)) catch { _ => smooth.win.RECT {} }
+        if x >= r.left && x < r.right && y >= r.top && y < r.bottom {
+            path = smooth.platform.util.take(d.get_wallpaper(.Some(m)) catch { _ => 0 })
+            break
+        }
+    }
+    if path.is_empty() { path = smooth.platform.util.take(d.get_wallpaper(.None) catch { _ => 0 }) }
+    if smooth.platform.util.is_file(path) { return .File(path) }
+    // Live wallpapers leave a copy of a frame here, and so does Windows itself.
+    if !path.is_empty() && smooth.platform.util.env("APPDATA") is .Some(a) {
+        let p = "$a\\Microsoft\\Windows\\Themes\\TranscodedWallpaper"
+        if smooth.platform.util.is_file(p) { return .File(p) }
+    }
+    let c = d.get_background_color()?
+    .Colour((c & 0xff).to_u8(), (c >> 8 & 0xff).to_u8(), (c >> 16 & 0xff).to_u8())
+}
+
+/// The desktop at `w`×`h`, cropped the way Windows fills the screen.
+pub fn pixels(p: Picture, w: u32, h: u32) -> smooth.platform.image.Pixels needs { smooth.win.Os } {
+    match p {
+        .Colour(r, g, b) => plain(w, h, r, g, b),
+        .File(f) => match try smooth.platform.image.load(f, std.num.max(w, h) * 2) {
+            .Ok(i) => crop(i, w, h),
+            .Err(_) => plain(w, h, 20, 22, 30),
+        },
+    }
+}
+priv fn plain(w: u32, h: u32, r: u8, g: u8, b: u8) -> smooth.platform.image.Pixels {
+    let bgra: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for _ in 0..w.to_u64() * h.to_u64() {
+        bgra.push(b)
+        bgra.push(g)
+        bgra.push(r)
+        bgra.push(255)
+    }
+    smooth.platform.image.Pixels { w, h, bgra }
+}
+pub fn crop(i: smooth.platform.image.Pixels, w: u32, h: u32) -> smooth.platform.image.Pixels {
+    let k = (w.to_f32() / i.w.to_f32()).max(h.to_f32() / i.h.to_f32())
+    let (sw, sh) = ((w.to_f32() / k).to_u32(), (h.to_f32() / k).to_u32())
+    let x = (i.w - std.num.min(sw, i.w)) / 2
+    let y = (i.h - std.num.min(sh, i.h)) / 2
+    let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for r in 0..h {
+        let sy = std.num.min(y + (r.to_f32() / k).to_u32(), i.h - 1).to_u64()
+        for c in 0..w {
+            let sx = std.num.min(x + (c.to_f32() / k).to_u32(), i.w - 1).to_u64()
+            let at = (sy * i.w.to_u64() + sx) * 4
+            for n in at..at + 4 { out.push(i.bgra[n]) }
+        }
+    }
+    smooth.platform.image.Pixels { w, h, bgra: out }
+}
+
+pub fn set(path: str) -> bool needs { smooth.win.Os } {
+    let d = desktop() catch { _ => return false }
+    (try d.set_wallpaper(.None, .Some(smooth.win.wide(smooth.platform.util.backward(path))))) is .Ok(_)
+}
+
+priv const ENDINGS: [str; 6] = [".jpg", ".jpeg", ".png", ".bmp", ".webp", ".jxl"]
+
+/// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
+pub fn choices(max: u64) -> Vec<str> needs { smooth.win.Os, std.sys.Fs } {
+    let dirs: Vec<str> = []
+    if current(0, 0) is .File(f) {
+        let dir = std.path.parent(smooth.platform.util.forward(f)) catch { _ => "" }
+        if !dir.is_empty() && !dir.ends_with("/Themes") { dirs.push(dir) }
+    }
+    if smooth.platform.util.env("USERPROFILE") is .Some(h) { dirs.push("${smooth.platform.util.forward(h)}/Pictures/Wallpapers") }
+    if smooth.platform.util.env("WINDIR") is .Some(w) {
+        let web = "${smooth.platform.util.forward(w)}/Web/Wallpaper"
+        for d in std.sys.Fs.list(web) ?? [] { dirs.push("$web/${d.name}") }
+    }
+    let out: Vec<str> = []
+    for d in dirs {
+        let v: Vec<str> = []
+        for f in std.sys.Fs.list(d) ?? [] {
+            let low = f.name.lower()
+            if ENDINGS.any({ e => low.ends_with(e) }) { v.push(smooth.platform.util.backward("$d/${f.name}")) }
+        }
+        v.sort()
+        for p in move v { if !out.contains(p) { out.push(p) } }
+    }
+    out.truncate(max)
+    out
+}

@@ -1,0 +1,39 @@
+namespace smooth.core.ics
+
+priv fn day(y: i64, m: u8, d: u8) -> smooth.core.date.Date { smooth.core.date.Date.new(y, m, d) }
+/// When something happens, with its name in front.
+priv fn list(body: str, from: smooth.core.date.Date, days: i64) -> Vec<str> {
+    let t = "BEGIN:VCALENDAR\r\n${body.replace("\n", "\r\n")}\r\nEND:VCALENDAR"
+    let out: Vec<str> = []
+    for e in events(t, from, from.add(days), { u => u + 3600 }) {
+        out.push("${e.title} ${smooth.core.date.Date.of(e.start).key()} ${smooth.core.date.clock(smooth.core.date.minutes(e.start), true)}")
+    }
+    out
+}
+priv fn one(rule: str, start: str, from: smooth.core.date.Date, days: i64) -> Vec<str> {
+    list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:$start\nRRULE:$rule\nEND:VEVENT", from, days)
+}
+
+test "single, folded and UTC" {
+    let r = list("BEGIN:VEVENT\nSUMMARY:Design\\, rev\n iew\nDTSTART:20261224T130000Z\nDTEND:20261224T140000Z\nBEGIN:VALARM\nSUMMARY:no\nEND:VALARM\nEND:VEVENT", day(2026, 12, 24), 1)
+    assert r == ["Design, review 2026-12-24 14:00"]
+}
+
+test "weekly with exceptions and moves" {
+    let r = list("BEGIN:VEVENT\nUID:a\nSUMMARY:Standup\nDTSTART;TZID=Europe/Warsaw:20261130T093000\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\nEXDATE;TZID=Europe/Warsaw:20261225T093000\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261223T093000\nSUMMARY:Standup late\nDTSTART:20261223T110000\nEND:VEVENT", day(2026, 12, 21), 7)
+    assert r == ["Standup 2026-12-21 9:30", "Standup late 2026-12-23 11:00"]
+}
+
+test "rules" {
+    assert one("FREQ=DAILY;COUNT=3", "20261224T100000", day(2026, 12, 20), 30).len() == 3
+    assert one("FREQ=DAILY;INTERVAL=2;UNTIL=20261230", "20261224T100000", day(2026, 12, 20), 30).len() == 4
+    assert one("FREQ=MONTHLY;BYDAY=-1FR", "20261127T100000", day(2026, 12, 1), 31) == ["x 2026-12-25 10:00"]
+    assert one("FREQ=MONTHLY;BYDAY=2TU", "20261110T100000", day(2026, 12, 1), 31) == ["x 2026-12-08 10:00"]
+    assert one("FREQ=MONTHLY", "20260131T100000", day(2026, 3, 1), 31) == ["x 2026-03-31 10:00"]
+    assert one("FREQ=YEARLY", "19900315", day(2027, 3, 1), 31) == ["x 2027-03-15 0:00"]
+    assert one("FREQ=SECONDLY", "20261224T100000", day(2026, 12, 24), 1).len() == 1
+}
+
+test "garbage is harmless" {
+    assert events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", day(2026, 1, 1), day(2026, 2, 1), { x => x }).is_empty()
+}

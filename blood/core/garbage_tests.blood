@@ -1,0 +1,172 @@
+/// Every parser gets damaged versions of what it expects. None may trap or run for long: what
+/// they read comes from the network, from other programs and from people.
+namespace smooth.core.garbage
+
+const ROUNDS: u64 = 4000
+const NOW: i64 = 1_782_290_000
+
+/// Small and repeatable (xorshift).
+priv struct Dice { n: u64 }
+@overflow(wrap)
+priv fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
+    d.n = d.n ^ (d.n << 13)
+    d.n = d.n ^ (d.n >> 7)
+    d.n = d.n ^ (d.n << 17)
+    d.n % (if sides == 0 { 1 } else { sides })
+}
+
+const BITS: [str; 22] = ["€", "ż", "😀", "\u{0}", "\u{301}", "-", "9999999999999999999", "\"", ":", ";", "=", ",", "\n", "", " ", "0", "{", "[", "(", "^", "e", "."]
+
+priv fn damage(seed: str, mut d: Dice) -> str {
+    let c: Vec<std.text.Char> = []
+    for x in seed.chars() { c.push(x) }
+    for _ in 0..1 + d.roll(4) {
+        let at = d.roll(c.len() + 1)
+        let head = c.slice(0, at)
+        let kind = d.roll(4)
+        if kind == 0 {
+            c = head
+        } else if kind == 1 && at < c.len() {
+            head.append_copy(c.slice(at + 1, c.len()))
+            c = head
+        } else if kind == 2 && at < c.len() {
+            let to = std.num.min(at + d.roll(12), c.len())
+            head.append_copy(c.slice(at, to))
+            head.append_copy(c.slice(at, c.len()))
+            c = head
+        } else {
+            for x in BITS[d.roll(BITS.len)].chars() { head.push(x) }
+            head.append_copy(c.slice(at, c.len()))
+            c = head
+        }
+    }
+    let out = ""
+    for x in c { out.push_scalar(x) }
+    out
+}
+
+priv fn feed(seeds: Vec<str>, f: str -> ()) {
+    let d = Dice { n: 0x9E37_79B9_7F4A_7C15 }
+    for s in seeds {
+        f(s)
+        for _ in 0..ROUNDS { f(damage(s, mut d)) }
+    }
+}
+priv fn day(y: i64, m: u8, d: u8) -> smooth.core.date.Date { smooth.core.date.Date.new(y, m, d) }
+
+test "calendars" {
+    feed([
+        "BEGIN:VEVENT\nUID:a\nSUMMARY:Stand\\, up\nDTSTART;TZID=Europe/Warsaw:20261130T093000\nDTEND:20261130T100000Z\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,-1FR;UNTIL=20270101\nEXDATE:20261225T093000\nEND:VEVENT",
+        "BEGIN:VEVENT\nSUMMARY:x\nDTSTART;VALUE=DATE:19900315\nDURATION:P1DT2H\nRRULE:FREQ=MONTHLY;COUNT=400;BYDAY=2TU\nRECURRENCE-ID:20261223T093000\nEND:VEVENT",
+        "BEGIN:VEVENT\nDTSTART:20260101\nRRULE:FREQ=DAILY\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20240229\nRRULE:FREQ=YEARLY\nEND:VEVENT",
+    ]) { t =>
+        let v = smooth.core.ics.events(t, day(2026, 12, 1), day(2027, 2, 1), { x => x + 3600 })
+        assert v.len() < 1000
+    }
+}
+
+test "towns and weather" {
+    feed([r#"{"results":[{"name":"London","latitude":51.5,"longitude":-0.1,"country":"UK","admin1":"England"}]}"#]) { t => assert smooth.core.feeds.towns(t).len() < 10 }
+    feed([r#"{"current":{"time":"2026-12-24T00:15","temperature_2m":1.5,"apparent_temperature":-2,"relative_humidity_2m":80,"wind_speed_10m":12,"weather_code":3,"is_day":1},"hourly":{"time":["2026-12-24T00:00"],"temperature_2m":[1],"weather_code":[61],"precipitation_probability":[40]},"daily":{"time":["2026-12-24"],"temperature_2m_min":[0],"temperature_2m_max":[4],"weather_code":[0]}}"#]) { t =>
+        if smooth.core.feeds.weather(t) is .Some(w) { assert w.hours.len() <= 24 }
+    }
+}
+
+test "contributions and Steam" {
+    feed([r#"<td data-date="2026-12-24" id="c-1" data-level="2"></td><tool-tip for="c-1">13 contributions on December 24th.</tool-tip>"#]) { t => assert smooth.core.feeds.contributions(t).len() < 10 }
+    feed(["\"libraryfolders\"\n{\n \"0\"\n {\n  \"path\"\t\t\"C:\\\\Games\"\n }\n}"]) { t => assert smooth.core.feeds.vdf(t, "path").len() < 100 }
+}
+
+test "releases" {
+    feed([r###"{"tag_name":"v0.3.0","html_url":"https://github.com/atharva4567/smooth-blood/releases/tag/v0.3.0","body":"Hi\n## New\n- **a** [b](c) `d`\n  e","assets":[{"name":"smooth.exe","size":3000000,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","url":"https://api.github.com/repos/atharva4567/smooth-blood/releases/assets/1","browser_download_url":"https://github.com/atharva4567/smooth-blood/releases/download/v0.3.0/smooth.exe"}]}"###]) { t =>
+        if smooth.core.release.read(t) is .Some(r) { assert r.sum.len() == 64 }
+    }
+}
+
+priv fn look(p: smooth.core.usage.Plan) {
+    for w in p.windows {
+        assert w.current(NOW).length == w.length
+        if w.runs_out(NOW) is .Some(s) { assert s >= 0 }
+        if w.gone(NOW) is .Some(g) { assert g >= 0.0 && g <= 1.0 }
+    }
+    assert p.main(.Fullest, NOW) is .Some(_)
+}
+
+test "plan limits" {
+    feed([r#"{"rate_limits":{"five_hour":{"used_percentage":58.2,"resets_at":1782300000},"seven_day":{"used_percentage":34,"resets_at":1782900000}},"model":{"display_name":"x"}}"#]) { t =>
+        if smooth.core.usage.claude(t, NOW) is .Some(p) { look(p) }
+    }
+    feed([
+        r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"usageLimits":{"checkedAt":"2026-12-24T21:05:33.309Z","windows":[{"label":"Overall","usedPercent":66.6,"resetsAt":"2027-01-16T12:10:54.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":1}}}"#,
+        r#"[{"name":"Budget","windows":[{"label":"Tokens","used":40,"of":200,"resets_at":"2027-02-01T00:00:00+02:00","minutes":43200}]}]"#,
+    ]) { t => for p in smooth.core.usage.own(t, "file", 0) { look(p) } }
+    feed([r#"{"timestamp":"2026-12-24T10:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":81.0,"window_minutes":300,"resets_at":1782300000},"secondary":{"used_percent":61.0,"window_minutes":10080,"resets_in_seconds":4000},"plan_type":"plus"}}}"#]) { t =>
+        if smooth.core.usage.codex(t, 0) is .Some(p) { look(p) }
+    }
+}
+
+test "notifications and agents" {
+    feed([r#"<toast><visual><image placement="appLogoOverride" hint-crop="circle" src="file:///C%3A/a%C4%85.png"/></visual></toast>"#]) { t =>
+        if smooth.core.toast.face(t) is .Some(f) { assert f.path.len() > 3 }
+    }
+    feed([r#"[{"taskId":"x","kind":"command","awaited":true}]"#]) { t =>
+        assert smooth.core.agents.agents([smooth.core.agents.Row { id: "a", status: "completed", background: t.clone() }]).len() == 1
+    }
+}
+
+test "typed text" {
+    let today = day(2026, 12, 24)
+    feed(["Dentist at 3 pm tomorrow", "Dentysta jutro o 15:30", "Obiad w czwartek 12.00", "1h 30m"]) { t =>
+        let _a = smooth.core.quickadd.parse(t, today)
+        let _b = smooth.core.quickadd.duration(t)
+    }
+    feed(["2*(3+4)^2/sqrt(2)", "15% of 80", "-2^-3^2"]) { t =>
+        if smooth.core.calc.eval(t) is .Some(x) { assert !smooth.core.calc.show(x).is_empty() }
+    }
+    feed(["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"]) { t => let _c = smooth.core.codes.find(t) }
+    feed(["yt lo fi", "github.com/x?a=b", "wiki Łódź"]) { t =>
+        let _a = smooth.core.search.score(t, "Visual Studio Code")
+        let _b = smooth.core.search.score("code", t)
+        let _c = smooth.core.search.shortcut(t)
+        let _d = smooth.core.search.as_url(t)
+        let _e = smooth.core.search.encode(t)
+    }
+}
+
+test "settings" {
+    feed([smooth.core.config.Config {}.text(), "[look]\ntint = 0.5\naccent = '#7aa2f7'\n[bar]\norder = [\"cpu\"]\n[weather.town]\nname = \"\\u017B\"\nlat = 1e1\n"]) { t =>
+        let c = smooth.core.config.Config.parse(t)
+        assert c.bar.order.contains(.Apps)
+        assert c.look.tint >= 0.3 && c.look.tint <= 0.95
+    }
+}
+
+test "uninstall commands" {
+    feed([r#""C:\Program Files\B\b.exe" --uninstall /I{AB}"#, r"MsiExec.exe /I{AB}", r"C:\Gone app\u.exe /S"]) { t =>
+        let c = smooth.core.removal.split(smooth.core.removal.msi(t), { _p => false })
+        assert c.program.len() + c.rest.len() <= t.len()
+        let e = smooth.core.removal.Entry { name: t.clone(), command: t.clone() }
+        let _f = smooth.core.removal.Entries.new([e]).find(t, t)
+    }
+}
+
+test "text fields" {
+    let d = Dice { n: 7 }
+    let t = smooth.core.edit.TextBox.new("zażółć 😀 gęślą\u{301} jaźń")
+    let moves: Vec<smooth.core.edit.Move> = [.Left, .Right, .WordLeft, .WordRight, .Start, .End]
+    let typed: Vec<str> = ["a", "", "😀\u{301}", "x y\nz", "ż"]
+    for _ in 0u64..20_000 {
+        let m = moves[d.roll(6)]
+        match d.roll(6) {
+            0 => t.insert(typed[d.roll(5)]),
+            1 => t.delete(m),
+            2 => t.place(d.roll(60), d.roll(2) == 0),
+            3 => t.select_all(),
+            _ => t.go(m, d.roll(2) == 0),
+        }
+        let s = t.selection()
+        assert s.0 <= s.1 && s.1 <= t.len()
+        let _a = t.selected()
+        let _b = t.before(s.1)
+    }
+}

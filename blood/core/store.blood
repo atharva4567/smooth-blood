@@ -1,0 +1,131 @@
+/// Things the user keeps: to-dos, own events, screen time. Plain JSON files, written atomically.
+namespace smooth.core.store
+
+/// The same path with another ending.
+pub fn beside(path: str, ext: str) -> str { std.path.with_extension(path, ext) catch { _ => "$path.$ext" } }
+
+priv fn set_aside(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.rename(path, beside(path, "bad")) catch { _ => () }
+}
+
+/// The text of a file, or `None` if there is no such file. What the program cannot read it would
+/// replace with the next save, so a file that is busy is tried again, and one that is not proper
+/// text is copied to `.bad` first.
+pub fn read(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    for wait in [0i64, 50, 150, 400, 900] {
+        if wait > 0 { std.time.sleep(std.time.millis(wait)) }
+        match try std.sys.Fs.read(path) {
+            .Ok(bytes) => {
+                if bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe {
+                    // What Notepad calls Unicode.
+                    let units: Vec<u16> = []
+                    for i in 1..bytes.len() / 2 { units.push(bytes[2 * i].to_u16() + bytes[2 * i + 1].to_u16() * 256) }
+                    return .Some(std.utf16.utf16_to_utf8_lossy(units))
+                }
+                let marked = bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf
+                let text = if marked { bytes.slice(3, bytes.len()) } else { bytes.clone() }
+                let whole = std.text.from_utf8_slice(text) catch { _ => {
+                    std.sys.Fs.write(beside(path, "bad"), bytes) catch { _ => () }
+                    std.text.from_utf8_lossy(text)
+                } }
+                return .Some(whole)
+            },
+            .Err(e) => if e.kind is .NotFound { return .None },
+        }
+    }
+    set_aside(path)
+    .None
+}
+
+/// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`.
+pub fn load<T: std.Json + std.Default>(path: str) -> T needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(text) = read(path) else { return std.Default.default() }
+    std.json.decode<T>(text) catch { _ => {
+        set_aside(path)
+        std.Default.default()
+    } }
+}
+
+pub fn save<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_atomic(path, std.json.encode_pretty(value))?
+}
+
+/// All of it or nothing: a power cut must not leave the name with half of a file behind it.
+pub fn write_atomic(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.parent(path) catch { _ => "" }
+    if !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    std.sys.Fs.write_durable(path, text, .Stable)?
+}
+
+/// A timer that outlives a restart of the program.
+@derive(Copy, Eq, Show, Default, std.Json)
+pub struct KeptTimer {
+    pub total: i64 = 0
+    /// Milliseconds that were left when it was written down.
+    pub left: i64 = 0
+    /// That moment, in seconds since 1970.
+    pub at: i64 = 0
+    pub paused: bool = false
+    pub focus: bool = false
+}
+
+/// Milliseconds left now, if it still runs.
+pub fn KeptTimer.now(t: KeptTimer, utc: i64) -> Option<i64> {
+    let gone = if t.paused { 0 } else { std.num.clamp(utc - t.at, 0, 1_000_000_000_000) * 1000 }
+    if t.total > 0 && t.left > gone { .Some(t.left - gone) } else { .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Todo {
+    pub text: str
+    pub done: bool
+    pub day: smooth.core.date.Date
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OwnEvent {
+    pub title: str
+    pub start: i64
+}
+
+/// An app and the seconds it was in front.
+@derive(Eq, Show)
+pub struct Spent {
+    pub app: str
+    pub secs: i64
+}
+
+@derive(std.Json)
+pub struct ScreenTime {
+    /// Day → app → seconds.
+    pub days: Map<str, Map<str, i64>> = Map.new()
+}
+impl std.Default for ScreenTime {
+    fn default() -> ScreenTime { ScreenTime { days: Map.new() } }
+}
+
+pub fn ScreenTime.add(mut s: ScreenTime, day: smooth.core.date.Date, app: str, secs: i64) {
+    let apps = s.days.lookup_str(day.key()) ?? Map.new()
+    let before = apps.lookup_str(app) ?? 0
+    apps.insert(app.clone(), before + secs)
+    s.days.insert(day.key(), apps)
+    let oldest = day.add(-60).key()
+    s.days = std.mem.take(mut s.days).filter { k, _v => k >= oldest }
+}
+pub fn ScreenTime.total(s: ScreenTime, day: smooth.core.date.Date) -> i64 {
+    let sum: i64 = 0
+    if s.days.get_view_str(day.key()) is .Some(apps) {
+        for v in apps.values_view() { sum += v }
+    }
+    sum
+}
+/// The `n` apps that were in front the longest.
+pub fn ScreenTime.top(s: ScreenTime, day: smooth.core.date.Date, n: u64) -> Vec<Spent> {
+    let out: Vec<Spent> = []
+    if s.days.get_view_str(day.key()) is .Some(apps) {
+        for k in apps.keys_view() { out.push(Spent { app: k.clone(), secs: apps.lookup_str(k) ?? 0 }) }
+    }
+    out.sort_by { (a: Spent, b: Spent) -> Ordering => if a.secs != b.secs { b.secs.cmp(a.secs) } else { a.app.cmp(b.app) } }
+    out.truncate(n)
+    out
+}

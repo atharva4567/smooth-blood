@@ -1,0 +1,872 @@
+/// One screen: its two windows, the islands and whatever is open above them.
+namespace smooth.shell.overlay
+
+/// What a screen needs: painting, and the live pictures of windows.
+pub bundle Stage = { smooth.shell.surface.Stage, smooth.compose.Dwm }
+
+/// Something open on a screen.
+@derive(Eq)
+pub struct Panel {
+    pub what: smooth.shell.state.What
+    pub monitor: u64
+    /// What it belongs to: an island, a button, the point of a click.
+    pub from: smooth.shapes.Rect
+}
+
+/// A window taken from the bar by its picture, on its way to another place.
+@derive(Copy)
+pub struct Cargo {
+    pub win: u64
+    /// The pointer, on the desktop, and where on the picture it holds it, in units of the interface.
+    pub at: (i32, i32)
+    pub grip: (f32, f32)
+    /// The part of the desktop where letting go puts it back.
+    pub home: smooth.shapes.Rect
+    /// Where it goes when it is let go now, if anywhere.
+    pub to: Option<smooth.platform.wins.Landing>
+}
+
+/// A picture that is about to fly into the pill, and from where.
+@derive(Copy)
+pub struct Flight {
+    pub picture: smooth.compose.Bitmap
+    pub at: (i32, i32)
+    pub width: f32
+    /// It has not been seen yet.
+    pub fresh: bool
+}
+
+/// Which island a panel grows out of, if it does.
+pub fn grows_from(w: smooth.shell.state.What) -> Option<smooth.core.config.Island> {
+    match w {
+        .Home | .Start | .Code | .Clips | .Shot | .Update => .Some(.Pill)
+        .Quick(_) => .Some(.Status)
+        _ => .None
+    }
+}
+pub fn in_the_middle(w: smooth.shell.state.What) -> bool { w is .Settings(_) | .Welcome(_) | .Switcher }
+
+/// How much of the bar a screen shows.
+@derive(Copy, Eq)
+pub enum Side {
+    Here,
+    /// Only the pill, because it has something to say.
+    Pill,
+    /// Nothing of it, but there is a panel in the middle of the screen.
+    Panel,
+    /// Nothing at all, and the window is gone too.
+    Gone,
+}
+/// What decides about that.
+@derive(Copy)
+pub struct Scene {
+    /// The bar is not wanted right now.
+    pub away: bool = false
+    /// The pointer called it back.
+    pub revealed: bool = false
+    /// Something belonging to the bar is open.
+    pub used: bool = false
+    pub middle: bool = false
+    pub news: bool = false
+}
+pub fn Side.of(s: Scene) -> Side {
+    if !s.away || s.revealed || s.used { .Here } else if s.news { .Pill } else if s.middle { .Panel } else { .Gone }
+}
+pub fn Side.shows(s: Side, i: smooth.core.config.Island) -> bool {
+    match s {
+        .Here => true
+        .Pill => i == .Pill
+        .Panel | .Gone => false
+    }
+}
+
+/// An island under the pointer while it is being dragged, and the pointer's place.
+@derive(Copy)
+pub struct HeldIsland {
+    pub island: smooth.core.config.Island
+    pub x: f32
+}
+pub struct Shown {
+    pub panel: Option<Panel> = .None
+    pub menu: Option<Panel> = .None
+    pub tip: Option<Panel> = .None
+    pub held: Option<HeldIsland> = .None
+    pub cargo: Option<Cargo> = .None
+}
+
+pub struct Bar {
+    pub island: smooth.core.config.Island
+    pub s: smooth.shell.surface.Surface
+}
+/// What takes an island over the edge and back.
+priv struct Ride {
+    island: smooth.core.config.Island
+    c: smooth.compose.Carrier
+}
+priv struct Leaving {
+    s: smooth.shell.surface.Surface
+    c: Vec<smooth.compose.Carrier>
+}
+priv fn Leaving.drop(mut l: Leaving) needs { smooth.win.Os } {
+    l.s.drop()
+    for c in l.c { c.drop() }
+}
+
+/// Lists that hold at most one thing are places for something that may be open.
+pub struct Overlay {
+    pub m: smooth.platform.util.Monitor
+    pub scale: f32
+    pub ctx: smooth.shell.ui.Ctx
+    pub show: u64
+    pub input: u64
+    gfx: smooth.compose.Gfx
+    window: smooth.win.ICompositionTarget
+    /// The islands, and what opens above them.
+    bars: smooth.win.IContainerVisual
+    panels: smooth.win.IContainerVisual
+    touch: smooth.compose.Touch
+    style: smooth.compose.GlassStyle
+    wall: Option<smooth.compose.Layer> = .None
+    lens: smooth.compose.Lens
+    thumbs: smooth.compose.Thumbs
+    thumbs_at: Option<u64> = .None
+    strip: Vec<smooth.platform.taskbar.Strip> = Vec.new()
+    pub bar: Vec<Bar> = Vec.new()
+    rides: Vec<Ride> = Vec.new()
+    pop: Vec<smooth.shell.surface.Surface> = Vec.new()
+    sheet: Vec<smooth.shell.surface.Surface> = Vec.new()
+    menu: Vec<smooth.shell.surface.Surface> = Vec.new()
+    tip: Vec<smooth.shell.surface.Surface> = Vec.new()
+    /// The picture under the pointer, and the outline and the shade of the place the window goes to.
+    cargo: Vec<smooth.shell.surface.Surface> = Vec.new()
+    target: Vec<smooth.compose.Frame> = Vec.new()
+    leaving: Vec<Leaving> = Vec.new()
+    /// Pictures on their way to the pill or into a program, until they are there.
+    flights: Vec<smooth.shell.surface.Gone> = Vec.new()
+    /// What is being dragged out of the stash.
+    held: Option<smooth.compose.Held> = .None
+    boxes: Vec<Box> = Vec.new()
+    pub side: Side = .Here
+    /// The pill is out without the others, so it takes the middle of the screen.
+    alone: bool = false
+    /// What was out of sight goes to its new place unseen.
+    unseen: bool = false
+    /// Something is full screen here, and the edge belongs to it.
+    kept_off: bool = false
+    hide_at: Option<u64> = .None
+}
+
+/// A rounded box that takes clicks: `left, top, right, bottom, radius`.
+@derive(Copy, Eq)
+priv struct Box { l: i32, t: i32, r: i32, b: i32, q: i32 }
+
+pub fn Overlay.new(gfx: smooth.compose.Gfx, st: smooth.shell.state.State, m: smooth.platform.util.Monitor) -> Overlay needs { Stage } fails { smooth.win.Hr } {
+    let (show, input) = smooth.shell.win.pair(m.x, m.y, m.w, m.h)?
+    let o = inside(gfx, st, m, show, input) catch { e => {
+        smooth.shell.win.destroy(input)
+        smooth.shell.win.destroy(show)
+        fail e
+    } }
+    smooth.shell.win.visible(show, true)
+    smooth.shell.win.visible(input, true)
+    o
+}
+priv fn inside(gfx: smooth.compose.Gfx, st: smooth.shell.state.State, m: smooth.platform.util.Monitor, show: u64, input: u64) -> Overlay needs { Stage } fails { smooth.win.Hr } {
+    let scale = m.scale * st.cfg.general.size.factor()
+    let c = gfx.compositor
+    // Not the topmost layer: live pictures of windows go above it.
+    let window = smooth.win.ICompositionTarget.of(smooth.win.ICompositorDesktopInterop.of(c.p)?.create_desktop_window_target(show, 0)?.p)?
+    let root = c.create_container_visual()?
+    window.set_root(smooth.compose.visual(root.p)?.p)?
+    let (bars, panels) = (c.create_container_visual()?, c.create_container_visual()?)
+    let touch = smooth.compose.Touch.new(gfx, (620.0 * scale, 150.0 * scale), st.pal.accent.alpha(0.55))?
+    for v in [touch.visual.p, bars.p, panels.p] { smooth.compose.add(root.p, v)? }
+    Overlay {
+        ctx: smooth.shell.ui.Ctx { apps: 0, monitor: m.id, w: m.w.to_f32() / scale, h: m.h.to_f32() / scale }
+        m: m.clone()
+        scale
+        show
+        input
+        gfx
+        window: window.keep()
+        bars: bars.keep()
+        panels: panels.keep()
+        touch
+        style: smooth.compose.GlassStyle.new(gfx, .Solid, scale, shadow(st))?
+        lens: smooth.compose.Lens.new(gfx)?
+        thumbs: smooth.compose.Thumbs.new(show)
+    }
+}
+pub fn Overlay.drop(mut o: Overlay) needs { Stage } {
+    o.thumbs.drop()
+    o.reserve_none()
+    smooth.shell.uia.forget(o.input)
+    smooth.shell.drop.refuse(o.input)
+    for b in mut o.bar { b.s.drop() }
+    o.bar.clear()
+    for r in o.rides { r.c.drop() }
+    o.rides.clear()
+    for l in mut o.leaving {
+        l.drop()
+    }
+    o.leaving.clear()
+    close(mut o.pop)
+    close(mut o.sheet)
+    close(mut o.menu)
+    close(mut o.tip)
+    close(mut o.cargo)
+    for f in o.target { f.drop() }
+    o.target.clear()
+    for g in o.flights { g.end() }
+    o.flights.clear()
+    if o.held is .Some(h) { h.drop() }
+    o.held = .None
+    o.touch.drop()
+    o.style.drop()
+    if o.wall is .Some(l) { l.drop() }
+    o.wall = .None
+    o.lens.drop()
+    o.panels.drop()
+    o.bars.drop()
+    o.window.drop()
+    smooth.shell.win.destroy(o.input)
+    smooth.shell.win.destroy(o.show)
+}
+priv fn close(mut v: Vec<smooth.shell.surface.Surface>) needs { smooth.win.Os } {
+    for s in mut v { s.drop() }
+    v.clear()
+}
+priv fn shadow(st: smooth.shell.state.State) -> f32 { if st.pal.dark { 1.0 } else { 0.55 } }
+priv fn Overlay.cx(o: Overlay, motion: smooth.motion.Motion) -> smooth.shell.surface.Cx {
+    smooth.shell.surface.Cx { gfx: o.gfx, motion, ctx: o.ctx, scale: o.scale, lens: o.lens }
+}
+priv fn at_bottom(st: smooth.shell.state.State) -> bool { st.cfg.bar.edge is .Bottom }
+
+/// Pixels of the window as units of the interface.
+pub fn Overlay.point(o: Overlay, x: i32, y: i32) -> (f32, f32) { (x.to_f32() / o.scale, y.to_f32() / o.scale) }
+
+/// Glass made of a blurred picture of the wallpaper; without one, of live blur or a plain colour.
+pub fn Overlay.restyle(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, solid: bool, wall: Option<smooth.compose.Bitmap>) needs { Stage } fails { smooth.win.Hr } {
+    let backdrop: smooth.compose.Backdrop = if solid { .Solid } else { .Live }
+    if !solid && wall is .Some(b) {
+        let l = o.gfx.layer()?
+        l.paint(b.w().to_f32(), b.h().to_f32(), 1.0, { mut p => p.image(b, p.area(), 0.0, 1.0) })?
+        l.stretch()?
+        backdrop = .Wallpaper(smooth.compose.brush_of(l.brush().p)?)
+        let kept = l.keep()
+        if o.wall is .Some(old) { old.drop() }
+        o.wall = .Some(kept)
+    }
+    let style = smooth.compose.GlassStyle.new(o.gfx, backdrop, o.scale, shadow(st))?
+    o.style.drop()
+    o.style = move style
+    let cx = o.cx(motion)
+    for b in mut o.bar { b.s.redo(cx, st, o.style)? }
+    for s in mut o.pop { s.redo(cx, st, o.style)? }
+    for s in mut o.sheet { s.redo(cx, st, o.style)? }
+    for s in mut o.menu { s.redo(cx, st, o.style)? }
+    for s in mut o.tip { s.redo(cx, st, o.style)? }
+    for s in mut o.cargo { s.redo(cx, st, o.style)? }
+    for f in o.target { f.drop() }
+    o.target.clear()
+}
+
+/// Keep maximised windows off the bar.
+pub fn Overlay.reserve(mut o: Overlay, st: smooth.shell.state.State, on: bool) needs { smooth.win.Os } {
+    if !on { return o.reserve_none() }
+    if o.strip.is_empty() { o.strip.push(smooth.platform.taskbar.Strip.new(o.show, smooth.shell.win.STRIP)) }
+    o.strip[0].set(o.m, !at_bottom(st), (smooth.shell.layout.STRIP * o.scale).round().to_i32())
+}
+/// Gives that place back.
+pub fn Overlay.reserve_none(mut o: Overlay) needs { smooth.win.Os } {
+    for s in o.strip { s.drop() }
+    o.strip.clear()
+}
+/// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
+pub fn Overlay.area(o: Overlay, st: smooth.shell.state.State) -> (i32, i32, i32, i32) {
+    let h = ((smooth.shell.layout.STRIP + 4.0 - smooth.shell.layout.MARGIN) * o.scale).round().to_i32()
+    let (x, y, r, b) = (o.m.x, o.m.y, o.m.x + o.m.w, o.m.y + o.m.h)
+    if at_bottom(st) { (x, b - h, r, b) } else { (x, y, r, y + h) }
+}
+
+priv fn mine(p: Option<Panel>, monitor: u64) -> Option<Panel> {
+    if p is .Some(q) { if q.monitor == monitor { return .Some(q.clone()) } }
+    .None
+}
+/// What floats belongs to nothing on the bar.
+priv fn floating(p: Option<Panel>, sheet: bool) -> Option<Panel> {
+    if p is .Some(q) { if grows_from(q.what) is .None && in_the_middle(q.what) == sheet { return .Some(q.clone()) } }
+    .None
+}
+priv fn opened(w: smooth.shell.state.What) -> bool { !(w is .Island(_)) }
+
+/// Bring everything on this screen in line with the state.
+pub fn Overlay.refresh(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, shown: Shown, dirty: u32) needs { Stage } fails { smooth.win.Hr } {
+    let fonts = o.gfx.fonts
+    let (panel, menu, tip) = (mine(shown.panel, o.m.id), mine(shown.menu, o.m.id), mine(shown.tip, o.m.id))
+    let grown: Option<smooth.shell.layout.Grown> = .None
+    if panel is .Some(p) && grows_from(p.what) is .Some(island) {
+        let (w, h) = smooth.shell.views.size(st, fonts, o.ctx, p.what)
+        grown = .Some(smooth.shell.layout.Grown { island, w, h })
+    }
+    let ctx = o.ctx
+    let places = smooth.shell.layout.islands(st, fonts, mut ctx, grown)
+    o.ctx = ctx
+    for p in mut places {
+        if o.alone && p.island is .Pill { p.r.x = ((ctx.w - p.r.w) / 2.0).round() }
+        if shown.held is .Some(h) { if h.island == p.island { p.r.x = h.x - p.r.w / 2.0 } }
+    }
+    let bottom = at_bottom(st)
+    let edge: (f32, f32) = if bottom { (0.5f32, 1.0f32) } else { (0.5f32, 0.0f32) }
+    let cx = o.cx(motion)
+    let size = (o.m.w.to_f32(), o.m.h.to_f32())
+    let first = o.bar.is_empty()
+    let unseen = o.unseen
+    o.unseen = false
+
+    let old = std.mem.replace(mut o.bar, Vec.new())
+    for p in places {
+        let i = p.island
+        let r = p.r
+        let what: smooth.shell.state.What = .Island(i)
+        if panel is .Some(q) && grows_from(q.what) is .Some(from) { if from == i { what = q.what.clone() } }
+        let k = old.find_index { b => b.island == i }
+        if k is .Some(n) {
+            let held = if shown.held is .Some(h) { h.island == i } else { false }
+            let b = old.remove(n) catch { _ => continue }
+            let opens = !opened(b.s.what) && opened(what)
+            // Growing swings a little, going back does not.
+            let spring: Option<smooth.motion.Spring> = if held || unseen { .None } else if panel is .None && r.w <= b.s.rect.w && r.h <= b.s.rect.h { motion.retreat() } else { motion.panel() }
+            b.s.update(cx, st, what, r, dirty, spring)?
+            if opens || held {
+                b.s.glass.lift(0.0, motion.feedback())?
+                // Panels lie above the other islands.
+                for c in o.rides {
+                    if c.island == i {
+                        smooth.compose.take_out(c.c.visual.p)
+                        smooth.compose.add(o.bars.p, c.c.visual.p)?
+                    }
+                }
+            }
+            if i is .Apps {
+                let start = if panel is .Some(q) { q.what is .Start } else { false }
+                b.s.page.turn(cx, start)?
+            }
+            o.bar.push(move b)
+        } else {
+            let s = smooth.shell.surface.Surface.new(cx, st, o.style, size, what, r, edge)?
+            let c = smooth.compose.Carrier.new(o.gfx, s.glass)?
+            smooth.compose.add(o.bars.p, c.visual.p)?
+            if first || !o.side.shows(i) {
+                c.stow()?
+                s.glass.show()?
+            } else {
+                let (x, y) = smooth.shell.surface.px(r, o.scale).center_point()
+                s.glass.pop_in(x, y, motion.popover())?
+            }
+            o.rides.push(Ride { island: i, c })
+            o.bar.push(Bar { island: i, s })
+        }
+    }
+    while old.try_pop() is .Some(b) {
+        b.s.glass.pop_out(motion.popover())?
+        let c: Vec<smooth.compose.Carrier> = []
+        let at = o.rides.find_index { r => r.island == b.island }
+        if at is .Some(n) {
+            let ride = o.rides.remove(n) catch { _ => continue }
+            c.push(move ride.c)
+        }
+        o.leaving.push(Leaving { s: move b.s, c: move c })
+    }
+    if first {
+        let side = o.side
+        let _ = o.waft(st, motion, .None, { i => if side.shows(i) { .Some(true) } else { .None } })
+    }
+
+    // What floats: at most one popover, one sheet, one menu, one tooltip.
+    let apps: Option<smooth.shapes.Rect> = .None
+    if st.cfg.bar.magnify { for p in places { if p.island is .Apps { apps = .Some(p.r) } } }
+    let deck = Deck { cx, size, bottom, panels: o.panels.p, apps, dirty }
+    deck.settle(st, o.style, mut o.pop, mut o.leaving, floating(panel, false), edge)?
+    deck.settle(st, o.style, mut o.sheet, mut o.leaving, floating(panel, true), (0.5, 0.5))?
+    deck.settle(st, o.style, mut o.menu, mut o.leaving, menu, (0.0, 0.0))?
+    deck.settle(st, o.style, mut o.tip, mut o.leaving, tip, edge)?
+    o.haul(st, motion, shown.cargo, dirty)?
+    if o.cargo.is_empty() { o.pictures(motion) }
+    o.mask(st)
+}
+/// What everything that floats on a screen has in common.
+@derive(Copy)
+priv struct Deck {
+    cx: smooth.shell.surface.Cx
+    size: (f32, f32)
+    bottom: bool
+    panels: u64
+    /// Where magnified apps reach above the bar.
+    apps: Option<smooth.shapes.Rect>
+    dirty: u32
+}
+priv fn Deck.place(d: Deck, st: smooth.shell.state.State, p: Panel) -> smooth.shapes.Rect needs { Stage } {
+    let ctx = d.cx.ctx
+    let s = smooth.shell.views.size(st, d.cx.gfx.fonts, ctx, p.what)
+    if in_the_middle(p.what) { return smooth.shell.layout.middle(ctx, s) }
+    match p.what {
+        .Menu(_) => smooth.shell.layout.at(st, ctx, p.from.x, p.from.y, s)
+        .Tip(_) => {
+            let high = if d.apps is .Some(a) { a.contains(p.from.cx(), p.from.cy()) } else { false }
+            smooth.shell.layout.above(st, ctx, p.from, s, if high { 19.0 } else { 9.0 })
+        }
+        _ => smooth.shell.layout.above(st, ctx, p.from, s, 10.0)
+    }
+}
+priv fn Deck.settle(d: Deck, st: smooth.shell.state.State, style: smooth.compose.GlassStyle, mut slot: Vec<smooth.shell.surface.Surface>, mut leaving: Vec<Leaving>, want: Option<Panel>, anchor: (f32, f32)) needs { Stage } fails { smooth.win.Hr } {
+    let motion = d.cx.motion
+    if want is .Some(p) {
+        let r = d.place(st, p)
+        if !slot.is_empty() {
+            let same = slot[0].what == p.what
+            let spring: Option<smooth.motion.Spring> = if p.what is .Menu(_) && !same { .None } else if same && motion.follow() is .Some(_) { motion.follow() } else { motion.panel() }
+            slot[0].update(d.cx, st, p.what, r, d.dirty, spring)?
+            return
+        }
+        let s = smooth.shell.surface.Surface.new(d.cx, st, style, d.size, p.what, r, anchor)?
+        smooth.compose.add(d.panels, s.glass.root.p)?
+        let (x, y) = if p.what is .Menu(_) { (p.from.x, p.from.y) } else if anchor.1 == 0.5 { (r.cx(), r.cy()) } else { (p.from.cx(), if d.bottom { r.bottom() } else { r.y }) }
+        let time = motion.popover()
+        s.glass.pop_in(x * d.cx.scale, y * d.cx.scale, if p.what is .Switcher { time / 10 * 6 } else { time })?
+        slot.push(move s)
+    } else {
+        while slot.try_pop() is .Some(s) {
+            s.glass.pop_out(motion.popover() / 10 * 8)?
+            leaving.push(Leaving { s: move s, c: [] })
+        }
+    }
+}
+
+/// The picture of a carried window, if any of it is on this screen.
+priv fn Overlay.card(o: Overlay, c: Cargo) -> Option<smooth.shapes.Rect> {
+    let (x, y) = o.point(c.at.0 - o.m.x, c.at.1 - o.m.y)
+    let (w, h) = smooth.shell.views.widgets.PREVIEW
+    let r = smooth.shapes.rect(x - c.grip.0, y - c.grip.1, w, h)
+    if r.right() > 0.0 && r.x < o.ctx.w && r.bottom() > 0.0 && r.y < o.ctx.h { .Some(r) } else { .None }
+}
+pub fn Overlay.concerns(o: Overlay, c: Cargo) -> bool {
+    let here = if c.to is .Some(l) { l.monitor == o.m.id } else { false }
+    here || o.card(c) is .Some(_)
+}
+/// The pointer moves with a window, or without one again. Screens next to each other each show
+/// their part of the picture.
+pub fn Overlay.haul(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, cargo: Option<Cargo>, dirty: u32) needs { Stage } fails { smooth.win.Hr } {
+    if cargo is .None && o.cargo.is_empty() && o.target.is_empty() { return }
+    let cx = o.cx(motion)
+    let size = (o.m.w.to_f32(), o.m.h.to_f32())
+    let k = o.scale
+    let card: Option<smooth.shapes.Rect> = .None
+    let goal: Option<smooth.shapes.Rect> = .None
+    if cargo is .Some(c) {
+        card = o.card(c)
+        if c.to is .Some(l) { if l.monitor == o.m.id { goal = .Some(l.seen.offset(-o.m.x.to_f32(), -o.m.y.to_f32()).inset(3.0 * k, 3.0 * k)) } }
+        if card is .Some(r) {
+            if !o.cargo.is_empty() { o.cargo[0].update(cx, st, .Carried(c.win), r, dirty, .None)? } else {
+                // At once: it takes the place of what the pointer was on.
+                let s = smooth.shell.surface.Surface.new(cx, st, o.style, size, .Carried(c.win), r, (0.0, 0.0))?
+                smooth.compose.add(o.panels.p, s.glass.root.p)?
+                s.glass.show()?
+                o.cargo.push(move s)
+            }
+        }
+    }
+    if card is .None {
+        while o.cargo.try_pop() is .Some(s) {
+            s.glass.pop_out(motion.popover())?
+            o.leaving.push(Leaving { s: move s, c: [] })
+            o.thumbs.clear()
+        }
+    }
+    if !o.cargo.is_empty() {
+        o.thumbs_at = .None
+        o.thumbs.show(o.wanted_pictures(), 9.0 * k)
+    }
+    if goal is .Some(to) {
+        if o.target.is_empty() {
+            let accent = st.pal.accent
+            for (line, color) in [((2.0 * k).round(), accent), (0.0, accent.alpha(0.12))] {
+                let f = smooth.compose.Frame.new(o.gfx, size.0, size.1, line, color)?
+                smooth.compose.add_below(o.panels.p, f.visual.p)?
+                o.target.push(f)
+            }
+        }
+        for f in mut o.target {
+            // It opens out of the picture.
+            if f.at() is .None && card is .Some(r) { f.go(smooth.shell.surface.px(r, k), 15.0 * k, .None, motion.popover())? }
+            f.go(to, 11.0 * k, motion.follow(), motion.popover())?
+        }
+    } else { for f in mut o.target { f.hide(motion.popover())? } }
+}
+/// The open popover and what is between it and the edge, on the desktop.
+pub fn Overlay.nest(o: Overlay, st: smooth.shell.state.State) -> Option<smooth.shapes.Rect> {
+    if o.pop.is_empty() { return .None }
+    let r = o.pop[0].rect
+    let all = if at_bottom(st) { smooth.shapes.rect(r.x, r.y, r.w, o.ctx.h - r.y) } else { smooth.shapes.rect(r.x, 0.0, r.w, r.bottom()) }
+    .Some(smooth.shell.surface.px(all, o.scale).offset(o.m.x.to_f32(), o.m.y.to_f32()))
+}
+/// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
+priv fn Overlay.pictures(mut o: Overlay, motion: smooth.motion.Motion) needs { smooth.win.Os } {
+    if o.wanted_pictures().is_empty() {
+        o.thumbs.clear()
+        o.thumbs_at = .None
+    } else {
+        o.thumbs_at = .Some(smooth.win.now() + (if o.sheet.is_empty() { motion.popover() } else { motion.content_out() / 2 }))
+    }
+}
+priv fn pictures_of(v: Vec<smooth.shell.surface.Surface>, k: f32, mut out: Vec<(u64, smooth.shapes.Rect)>) {
+    for s in v { for t in s.page.out.thumbs { out.push((t.window, smooth.shell.surface.px(t.r.offset(s.rect.x, s.rect.y), k))) } }
+}
+priv fn Overlay.wanted_pictures(o: Overlay) -> Vec<(u64, smooth.shapes.Rect)> {
+    let v: Vec<(u64, smooth.shapes.Rect)> = []
+    pictures_of(o.sheet, o.scale, mut v)
+    pictures_of(o.pop, o.scale, mut v)
+    pictures_of(o.cargo, o.scale, mut v)
+    v
+}
+
+priv fn as_box(r: smooth.shapes.Rect, q: f32) -> Box { Box { l: r.x.to_i32(), t: r.y.to_i32(), r: r.right().to_i32(), b: r.bottom().to_i32(), q: q.to_i32() } }
+/// Take clicks exactly where there is glass.
+priv fn Overlay.mask(mut o: Overlay, st: smooth.shell.state.State) needs { smooth.win.Os } {
+    let k = o.scale
+    let v: Vec<Box> = []
+    if o.side != .Here && !o.kept_off {
+        // A thread at the edge brings the bar back.
+        let y: i32 = if at_bottom(st) { o.m.h - 2 } else { 0 }
+        v.push(Box { l: 0, t: y, r: o.m.w, b: y + 2, q: 0 })
+    }
+    for b in o.bar { if o.side.shows(b.island) && !opened(b.s.what) { v.push(as_box(smooth.shell.surface.px(o.to_the_edge(st, b.s.rect), k), 0.0)) } }
+    for b in o.bar { if o.side.shows(b.island) { v.push(glass_box(b.s, k)) } }
+    for s in o.pop { v.push(glass_box(s, k)) }
+    for s in o.sheet { v.push(glass_box(s, k)) }
+    for s in o.menu { v.push(glass_box(s, k)) }
+    if v != o.boxes {
+        let plain: Vec<(i32, i32, i32, i32, i32)> = []
+        for x in v { plain.push((x.l, x.t, x.r, x.b, x.q)) }
+        smooth.shell.win.clickable(o.input, plain)
+        o.boxes = move v
+    }
+}
+priv fn glass_box(s: smooth.shell.surface.Surface, k: f32) -> Box { as_box(smooth.shell.surface.px(s.rect, k), smooth.shell.views.radius(s.what, s.rect.h) * k) }
+
+/// The part between the middle of an island and the edge of the screen. It belongs to the island
+/// too: the edge is easy to hit, and the pointer is there when it has called the bar.
+priv fn Overlay.to_the_edge(o: Overlay, st: smooth.shell.state.State, r: smooth.shapes.Rect) -> smooth.shapes.Rect {
+    if at_bottom(st) { smooth.shapes.rect(r.x, r.cy(), r.w, o.ctx.h - r.cy()) } else { smooth.shapes.rect(r.x, 0.0, r.w, r.cy()) }
+}
+
+/// Look at what is in a slot, if anything is.
+pub fn Overlay.look<R>(o: Overlay, s: smooth.shell.ui.Slot, f: (smooth.shell.surface.Surface) -> R) -> Option<R> {
+    match s {
+        .Menu => if o.menu.is_empty() { .None } else { .Some(f(o.menu[0])) }
+        .Sheet => if o.sheet.is_empty() { .None } else { .Some(f(o.sheet[0])) }
+        .Pop => if o.pop.is_empty() { .None } else { .Some(f(o.pop[0])) }
+        .Bar(i) => {
+            for b in o.bar { if b.island == i { return .Some(f(b.s)) } }
+            .None
+        }
+    }
+}
+/// Do something to a surface that may paint. Says whether there was one.
+pub fn Overlay.with(mut o: Overlay, motion: smooth.motion.Motion, s: smooth.shell.ui.Slot, f: (smooth.shell.surface.Cx, mut smooth.shell.surface.Surface) -> () fails E) -> bool fails E {
+    let cx = o.cx(motion)
+    match s {
+        .Menu => for x in mut o.menu {
+            f(cx, mut x)?
+            return true
+        }
+        .Sheet => for x in mut o.sheet {
+            f(cx, mut x)?
+            return true
+        }
+        .Pop => for x in mut o.pop {
+            f(cx, mut x)?
+            return true
+        }
+        .Bar(i) => for b in mut o.bar {
+            if b.island == i {
+                f(cx, mut b.s)?
+                return true
+            }
+        }
+    }
+    false
+}
+/// Every slot with something in it, from the top layer down. An open panel covers its neighbours.
+pub fn Overlay.slots(o: Overlay) -> Vec<smooth.shell.ui.Slot> {
+    let v: Vec<smooth.shell.ui.Slot> = []
+    if !o.menu.is_empty() { v.push(.Menu) }
+    if !o.sheet.is_empty() { v.push(.Sheet) }
+    if !o.pop.is_empty() { v.push(.Pop) }
+    for b in o.bar { if o.side.shows(b.island) && opened(b.s.what) { v.push(.Bar(b.island)) } }
+    for b in o.bar { if o.side.shows(b.island) && !opened(b.s.what) { v.push(.Bar(b.island)) } }
+    v
+}
+/// What is at a point, from the top layer down.
+pub struct Hit {
+    pub slot: smooth.shell.ui.Slot
+    pub place: Option<smooth.shell.ui.Place>
+}
+pub fn Overlay.hit(o: Overlay, st: smooth.shell.state.State, x: f32, y: f32) -> Option<Hit> {
+    for slot in o.slots() {
+        let found = o.look(slot, { f => o.hit_one(st, f, x, y) })
+        if found is .Some(one) && one is .Some(place) { return .Some(Hit { slot, place }) }
+    }
+    .None
+}
+/// `None` when the point is not on this glass, otherwise the place it is on, if any.
+priv fn Overlay.hit_one(o: Overlay, st: smooth.shell.state.State, f: smooth.shell.surface.Surface, x: f32, y: f32) -> Option<Option<smooth.shell.ui.Place>> {
+    if f.local(x, y) is .Some((lx, ly)) { return .Some(f.page.hit(lx, ly)) }
+    if !opened(f.what) && o.to_the_edge(st, f.rect).contains(x, y) { return .Some(f.page.hit(x - f.rect.x, f.rect.h / 2.0)) }
+    .None
+}
+pub fn Overlay.spot(o: Overlay, s: smooth.shell.ui.Slot, p: smooth.shell.ui.Place) -> Option<smooth.shell.ui.Spot> { (o.look(s, { f => f.page.spot(p) })) ?? .None }
+/// Where a place is on the screen, in units of the interface.
+pub fn Overlay.place(o: Overlay, s: smooth.shell.ui.Slot, p: smooth.shell.ui.Place) -> Option<smooth.shapes.Rect> {
+    let found = o.look(s, { f => (f.page.place(p), f.rect) })
+    if found is .Some((at, r)) && at is .Some(q) { .Some(q.offset(r.x, r.y)) } else { .None }
+}
+pub fn Overlay.island(o: Overlay, i: smooth.core.config.Island) -> Option<smooth.shapes.Rect> {
+    for b in o.bar { if b.island == i { return .Some(b.s.rect) } }
+    .None
+}
+
+/// The pointer is over the apps, at `x` in units of the interface, or no longer there.
+pub fn Overlay.magnify(o: Overlay, x: Option<f32>, motion: smooth.motion.Motion) needs { smooth.win.Os } {
+    if x is .Some(at) { o.lens_to(at) }
+    o.lens.strength(if x is .Some(_) { 1.0 } else { 0.0 }, motion.popover()) catch { _ => () }
+}
+pub fn Overlay.lens_to(o: Overlay, x: f32) needs { smooth.win.Os } {
+    let left: f32 = if o.island(.Apps) is .Some(r) { r.x } else { 0.0 }
+    o.lens.follow((x - left) * o.scale) catch { _ => () }
+}
+
+pub fn Overlay.levels(o: Overlay, v: [f32], time: u64) needs { smooth.win.Os } { for b in o.bar { b.s.page.levels(v, time) } }
+pub fn Overlay.has_wave(o: Overlay) -> bool {
+    for b in o.bar { if o.side.shows(b.island) && b.s.page.has_wave() { return true } }
+    false
+}
+
+/// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
+/// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
+priv fn Overlay.waft(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, from: Option<f32>, which: (smooth.core.config.Island) -> Option<bool>) -> u64 needs { smooth.win.Os } {
+    let cx = o.cx(motion)
+    let x = from ?? o.ctx.w / 2.0
+    let dy = (if at_bottom(st) { 76.0f32 } else { -76.0f32 }) * o.scale
+    let (first, last): (f32, f32) = (1.0e9, 0.0)
+    for b in o.bar {
+        if which(b.island) is .Some(_) {
+            let f = o.far(b.s.rect, x)
+            first = first.min(f)
+            last = last.max(f)
+        }
+    }
+    let longest: u64 = 0
+    for c in mut o.rides {
+        for b in o.bar {
+            if b.island != c.island { continue }
+            if which(c.island) is .Some(on) {
+                let r = b.s.rect
+                let f = distance(o.alone, r, x)
+                // Gathered under the pointer, from where they spread out.
+                let pull = if o.alone { 0.0 } else { ((x - r.cx()) * 0.24).clamp(-150.0, 150.0) * o.scale }
+                if on {
+                    let after = motion.wave(f - first)
+                    if c.island is .Apps { b.s.page.emerge(cx, st, x - r.x, after) catch { _ => () } }
+                    // What grows from less swings further, so the place of the pointer stands out.
+                    let near = (1.0 - f / 600.0).max(0.0)
+                    c.c.enter(smooth.compose.Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out()) catch { _ => () }
+                } else {
+                    // The furthest go first, the last one is where the pointer was.
+                    let after = motion.wave((last - f) * 0.4)
+                    longest = std.num.max(longest, after)
+                    c.c.leave(smooth.compose.Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover()) catch { _ => () }
+                }
+            }
+        }
+    }
+    longest + motion.popover()
+}
+/// The pill alone comes out from below itself.
+priv fn distance(alone: bool, r: smooth.shapes.Rect, x: f32) -> f32 { if alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) } }
+priv fn Overlay.far(o: Overlay, r: smooth.shapes.Rect, x: f32) -> f32 { distance(o.alone, r, x) }
+
+/// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
+pub fn Overlay.step_aside(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, side: Side, from: Option<f32>) needs { smooth.win.Os } {
+    let was = o.side
+    if was == side { return }
+    o.side = side
+    if side.shows(.Pill) {
+        let alone = side is .Pill
+        if !was.shows(.Pill) && o.alone != alone { o.unseen = true }
+        o.alone = alone
+    }
+    let time = o.waft(st, motion, from, { i => if side.shows(i) == was.shows(i) { .None } else { .Some(side.shows(i)) } })
+    if side is .Gone {
+        // Gone from the screen altogether, so the system can hand it to the video or the game.
+        o.hide_at = .Some(smooth.win.now() + time + 60 * smooth.motion.MS)
+    } else if was is .Gone { o.wake() }
+    o.mask(st)
+}
+priv fn Overlay.wake(mut o: Overlay) needs { smooth.win.Os } {
+    o.hide_at = .None
+    smooth.shell.win.visible(o.show, true)
+    smooth.shell.win.raise(o.show)
+    smooth.shell.win.raise(o.input)
+}
+/// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
+pub fn Overlay.keep_off(mut o: Overlay, st: smooth.shell.state.State, on: bool) needs { smooth.win.Os } {
+    if o.kept_off != on {
+        o.kept_off = on
+        o.mask(st)
+    }
+}
+/// The pointer touches the edge where the bar is hidden: answer at once.
+pub fn Overlay.touched(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, x: f32) needs { smooth.win.Os } {
+    let time = motion.bloom()
+    if time == 0 || o.side is .Here { return }
+    if o.side is .Gone {
+        o.wake()
+        o.hide_at = .Some(smooth.win.now() + time)
+    }
+    o.touch.at(x * o.scale, if at_bottom(st) { o.m.h.to_f32() } else { 0.0 }, time) catch { _ => () }
+}
+/// An island rises to meet the pointer.
+pub fn Overlay.lift(mut o: Overlay, st: smooth.shell.state.State, i: smooth.core.config.Island, up: bool, motion: smooth.motion.Motion) needs { smooth.win.Os } {
+    if i is .Apps { return }
+    let dy = (if at_bottom(st) { -3.0f32 } else { 3.0f32 }) * o.scale
+    for b in mut o.bar {
+        if b.island == i && (!up || !opened(b.s.what)) { b.s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow()) catch { _ => () } }
+    }
+}
+/// Would something of this size show here, with the pointer there on the desktop?
+pub fn Overlay.touches(o: Overlay, size: (f32, f32), at: (i32, i32)) -> bool {
+    // As it leans, it takes a little more.
+    let (x, y, r) = (at.0 - o.m.x, at.1 - o.m.y, (size.0.max(size.1) * o.scale).to_i32() + 40)
+    x > -r && x < o.m.w + r && y > -r && y < o.m.h + r
+}
+/// Something of the stash hangs on the pointer. Screens next to each other show their part of it.
+pub fn Overlay.hold(mut o: Overlay, motion: smooth.motion.Motion, b: smooth.compose.Bitmap, size: (f32, f32), at: (i32, i32), lean: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let k = o.scale
+    if o.held is .None {
+        if !o.touches(size, at) { return }
+        let (w, h) = ((size.0 * k).round(), (size.1 * k).round())
+        // By its lower part, so that the place it goes to can be seen.
+        let v = smooth.compose.Held.new(o.gfx, b, (w, h), (w / 2.0, h * 0.86), k, motion.follow())?
+        smooth.compose.add(o.panels.p, v.root.p)?
+        o.held = .Some(v)
+        // Over windows that stay on top as well.
+        o.raise()
+    }
+    if o.held is .Some(v) {
+        v.at((at.0 - o.m.x).to_f32(), (at.1 - o.m.y).to_f32())?
+        v.lean(lean, motion.swing())?
+    }
+}
+/// The button is up. What was held goes into the program below, or is gone at once.
+pub fn Overlay.let_go(mut o: Overlay, motion: smooth.motion.Motion, gently: bool) needs { smooth.win.Os } {
+    if o.held is .Some(v) {
+        let time: u64 = if gently { motion.popover() } else { 0 }
+        if time != 0 { v.leave(motion.retreat(), time) catch { _ => () } }
+        o.flights.push(smooth.shell.surface.gone(v.root.p, smooth.win.now() + time))
+        v.let_go()
+    }
+    o.held = .None
+}
+/// The picture of a screenshot flies from the pointer into the pill. Says when it is there; `None`
+/// if it cannot go.
+pub fn Overlay.fly(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, f: Flight) -> Option<u64> needs { smooth.win.Os } {
+    let time = motion.flight()
+    let k = o.scale
+    if time == 0 || !o.side.shows(.Pill) { return .None }
+    let closed = (o.look(.Bar(.Pill), { s => !opened(s.what) })) ?? false
+    if !closed { return .None }
+    if o.island(.Pill) is .Some(pill) && smooth.shell.views.bar.shot_place(st) is .Some(spot) {
+        let to = smooth.shell.surface.px(spot.offset(pill.x, pill.y), k)
+        // As large as the pointer can hold, and the whole of it on the screen.
+        let w = (f.width * k).min(o.m.w.to_f32() / 3.0)
+        let h = w * to.h / to.w
+        let start = smooth.shapes.rect(on_screen(f.at.0 - o.m.x, w, o.m.w, k), on_screen(f.at.1 - o.m.y, h, o.m.h, k), w, h)
+        let v = smooth.compose.fly(o.gfx, f.picture, k, start, to, smooth.shell.views.bar.SHOT_ROUND * k, f.fresh, time) catch { _ => return .None }
+        smooth.compose.add(o.panels.p, v.p) catch { _ => return .None }
+        o.flights.push(smooth.shell.surface.gone(v.p, smooth.win.now() + time))
+        return .Some(time)
+    }
+    .None
+}
+priv fn on_screen(at: i32, size: f32, most: i32, k: f32) -> f32 {
+    let edge = 12.0 * k
+    (at.to_f32() - size / 2.0).clamp(edge, (most.to_f32() - size - edge).max(edge))
+}
+/// Something has landed in an island: it gives way for a moment.
+pub fn Overlay.land(mut o: Overlay, i: smooth.core.config.Island, motion: smooth.motion.Motion) needs { smooth.win.Os } {
+    if motion.reduced || !o.side.shows(i) { return }
+    for b in mut o.bar {
+        if b.island == i {
+            b.s.glass.press(true, .None) catch { _ => () }
+            b.s.glass.press(false, motion.bounce()) catch { _ => () }
+        }
+    }
+}
+/// For games: not even the thread at the edge stays.
+pub fn Overlay.vanish(o: Overlay, gone: bool) needs { smooth.win.Os } { smooth.shell.win.visible(o.input, !gone) }
+
+/// The pictures the views asked for and did not get.
+pub fn Overlay.wanted(mut o: Overlay, mut into: Vec<str>) {
+    for b in mut o.bar { b.s.wanted(mut into) }
+    for s in mut o.pop { s.wanted(mut into) }
+    for s in mut o.sheet { s.wanted(mut into) }
+    for s in mut o.menu { s.wanted(mut into) }
+    for s in mut o.tip { s.wanted(mut into) }
+    for s in mut o.cargo { s.wanted(mut into) }
+}
+
+priv fn ticks(mut v: Vec<smooth.shell.surface.Surface>, now: u64, was: Option<u64>) -> Option<u64> needs { smooth.win.Os } {
+    let next = was
+    for s in mut v { next = smooth.shell.surface.sooner(next, s.tick(now)) }
+    next
+}
+/// Finish what was scheduled. Returns when to look again.
+pub fn Overlay.tick(mut o: Overlay, now: u64) -> Option<u64> needs { Stage } {
+    let next: Option<u64> = .None
+    for b in mut o.bar { next = smooth.shell.surface.sooner(next, b.s.tick(now)) }
+    next = ticks(mut o.pop, now, next)
+    next = ticks(mut o.sheet, now, next)
+    next = ticks(mut o.menu, now, next)
+    next = ticks(mut o.tip, now, next)
+    next = ticks(mut o.cargo, now, next)
+    // A surface on its way out lives until its glass is hidden.
+    for l in mut o.leaving {
+        next = smooth.shell.surface.sooner(next, l.s.tick(now))
+        if !l.s.glass.leaving() { l.drop() }
+    }
+    o.leaving.retain { l => l.s.glass.leaving() }
+    if o.thumbs_at is .Some(t) {
+        if now >= t {
+            o.thumbs_at = .None
+            o.thumbs.show(o.wanted_pictures(), 9.0 * o.scale)
+        }
+    }
+    next = smooth.shell.surface.sooner(next, o.thumbs_at)
+    for g in o.flights { if now >= g.at { g.end() } }
+    o.flights.retain { g => now < g.at }
+    for g in o.flights { next = smooth.shell.surface.sooner(next, .Some(g.at)) }
+    if o.hide_at is .Some(t) {
+        if now >= t {
+            o.hide_at = .None
+            smooth.shell.win.visible(o.show, false)
+        }
+    }
+    smooth.shell.surface.sooner(next, o.hide_at)
+}
+pub fn Overlay.raise(o: Overlay) needs { smooth.win.Os } {
+    if o.side != .Gone {
+        smooth.shell.win.raise(o.show)
+        smooth.shell.win.raise(o.input)
+    }
+}

@@ -1,0 +1,494 @@
+/// Volume, outputs, per-app volume, and the live levels behind the music animation.
+namespace smooth.platform.audio
+
+/// Told whenever something about the sound changed, as a `Sound`.
+pub const SOUND: u32 = 100
+/// How loud each band is, as a `Vec<f32>` with `BANDS` numbers from 0 to 1.
+pub const LEVELS: u32 = 101
+/// The word of shared memory with the number of the thread that listens; it counts up, and a
+/// thread whose number is no longer there ends.
+priv const LISTENING: u64 = 1
+
+@derive(Eq, std.Json)
+pub struct Device {
+    pub id: str
+    pub name: str
+    pub headphones: bool
+}
+@derive(Eq, std.Json)
+pub struct Session {
+    /// Program path, or empty for system sounds.
+    pub exe: str
+    pub volume: f32
+    pub muted: bool
+    pub playing: bool
+}
+@derive(Eq, std.Json)
+pub struct Sound {
+    pub volume: f32 = 0.0
+    pub muted: bool = false
+    /// Id of the output in use; empty when there is none.
+    pub device: str = ""
+    pub devices: Vec<Device> = []
+    pub sessions: Vec<Session> = []
+}
+@derive(Eq, std.Json)
+pub enum Cmd {
+    Refresh
+    Volume(f32)
+    /// Change by hundredths.
+    Step(i32)
+    ToggleMute
+    Device(str)
+    Session(str, f32)
+    SessionMute(str, bool)
+    /// Keep the per-app list fresh; only while someone is looking at it.
+    Watch(bool)
+}
+
+/// Where the commands go; lives as long as the program.
+@derive(Copy) pub struct Sender { pub q: smooth.win.Queue }
+pub fn Sender.send(s: Sender, c: Cmd) needs { smooth.win.Mem } { s.q.send(1, std.json.encode(c)) }
+/// Ends the thread.
+pub fn Sender.end(s: Sender) needs { smooth.win.Mem } { s.q.send(0, "") }
+
+pub extern service Calls {
+    @c_symbol("smooth_sound") fn worker_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_levels") fn levels_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_sound_volume") fn volume_p() -> std.ffi.CFn<fn(u64, u64) -> i32>;
+    @c_symbol("smooth_sound_state") fn state_p() -> std.ffi.CFn<fn(u64, u64, u32) -> i32>;
+    @c_symbol("smooth_sound_device") fn device_p() -> std.ffi.CFn<fn(u64, u64) -> i32>;
+    @c_symbol("smooth_sound_default") fn default_p() -> std.ffi.CFn<fn(u64, i32, i32, u64) -> i32>;
+    @c_symbol("smooth_sound_property") fn property_p() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>;
+    @indirect fn set_default_endpoint(fp: u64, this: u64, id: u64, role: i32) -> i32;
+}
+
+// An object of ours that Windows tells about changes. Its only word is the queue of the worker.
+
+priv fn listener(q: smooth.win.Queue) -> u64 needs { smooth.win.Os, Calls } {
+    let volume: Vec<u64> = [Calls.volume_p().raw()]
+    let nothing = Calls.device_p().raw()
+    let devices: Vec<u64> = [Calls.state_p().raw(), nothing, nothing, Calls.default_p().raw(), Calls.property_p().raw()]
+    smooth.win.object([
+        smooth.win.Face { iid: smooth.win.IID_IAudioEndpointVolumeCallback, calls: move volume },
+        smooth.win.Face { iid: smooth.win.IID_IMMNotificationClient, calls: move devices },
+    ], [q.p], 0)
+}
+priv fn look_again(this: u64) needs { smooth.win.Mem } { Sender { q: smooth.win.Queue { p: smooth.win.data(this, 0) } }.send(.Refresh) }
+@c_fn("smooth_sound_volume")
+pub fn on_volume(this: u64, _data: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } { look_again(this) } }
+    0
+}
+@c_fn("smooth_sound_state")
+pub fn on_state(this: u64, _id: u64, _state: u32) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } { look_again(this) } }
+    0
+}
+/// Added or removed; its state changes as well, and that is enough.
+@c_fn("smooth_sound_device")
+pub fn on_device(_this: u64, _id: u64) -> i32 { 0 }
+@c_fn("smooth_sound_default")
+pub fn on_default(this: u64, _flow: i32, _role: i32, _id: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } { look_again(this) } }
+    0
+}
+@c_fn("smooth_sound_property")
+pub fn on_property(_this: u64, _id: u64, _key: u64) -> i32 { 0 }
+
+// Outputs.
+
+priv fn enumerator() -> smooth.win.IMMDeviceEnumerator needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IMMDeviceEnumerator { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.MMDeviceEnumerator, 0, smooth.win.CLSCTX_ALL, smooth.win.IID_IMMDeviceEnumerator)?) }
+}
+priv fn activate(d: smooth.win.IMMDevice, iid: smooth.win.Guid) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.own(d.activate(iid, smooth.win.CLSCTX_ALL, 0)?)
+}
+/// Something Windows knows about an output, `out` being the place for it: 24 bytes, of which the
+/// first two say what it is and the last sixteen hold it.
+priv fn property(s: smooth.win.IPropertyStore, fmtid: smooth.win.Guid, pid: u32, out: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let key = smooth.win.scratch(20)
+    smooth.win.write(key, fmtid)
+    smooth.win.write(key + 16, pid)
+    smooth.win.ok(s.get_value_raw(key, out))?
+}
+priv fn devices(e: smooth.win.IMMDeviceEnumerator) -> Vec<Device> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = e.enum_audio_endpoints(smooth.win.eRender, smooth.win.DEVICE_STATE_ACTIVE)?
+    let out: Vec<Device> = []
+    let v = smooth.win.scratch(24)
+    for i in 0..c.get_count()? {
+        let d = c.item(i)?
+        let s = d.open_property_store(smooth.win.STGM_READ)?
+        let form = smooth.win.PKEY_AudioEndpoint_FormFactor
+        let what: u32 = 1
+        if (try property(s, form.fmtid, form.pid, v)) is .Ok(_) && smooth.win.read<u16>(v) == smooth.win.VT_UI4 { what = smooth.win.read<u32>(v + 8) }
+        let _ = smooth.win.prop_variant_clear_raw(v)
+        let friendly = smooth.win.DEVPKEY_Device_FriendlyName
+        property(s, friendly.fmtid, friendly.pid, v)?
+        let name = if smooth.win.read<u16>(v) == smooth.win.VT_LPWSTR { smooth.win.text_at(smooth.win.word(v, 1)) } else { "" }
+        let _ = smooth.win.prop_variant_clear_raw(v)
+        // Headphones and headsets.
+        out.push(Device { id: smooth.platform.util.take(d.get_id()?), name, headphones: what == 3 || what == 5 })
+    }
+    out
+}
+
+/// The part of Windows that chooses the output. It is not in the documentation, but the only way,
+/// and the same since Windows 7.
+priv const POLICY: smooth.win.Guid = smooth.win.Guid { a: 0x870af99c, b: 0x171d, c: 0x4f9e, d: 0xc92b0cf4_3de60daf }
+priv const POLICY_CONFIG: smooth.win.Guid = smooth.win.Guid { a: 0xf8679f50, b: 0x850a, c: 0x41cf, d: 0xc8900229_0f43729c }
+priv fn policy() -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.own(smooth.win.co_create_instance(POLICY, 0, smooth.win.CLSCTX_ALL, POLICY_CONFIG)?)
+}
+priv fn choose(id: str) needs { smooth.win.Os, Calls } {
+    let p = policy() catch { _ => return }
+    let at = smooth.win.wide_at(id)
+    for role in [smooth.win.eConsole, smooth.win.eMultimedia, smooth.win.eCommunications] {
+        // Ten others come before it, after the three every object has.
+        let _ = Calls.set_default_endpoint(smooth.win.slot(p, 13), p, at, role)
+    }
+}
+
+// Volume of each app.
+
+@derive(Copy)
+struct Control {
+    c: smooth.win.IAudioSessionControl2
+    v: smooth.win.ISimpleAudioVolume
+}
+/// With the program each belongs to.
+priv fn controls(d: smooth.win.IMMDevice) -> Vec<(Control, str)> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let m = smooth.win.IAudioSessionManager2 { p: activate(d, smooth.win.IID_IAudioSessionManager2)? }
+    let l = m.get_session_enumerator()?
+    let out: Vec<(Control, str)> = []
+    for i in 0..l.get_count()? {
+        let c = smooth.win.IAudioSessionControl2.of(l.get_session(i)?.p)?
+        if c.get_state()? == smooth.win.AudioSessionStateExpired { continue }
+        let exe = ""
+        // Success with a 1 means that it is an ordinary program.
+        if c.is_system_sounds_session_raw() != 0 {
+            let pid = c.get_process_id() ?? 0
+            exe = smooth.platform.util.process_path(pid) ?? ""
+            if exe.is_empty() { continue }
+        }
+        out.push((Control { c, v: smooth.win.ISimpleAudioVolume.of(c.p)? }, exe))
+    }
+    out
+}
+priv fn sessions(d: smooth.win.IMMDevice) -> Vec<Session> needs { smooth.win.Os } {
+    let out: Vec<Session> = []
+    let all = controls(d) catch { _ => return out }
+    for (s, exe) in all {
+        let playing = (s.c.get_state() ?? smooth.win.AudioSessionStateInactive) == smooth.win.AudioSessionStateActive
+        if out.find_index({ o => o.exe == exe }) is .Some(i) {
+            out[i].playing = out[i].playing || playing
+        } else {
+            out.push(Session { exe: exe.clone(), volume: s.v.get_master_volume() ?? 1.0, muted: (s.v.get_mute() ?? 0) != 0, playing })
+        }
+    }
+    sort(mut out)
+    out
+}
+/// What plays comes first, the sounds of the system last.
+pub fn sort(mut all: Vec<Session>) {
+    all.sort_by { (a: Session, b: Session) -> Ordering =>
+        if a.exe.is_empty() != b.exe.is_empty() { if a.exe.is_empty() { .Greater } else { .Less } }
+        else if a.playing != b.playing { if a.playing { .Less } else { .Greater } }
+        else { a.exe.lower().cmp(b.exe.lower()) }
+    }
+}
+
+// The worker.
+
+/// The command to do next when `c` came in after `next`, or nothing when they are two separate
+/// things. A dragged slider sends many values; only the latest matters.
+pub fn merge(next: Cmd, c: Cmd) -> Option<Cmd> {
+    if c is .Refresh { return .Some(next.clone()) }
+    if next is .Refresh || next is .Volume(_) && c is .Volume(_) { return .Some(c.clone()) }
+    if next is .Session(a, _) && c is .Session(b, _) && a == b { return .Some(c.clone()) }
+    if next is .Step(a) && c is .Step(b) { return .Some(.Step(std.num.clamp(a, -1000, 1000) + std.num.clamp(b, -1000, 1000))) }
+    .None
+}
+
+pub fn start() -> Sender needs { smooth.win.Mem, Calls } {
+    let q = smooth.win.Queue.new()
+    smooth.win.spawn(Calls.worker_p().raw(), q.p)
+    Sender { q }
+}
+@c_fn("smooth_sound")
+pub fn worker(arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            run(smooth.win.Queue { p: arg }) catch { _ => () }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+
+/// The output in use.
+struct Open {
+    d: smooth.win.IMMDevice
+    v: smooth.win.IAudioEndpointVolume
+    id: str
+}
+priv fn Open.drop(o: Open, callback: u64) needs { smooth.win.Os } {
+    o.v.unregister_control_change_notify(callback) catch { _ => () }
+    o.v.drop()
+    o.d.drop()
+}
+priv fn set_volume(v: smooth.win.IAudioEndpointVolume, x: f32) needs { smooth.win.Os } {
+    let _ = v.set_master_volume_level_scalar_raw(x.clamp(0.0, 1.0), 0)
+    let _ = v.set_mute_raw(if x <= 0.001 { 1 } else { 0 }, 0)
+}
+priv fn obey(o: Open, cmd: Cmd) needs { smooth.win.Os } {
+    match cmd {
+        .Volume(x) => set_volume(o.v, x)
+        .Step(n) => {
+            let now = o.v.get_master_volume_level_scalar() ?? 0.0
+            set_volume(o.v, ((now * 100.0).round() + n.to_f32()) / 100.0)
+        }
+        .ToggleMute => {
+            let muted = (o.v.get_mute() ?? 0) != 0
+            let _ = o.v.set_mute_raw(if muted { 0 } else { 1 }, 0)
+        }
+        .Session(exe, x) => {
+            for (s, name) in controls(o.d) ?? [] {
+                if name != exe { continue }
+                let _ = s.v.set_master_volume_raw(x.clamp(0.0, 1.0), 0)
+                let _ = s.v.set_mute_raw(0, 0)
+            }
+        }
+        .SessionMute(exe, on) => {
+            for (s, name) in controls(o.d) ?? [] { if name == exe { let _ = s.v.set_mute_raw(if on { 1 } else { 0 }, 0) } }
+        }
+        _ => {}
+    }
+}
+priv fn run(q: smooth.win.Queue) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let e = enumerator()?
+    let ours = listener(q)
+    let on_device = smooth.win.query(ours, smooth.win.IID_IMMNotificationClient)?
+    e.register_endpoint_notification_callback(on_device) catch { _ => () }
+    // All of the above stays until the end.
+    let floor = smooth.win.Pool.mark()
+    let open: Option<Open> = .None
+    let last = Sound {}
+    let watch = false
+    let next: Cmd = .Refresh
+    // Taken from the queue, but not yet its turn.
+    let kept: Option<Cmd> = .None
+    loop {
+        let id = ""
+        let current: Option<smooth.win.IMMDevice> = .None
+        if (try e.get_default_audio_endpoint(smooth.win.eRender, smooth.win.eMultimedia)) is .Ok(d) {
+            current = .Some(d)
+            if (try d.get_id()) is .Ok(p) { id = smooth.platform.util.take(p) }
+        }
+        let was = if open is .Some(o) { o.id.clone() } else { "" }
+        if was != id {
+            if open is .Some(o) { o.drop(ours) }
+            open = .None
+            if current is .Some(d) {
+                if (try activate(d, smooth.win.IID_IAudioEndpointVolume)) is .Ok(p) {
+                    let v = smooth.win.IAudioEndpointVolume { p }
+                    v.register_control_change_notify(ours) catch { _ => () }
+                    open = .Some(Open { d: d.keep(), v: v.keep(), id: id.clone() })
+                }
+            }
+        }
+        if open is .Some(o) { obey(o, next) }
+        match next {
+            .Device(id) => choose(id)
+            .Watch(on) => { watch = on }
+            _ => {}
+        }
+        let now = Sound { device: id, devices: devices(e) ?? [] }
+        if open is .Some(o) {
+            now.volume = o.v.get_master_volume_level_scalar() ?? 0.0
+            now.muted = (o.v.get_mute() ?? 0) != 0
+            if watch { now.sessions = sessions(o.d) }
+        }
+        if now != last {
+            smooth.win.tell(SOUND, std.json.encode(now))
+            last = move now
+        }
+        smooth.win.Pool.drain(floor)
+
+        if kept is .Some(c) {
+            next = c.clone()
+            kept = .None
+        } else {
+            next = .Refresh
+            if q.wait(if watch { 900 } else { smooth.win.FOREVER }) is .Some((kind, text)) {
+                if kind == 0 { break }
+                next = std.json.decode(text) catch { _ => Cmd.Refresh }
+            }
+        }
+        let ended = false
+        while kept is .None && q.next() is .Some((kind, text)) {
+            if kind == 0 {
+                ended = true
+                break
+            }
+            let c: Cmd = std.json.decode(text) catch { _ => Cmd.Refresh }
+            if merge(next, c) is .Some(both) { next = both.clone() } else { kept = .Some(c) }
+        }
+        if ended { break }
+    }
+    if open is .Some(o) { o.drop(ours) }
+    e.unregister_endpoint_notification_callback(on_device) catch { _ => () }
+}
+
+// Levels.
+
+pub const BANDS: u64 = 5
+
+/// Listen to what is being played and report how loud each band is, about 30 times a second.
+/// Only the loudness leaves this file; the sound itself is thrown away.
+pub fn listen() needs { smooth.win.Mem, Calls } {
+    let me = smooth.win.shared(LISTENING) + 1
+    smooth.win.set_shared(LISTENING, me)
+    smooth.win.spawn(Calls.levels_p().raw(), me)
+}
+pub fn stop_listening() needs { smooth.win.Mem } { smooth.win.set_shared(LISTENING, smooth.win.shared(LISTENING) + 1) }
+
+@c_fn("smooth_levels")
+pub fn levels(me: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            while smooth.win.shared(LISTENING) == me {
+                // The output may change or vanish; start over with whatever is there.
+                capture(me) catch { _ => () }
+                smooth.win.Pool.drain(0)
+                smooth.win.Base.pause(500)
+            }
+            // The thread goes on to something else.
+            smooth.win.co_uninitialize()
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+
+priv const N: u64 = 1024
+priv fn capture(me: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let d = enumerator()?.get_default_audio_endpoint(smooth.win.eRender, smooth.win.eMultimedia)?
+    let c = smooth.win.IAudioClient { p: activate(d, smooth.win.IID_IAudioClient)? }
+    let format = smooth.win.scratch(8)
+    smooth.win.ok(c.get_mix_format_raw(format))?
+    let f = smooth.win.word(format, 0)
+    let channels = smooth.win.read<u16>(f + 2).to_u64()
+    let rate = smooth.win.read<u32>(f + 4).to_f32()
+    let bits = smooth.win.read<u16>(f + 14)
+    let r = c.initialize_raw(smooth.win.AUDCLNT_SHAREMODE_SHARED, smooth.win.AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, 0)
+    smooth.win.co_task_mem_free(f)
+    smooth.win.ok(r)?
+    // The shared mix is always 32-bit float.
+    if bits != 32 || channels == 0 { return }
+    let cap = smooth.win.IAudioCaptureClient { p: smooth.win.own(c.get_service(smooth.win.IID_IAudioCaptureClient)?) }
+    c.start()?
+    let ring: Vec<f32> = std.Vec.filled(N, 0.0)
+    let at: u64 = 0
+    let out: Vec<f32> = std.Vec.filled(BANDS, 0.0)
+    let quiet: u64 = 0
+    // Where the sound is, how much of it, and what is to be said about it.
+    let packet = smooth.win.scratch(16)
+    while smooth.win.shared(LISTENING) == me {
+        smooth.win.Base.pause(33)
+        let any = false
+        while cap.get_next_packet_size()? > 0 {
+            smooth.win.ok(cap.get_buffer_raw(packet, packet + 8, packet + 12, 0, 0))?
+            let from = smooth.win.word(packet, 0)
+            let n = smooth.win.read<u32>(packet + 8)
+            let silent = smooth.win.read<u32>(packet + 12) & smooth.win.AUDCLNT_BUFFERFLAGS_SILENT.to_u32() != 0 || from == 0
+            let samples = std.ffi.Ptr.from_raw<f32>(from)
+            for i in 0..n.to_u64() {
+                let sum: f32 = 0.0
+                if !silent { for k in 0..channels { sum += samples.read_at(i * channels + k) } }
+                ring[at] = sum / channels.to_f32()
+                at = (at + 1) % N
+            }
+            any = any || n > 0 && !silent
+            cap.release_buffer(n)?
+        }
+        let now: Vec<f32> = if any { bands(ring, at, rate) } else { std.Vec.filled(BANDS, 0.0) }
+        let loud = false
+        for i in 0..BANDS {
+            // Up at once, down gently.
+            out[i] = if now[i] > out[i] { out[i] + (now[i] - out[i]) * 0.65 } else { out[i] * 0.80 + now[i] * 0.20 }
+            loud = loud || out[i] >= 0.01
+        }
+        quiet = if loud { 0 } else { quiet + 1 }
+        if quiet < 4 { smooth.win.tell(LEVELS, std.json.encode(out)) }
+    }
+    c.stop()?
+}
+
+/// Loudness of five bands, 0–1, from the last `N` samples.
+pub fn bands(ring: [f32], at: u64, rate: f32) -> Vec<f32> {
+    let n = N.to_f32()
+    let re: Vec<f32> = std.Vec.with_capacity(N)
+    for i in 0..N { re.push(ring[(at + i) % N] * (0.5 - 0.5 * (std.f32.TAU * i.to_f32() / n).cos())) }
+    let im: Vec<f32> = std.Vec.filled(N, 0.0)
+    fft(mut re, mut im)
+    let edges: [f32; 6] = [50.0, 160.0, 400.0, 1000.0, 3000.0, 10000.0]
+    let out: Vec<f32> = []
+    for b in 0..BANDS {
+        let lo = place(edges[b], rate)
+        let hi = std.num.max(place(edges[b + 1], rate), lo + 1)
+        let peak: f32 = 0.0
+        for k in lo..hi { peak = peak.max(re[k].hypot(im[k])) }
+        peak = peak / (n / 4.0)
+        // Music gets quieter towards the treble; lift it so that all bars dance.
+        let db = 20.0 * (peak * (1.0 + b.to_f32() * 0.9)).max(0.000001).log10()
+        out.push(((db + 52.0) / 46.0).clamp(0.0, 1.0))
+    }
+    out
+}
+priv fn place(hz: f32, rate: f32) -> u64 { std.num.clamp((hz * N.to_f32() / rate).to_u64(), 1, N / 2 - 1) }
+priv fn fft(mut re: Vec<f32>, mut im: Vec<f32>) {
+    let n = re.len()
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n >> 1
+        while j & bit != 0 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j | bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let len: u64 = 2
+    while len <= n {
+        let (ws, wc) = (0.0 - std.f32.TAU / len.to_f32()).sin_cos()
+        let s: u64 = 0
+        while s < n {
+            let (cr, ci) = (1.0f32, 0.0f32)
+            for k in s..s + len / 2 {
+                let m = k + len / 2
+                let tr = re[m] * cr - im[m] * ci
+                let ti = re[m] * ci + im[m] * cr
+                re[m] = re[k] - tr
+                im[m] = im[k] - ti
+                re[k] += tr
+                im[k] += ti
+                let turned = cr * wc - ci * ws
+                ci = cr * ws + ci * wc
+                cr = turned
+            }
+            s += len
+        }
+        len = len << 1
+    }
+}

@@ -1,0 +1,489 @@
+/// Doing what was asked for.
+namespace smooth.shell.app
+
+/// Where an action was started.
+@derive(Copy)
+pub struct At {
+    pub monitor: u64
+    pub slot: smooth.shell.ui.Slot
+    pub from: smooth.shapes.Rect
+    pub x: f32
+    pub y: f32
+}
+
+pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } {
+    // A menu is gone once something was chosen from it.
+    if at.slot is .Menu { a.close_menu() }
+    match act {
+        .None | .Slide(_) => ()
+        .Open(w) => match w {
+            .Menu(m) => {
+                // A menu of the bar has nothing to do with the panel that is open next to it.
+                let other = at.slot is .Bar(i) && a.shown.panel is .Some(p) && smooth.shell.overlay.grows_from(p.what) != .Some(i)
+                if other { a.close(false) }
+                a.open_menu(m, at.monitor, at.x, at.y)
+            }
+            // It must not take the keyboard from whatever the screenshot is for.
+            .Shot => a.open_soft(.Shot, at.monitor, at.from)
+            .Windows(_) => a.open(w, .Some(at.monitor), .Some(at.from))
+            _ => a.open(w, .Some(at.monitor), .None)
+        }
+        .Toggle(w) => {
+            if a.is_open(w, at.monitor) && !a.soft { a.close(true) } else { a.open(w, .Some(at.monitor), if w is .Widget(.Apps) { .Some(at.from) } else { .None }) }
+        }
+        .Close => a.close(true)
+
+        .App(id) => a.app(id)
+        .Windows(id) => a.open(.Windows(id.clone()), .Some(at.monitor), .Some(at.from))
+        .Launch(id) | .NewWindow(id) => a.launch(id, false)
+        .Admin(id) => a.launch(id, true)
+        .Pin(id) => {
+            let v = a.st.pins()
+            if !v.contains(id) { v.push(id.clone()) }
+            a.set({ mut c => { c.bar.pins = .Some(v.clone()) } })
+        }
+        .Unpin(id) => {
+            let v = a.st.pins()
+            v.retain { p => p != id }
+            a.set({ mut c => { c.bar.pins = .Some(v.clone()) } })
+        }
+        .StartPin(id, on) => {
+            let v = smooth.shell.views.start.pinned(a.st)
+            v.retain { p => p != id }
+            if on { v.push(id.clone()) }
+            a.set({ mut c => { c.bar.start_pins = .Some(v.clone()) } })
+        }
+        .Uninstall(id) => {
+            a.expect()
+            a.close(false)
+            if a.st.app(id) is .Some(x) {
+                if x.remove is .Package(_) { a.say(smooth.core.i18n.tr("Uninstalling {}").replace("{}", x.name), "") }
+                smooth.shell.jobs.uninstall(x)
+            }
+        }
+        .HideApp(id) => a.set({ mut c => c.bar.hidden_apps.push(id.clone()) })
+        .ChooseIcon(id) => {
+            a.close(false)
+            smooth.shell.jobs.choose_icon(id)
+        }
+        .ResetIcon(id) => a.set({ mut c => { let _ = c.bar.icons.shift_remove(id) } })
+        .CloseApp(id) => for h in a.windows_of(id) { smooth.platform.wins.close(h) }
+        .EndTask(id) => {
+            let pids: Vec<u32> = []
+            for w in a.st.wins { if a.belongs(w.hwnd, id) && !pids.contains(w.pid) { pids.push(w.pid) } }
+            let failed = false
+            for p in pids { if !smooth.platform.wins.end_task(p) { failed = true } }
+            if failed { a.say(smooth.core.i18n.tr("Windows did not allow it"), a.st.app_name(id)) }
+        }
+        .EndProcess(pid) => { if !smooth.platform.wins.end_task(pid) { a.say(smooth.core.i18n.tr("Windows did not allow it"), "") } }
+        .Window(h) => {
+            a.close(false)
+            smooth.platform.wins.activate(h)
+        }
+        .CloseWindow(h) => {
+            smooth.platform.wins.close(h)
+            a.after(.Windows, 200)
+        }
+
+        .Media(c) => {
+            // Do not wait for the player to answer.
+            if c is .Toggle && a.st.track is .Some(t) {
+                a.st.track = .Some(smooth.platform.media.Track { position: t.now(), at: smooth.win.now(), playing: !t.playing, ..t.clone() })
+                a.dirty |= smooth.shell.views.MEDIA
+            }
+            a.to.media.send(c)
+        }
+        .Timer(s) => a.timer(s, false)
+        .Focus => a.timer(a.st.cfg.home.focus_minutes * 60, true)
+        .TimerPause => {
+            if a.st.timer is .Some(t) {
+                a.st.timer = .Some(if t.paused is .Some(left) { smooth.shell.state.Timer { ends: smooth.win.now() + left, paused: .None, ..t } } else { smooth.shell.state.Timer { paused: .Some(t.left()), ..t } })
+            }
+            a.cancel(.Second)
+            a.dirty |= smooth.shell.views.TIMER
+        }
+        .TimerStop => {
+            a.st.timer = .None
+            a.cancel(.Second)
+            a.dirty |= smooth.shell.views.TIMER
+        }
+
+        .Tab(t) => {
+            a.set_field(.None)
+            a.st.tab = t
+            a.dirty |= smooth.shell.views.VIEW
+        }
+        .Paste(id) => a.paste(id)
+        .StashCopy(id) => a.copy_item(id)
+        .Sort(s) => a.sort_clips(s)
+        .Edit(p) => a.draw_on(p)
+        .StashPin(id) => {
+            for i in mut a.st.stash.items { if i.id == id { i.pinned = !i.pinned } }
+            a.forget_pictures([])
+        }
+        .StashDelete(id) => {
+            let gone = a.st.stash.remove(id)
+            a.forget_pictures(gone)
+        }
+        .StashClear => {
+            let gone = a.st.stash.clear()
+            a.forget_pictures(gone)
+        }
+        .TodoDone(i) => {
+            if i < a.st.todos.len() { a.st.todos[i].done = !a.st.todos[i].done }
+            a.todos_changed()
+        }
+        .TodoDelete(i) => {
+            if i < a.st.todos.len() { let _ = a.st.todos.try_remove(i) }
+            a.todos_changed()
+        }
+        .Agent(id) => {
+            if a.st.toast is .Some(t) && t.to is .Thread(x) && x == id {
+                a.st.toast = .None
+                a.dirty |= smooth.shell.views.NOTES
+            }
+            if smooth.platform.agents.root() is .Some(r) && smooth.platform.agents.link(r, id) is .Some(link) { a.go_to(link) }
+        }
+        .NoteOpen(id) => {
+            let note = a.st.notes.find { n => n.id == id }
+            if note is .None && a.st.toast is .Some(t) { note = .Some(t.note.clone()) }
+            a.dismiss(id)
+            if note is .Some(n) && !n.aumid.is_empty() {
+                a.app(a.st.sender(n))
+                a.close(false)
+            }
+        }
+        .NoteDismiss(id) => a.dismiss(id)
+        .NotesClear => {
+            smooth.platform.notify.send(a.to.notes, .Clear)
+            a.st.notes.clear()
+            a.st.toast = .None
+            a.dirty |= smooth.shell.views.NOTES
+        }
+        .CopyCode => {
+            if a.st.code is .Some(c) {
+                let code = c.clone()
+                if a.put_text(code.digits) {
+                    a.st.code = .Some(smooth.shell.state.Code { digits: code.digits, from: code.from, copied: true, until: smooth.win.now() + 1800 * MS })
+                    a.dirty |= smooth.shell.views.PILL
+                }
+            }
+        }
+
+        .Day(d) => {
+            a.st.day = d
+            a.dirty |= smooth.shell.views.VIEW
+        }
+        .Month => {
+            a.st.month = !a.st.month
+            a.dirty |= smooth.shell.views.VIEW
+        }
+        .EventDelete(i) => {
+            if i < a.st.own.len() { let _ = a.st.own.try_remove(i) }
+            a.events_changed()
+        }
+        .Field(f) => a.set_field(.Some(f))
+        .Submit(f) => a.submit(f)
+        .Result(i) => { if i < a.st.results.len() { a.act(a.st.results[i].act.clone(), at) } }
+
+        .Session(s) => {
+            a.close(false)
+            a.save()
+            match s {
+                .Lock => smooth.platform.util.lock()
+                .Sleep => smooth.platform.util.sleep()
+                .SignOut => smooth.platform.util.sign_out()
+                .Restart => smooth.platform.util.restart()
+                .ShutDown => smooth.platform.util.shut_down()
+            }
+        }
+
+        .Wifi(on) => {
+            a.st.net.wifi = .Some(on)
+            a.to.net.send(.WifiPower(on))
+            a.dirty |= smooth.shell.views.NET
+        }
+        .Bluetooth(on) => {
+            a.st.net.bluetooth = .Some(on)
+            a.to.net.send(.BluetoothPower(on))
+            a.dirty |= smooth.shell.views.NET
+        }
+        .Connect(ssid, ask) => {
+            if ask {
+                a.st.set_draft(.WifiPassword, "")
+                a.st.wifi_ask = .Some(ssid.clone())
+                a.set_field(.Some(.WifiPassword))
+                a.dirty |= smooth.shell.views.VIEW
+            } else {
+                a.st.wifi_ask = .None
+                a.to.net.send(.Connect(ssid.clone(), .None))
+            }
+        }
+        .Disconnect => a.to.net.send(.Disconnect)
+        .Output(id) => {
+            a.st.sound.device = id.clone()
+            a.to.audio.send(.Device(id.clone()))
+            a.dirty |= smooth.shell.views.SOUND
+        }
+        .Mute => {
+            a.st.sound.muted = !a.st.sound.muted
+            a.to.audio.send(.ToggleMute)
+            a.dirty |= smooth.shell.views.SOUND
+        }
+        .MuteApp(exe, on) => {
+            for s in mut a.st.sound.sessions { if s.exe == exe { s.muted = on } }
+            a.to.audio.send(.SessionMute(exe.clone(), on))
+            a.dirty |= smooth.shell.views.SOUND
+        }
+        .Mode(m) => {
+            let _ = smooth.platform.power.set_mode(m)
+            a.st.mode = smooth.platform.power.mode()
+            a.dirty |= smooth.shell.views.POWER
+        }
+        .Plan(id) => {
+            let _ = smooth.platform.power.set_plan(id)
+            a.st.plans = smooth.platform.power.plans()
+            a.st.mode = smooth.platform.power.mode()
+            a.dirty |= smooth.shell.views.POWER
+        }
+
+        .Tray(i) => {
+            let now = smooth.win.now()
+            let gap = smooth.platform.tray.double_click_time().to_u64()
+            let again = if a.tray_click is .Some((k, t)) { k == i && now.saturating_sub(t) < gap * MS } else { false }
+            a.tray_click = .None
+            if !again {
+                a.tray_click = .Some((i, now))
+                a.later(.TrayClick, gap)
+            }
+            a.tray_icon(i, if again { .Double } else { .Left })
+        }
+        .TrayMenu(i) => a.tray_icon(i, .Right)
+
+        .Wallpaper(p) => smooth.shell.jobs.set_wallpaper(p)
+        .ScreenDay(d) => {
+            a.st.screen_day = std.num.clamp(d, -59, 0)
+            a.dirty |= smooth.shell.views.VIEW | smooth.shell.views.SCREEN
+        }
+        .Url(u) => a.go_to(u)
+        .Reveal(p) => {
+            a.expect()
+            a.close(false)
+            smooth.shell.jobs.reveal(p)
+        }
+        .Copy(t) => {
+            if a.put_text(t) {
+                a.close(true)
+                a.say(smooth.core.i18n.tr("Copied"), t)
+            }
+        }
+        .Town(t) => {
+            a.st.set_draft(.Town, "")
+            a.set_field(.None)
+            a.set({ mut c => { c.weather.town = .Some(t.clone()) } })
+        }
+        .Set(change) => a.set({ mut c => smooth.shell.change.apply(mut c, change) })
+        .Autostart(on) => {
+            let wrong = ""
+            smooth.shell.install.set_autostart(on) catch { e => { wrong = smooth.platform.util.message(e) } }
+            if !wrong.is_empty() { a.say(smooth.core.i18n.tr("That did not work"), wrong) }
+            a.st.autostart = smooth.shell.install.autostart()
+            a.dirty |= smooth.shell.views.VIEW
+        }
+        .ClaudeSetup => {
+            let wrong = ""
+            smooth.shell.install.claude_setup() catch { e => { wrong = e.text.clone() } }
+            if wrong.is_empty() { a.say("Claude Code", smooth.core.i18n.tr("Connected. The limits appear after its next answer.")) } else { a.say(smooth.core.i18n.tr("That did not work"), wrong) }
+            a.st.claude_ready = smooth.shell.install.claude_ready()
+            a.dirty |= smooth.shell.views.VIEW | smooth.shell.views.LIMITS
+        }
+        .LookForUpdate => a.look_for_update()
+        .Update => {
+            if !a.st.update.busy() && a.st.update.newer() is .Some(r) {
+                a.st.update.stage = .Fetching(0.0)
+                a.dirty |= smooth.shell.views.UPDATE
+                smooth.shell.update.fetch(r, a.run.trial)
+            }
+        }
+        .ColorPicker => {
+            a.close(false)
+            smooth.shell.pick.colour()
+        }
+        .Quit => a.quit()
+        .RestartExplorer => smooth.shell.jobs.restart_explorer()
+    }
+}
+/// Is this a window of that app?
+pub fn App.belongs(a: App, h: u64, id: str) -> bool { if a.st.owner.lookup(h) is .Some(o) { o == id } else { false } }
+/// Open an address, whatever kind it is.
+pub fn App.go_to(mut a: App, url: str) needs { World } {
+    a.expect()
+    a.close(false)
+    smooth.shell.jobs.open(url)
+}
+
+pub fn App.windows_of(a: App, id: str) -> Vec<u64> { if (a.st.tasks.find { t => t.id == id }) is .Some(t) { t.windows.clone() } else { [] } }
+/// A click on an app: start it, bring it forward, put it away, or go to its next window.
+pub fn App.app(mut a: App, id: str) needs { World } {
+    let w = a.windows_of(id)
+    if w.is_empty() { return a.launch(id, false) }
+    a.close(false)
+    let front = w.contains(a.st.active) && !(a.st.wins.any { x => x.hwnd == a.st.active && x.minimized })
+    if front && w.len() == 1 {
+        a.poke(id, .Dip)
+        smooth.platform.wins.minimize(w[0])
+        return
+    }
+    a.poke(id, .Hop(smooth.shell.surface.STEP))
+    // The one at the very back comes next, so clicking again goes through all of them.
+    smooth.platform.wins.activate(if front { w[w.len() - 1] } else { w[0] })
+}
+pub fn App.launch(mut a: App, id: str, admin: bool) needs { World } {
+    a.expect()
+    a.close(false)
+    a.starts(id)
+    smooth.shell.jobs.launch(id, admin)
+}
+pub fn App.timer(mut a: App, secs: i64, focus: bool) needs { World } {
+    a.st.timer = .Some(smooth.shell.state.Timer { total: secs, ends: smooth.win.now() + std.num.max(secs, 1).to_u64() * SECOND, paused: .None, focus })
+    a.cancel(.Second)
+    a.dirty |= smooth.shell.views.TIMER
+    if a.shows(.Start) { a.close(true) }
+}
+pub fn App.dismiss(mut a: App, id: u32) needs { World } {
+    if id != 0 {
+        smooth.platform.notify.send(a.to.notes, .Remove(id))
+        a.st.notes.retain { n => n.id != id }
+    }
+    if a.st.toast is .Some(t) && t.note.id == id { a.st.toast = .None }
+    a.dirty |= smooth.shell.views.NOTES
+}
+pub fn App.tray_icon(mut a: App, i: u64, c: smooth.platform.tray.Click) needs { World } {
+    if i < a.st.tray.len() {
+        let (x, y) = smooth.platform.util.cursor()
+        smooth.platform.tray.click(a.st.tray[i], c, x, y)
+    }
+}
+pub fn App.put_text(a: App, t: str) -> bool needs { World } {
+    // Automatic checks leave the user's clipboard alone.
+    a.run.hands_off || smooth.platform.clipboard.write(a.host, .Text(t.clone()))
+}
+pub fn App.todos_changed(mut a: App) needs { World } {
+    a.unsaved.todos = true
+    a.after(.Save, 500)
+    a.dirty |= smooth.shell.views.LISTS
+}
+pub fn App.events_changed(mut a: App) needs { World } {
+    a.unsaved.own = true
+    a.after(.Save, 500)
+    a.dirty |= smooth.shell.views.AGENDA
+}
+
+pub fn App.emptied(mut a: App, f: smooth.shell.state.Field) {
+    a.st.set_draft(f, "")
+    a.dirty |= smooth.shell.views.EDIT
+}
+/// Enter in a field, or the button next to it.
+pub fn App.submit(mut a: App, f: smooth.shell.state.Field) needs { World } {
+    let text = a.st.draft(f).trim()
+    match f {
+        .Search | .Filter | .Clips => ()
+        .Todo | .Agenda => {
+            let today = a.st.today()
+            let .Some(e) = smooth.core.quickadd.parse(text, today) else { return }
+            // On another day's page a day has to be named only to mean a different one.
+            let day = if f is .Agenda && e.day == today { a.st.day } else { e.day }
+            if f is .Todo && e.minutes is .None {
+                a.st.todos.push(smooth.core.store.Todo { text: e.title.clone(), done: false, day })
+                a.todos_changed()
+            } else {
+                a.st.own.push(smooth.core.store.OwnEvent { title: e.title.clone(), start: day.at(e.minutes ?? 0) })
+                a.events_changed()
+                if f is .Todo { a.st.day = day }
+            }
+            a.emptied(f)
+        }
+        .Timer => {
+            if smooth.core.quickadd.duration(text) is .Some(s) {
+                a.emptied(f)
+                a.set_field(.None)
+                a.timer(s, false)
+            }
+        }
+        .WifiPassword => {
+            if a.st.wifi_ask is .Some(ssid) { a.to.net.send(.Connect(ssid.clone(), .Some(a.st.draft(f)))) }
+            a.st.wifi_ask = .None
+            a.emptied(f)
+            a.set_field(.None)
+            a.dirty |= smooth.shell.views.VIEW
+        }
+        .Town => {
+            if !a.st.towns.is_empty() {
+                let t = a.st.towns[0].clone()
+                a.emptied(f)
+                a.set_field(.None)
+                a.set({ mut c => { c.weather.town = .Some(t.clone()) } })
+            }
+        }
+        .Calendar => {
+            let url = if text.starts_with("webcal://") { "https://${text[9..]}" } else { text }
+            if url.starts_with("http://") { a.say(smooth.core.i18n.tr("Only addresses that start with https:// work"), "") } else if url.starts_with("https://") {
+                a.emptied(f)
+                a.set_field(.None)
+                a.set({ mut c => { if !c.feeds.calendars.contains(url) { c.feeds.calendars.push(url.clone()) } } })
+            }
+        }
+        .Limits => {
+            // Explorer copies paths in quotes.
+            let from = text.trim_matches("\"")
+            if from.starts_with("http://") { a.say(smooth.core.i18n.tr("Only addresses that start with https:// work"), "") } else if from.starts_with("https://") || !from.is_empty() && smooth.platform.util.is_file(from) {
+                a.emptied(f)
+                a.set_field(.None)
+                a.set({ mut c => { if !c.ai.sources.contains(from) { c.ai.sources.push(from.clone()) } } })
+            } else if !from.is_empty() { a.say(smooth.core.i18n.tr("There is no such file"), from) }
+        }
+        .Name | .Font | .Github => a.set_field(.None)
+    }
+}
+/// The user's name in what was typed; a pasted address of the profile is fine too.
+pub fn profile(t: str) -> str {
+    let name = t.trim()
+    while name.ends_with("/") { name = name[0..name.len() - 1].clone() }
+    for sep in ["/", "@"] {
+        let parts = name.split(sep)
+        name = parts[parts.len() - 1].clone()
+    }
+    name
+}
+/// Fields that hold a setting take effect when they are left.
+pub fn App.commit_field(mut a: App) needs { World } {
+    let f: smooth.shell.state.Field = if a.st.field is .Some(f) { f } else { return }
+    let t = a.st.draft(f).trim()
+    match f {
+        .Name => a.set({ mut c => { c.general.name = t.clone() } })
+        .Font => a.set({ mut c => { c.look.font = t.clone() } })
+        .Github => a.set({ mut c => { c.feeds.github = profile(t) } })
+        _ => ()
+    }
+}
+
+/// The colour under the pointer, and the click that takes it.
+pub fn App.picked(mut a: App, p: Option<smooth.shell.pick.Picked>) needs { World } {
+    a.shown.tip = .None
+    a.dirty |= smooth.shell.views.VIEW
+    let p: smooth.shell.pick.Picked = if p is .Some(p) { p } else { return }
+    let hex = smooth.shapes.rgb(p.red.to_u32() << 16 | p.green.to_u32() << 8 | p.blue.to_u32()).hex()
+    if p.taken {
+        let _ = a.put_text(hex)
+        a.keep(.Text(hex.clone()))
+        a.say(smooth.core.i18n.tr("Copied"), hex)
+    } else { a.cursor_tip(hex) }
+}
+
+/// To-dos ticked off before today have done their duty.
+pub fn App.tidy(mut a: App) {
+    let today = a.st.today()
+    a.st.todos.retain { t => !(t.done && t.day < today) }
+    let old = a.st.now - 90 * smooth.core.date.DAY
+    a.st.own.retain { e => e.start > old }
+}

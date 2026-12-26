@@ -1,0 +1,83 @@
+/// Minimal effect graph nodes for the compositor's effect factory: it only needs to be told which
+/// Direct2D effect it is and what its properties are.
+namespace smooth.compose
+
+/// `source` is an `IGraphicsEffectSource`.
+pub fn saturation(source: u64, amount: f32) -> u64 needs { Draw } fails { smooth.win.Hr } {
+    effect(smooth.win.CLSID_D2D1Saturation, source, [single(amount)?])?
+}
+pub fn blur(source: u64, sigma: f32) -> u64 needs { Draw } fails { smooth.win.Hr } {
+    // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
+    let one = values()?.create_u_int32(1)?
+    effect(smooth.win.CLSID_D2D1GaussianBlur, source, [single(sigma)?, one, one])?
+}
+priv fn values() -> smooth.win.IPropertyValueStatics needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IPropertyValueStatics.statics("Windows.Foundation.PropertyValue")?
+}
+/// A number in a box.
+pub fn single(v: f32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { values()?.create_single(v)? }
+
+/// What it takes to make effects.
+pub bundle Draw = { smooth.win.Os, Calls }
+
+pub extern service Calls {
+    @c_symbol("smooth_effect_id") fn id_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<smooth.win.Guid>) -> i32>;
+    @c_symbol("smooth_effect_mapping") fn mapping_p() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>;
+    @c_symbol("smooth_effect_count") fn count_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u32>) -> i32>;
+    @c_symbol("smooth_effect_property") fn property_p() -> std.ffi.CFn<fn(u64, u32, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_effect_source") fn source_p() -> std.ffi.CFn<fn(u64, u32, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_effect_sources") fn sources_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u32>) -> i32>;
+}
+
+/// Words of the object: its source, up to three properties, how many they are, the number of the
+/// Direct2D effect.
+priv fn effect(id: smooth.win.Guid, source: u64, props: Vec<u64>) -> u64 needs { Draw } fails { smooth.win.Hr } {
+    let data: Vec<u64> = [source, 0, 0, 0, props.len(), 0, 0]
+    for i in 0..props.len() { data[1 + i] = smooth.win.query(props[i], smooth.win.IID_IPropertyValue)? }
+    let named = smooth.win.inspectable()
+    let calls: Vec<u64> = [Calls.id_p().raw(), Calls.mapping_p().raw(), Calls.count_p().raw(), Calls.property_p().raw(), Calls.source_p().raw(), Calls.sources_p().raw()]
+    // Its name, which is empty, and setting it.
+    named.push(smooth.win.Base.nothing_p().raw())
+    named.push(smooth.win.Base.refuse_p().raw())
+    let faces: Vec<smooth.win.Face> = [
+        smooth.win.Face { iid: smooth.win.IID_IGraphicsEffect, calls: move named },
+        smooth.win.Face { iid: smooth.win.IID_IGraphicsEffectSource, calls: smooth.win.inspectable() },
+        smooth.win.Face { iid: smooth.win.IID_IGraphicsEffectD2D1Interop, calls: move calls },
+    ]
+    let made = smooth.win.object(faces, data, 4)
+    smooth.win.set_guid(made, 5, id)
+    made
+}
+
+@c_fn("smooth_effect_id")
+pub fn on_id(this: u64, out: std.ffi.MutPtr<smooth.win.Guid>) -> i32 {
+    provide { std.Unsafe } { out.write(smooth.win.get_guid(this, 5)) }
+    0
+}
+@c_fn("smooth_effect_mapping")
+pub fn on_mapping(_this: u64, _name: u64, _index: u64, _mapping: u64) -> i32 { -2147024809 }
+@c_fn("smooth_effect_count")
+pub fn on_count(this: u64, out: std.ffi.MutPtr<u32>) -> i32 {
+    provide { std.Unsafe } { out.write(smooth.win.data(this, 4).to_u32()) }
+    0
+}
+@c_fn("smooth_effect_property")
+pub fn on_property(this: u64, i: u32, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        if i.to_u64() >= smooth.win.data(this, 4) { return -2147024809 }
+        out.write(smooth.win.add_ref(smooth.win.data(this, 1 + i.to_u64())))
+        0
+    } }
+}
+@c_fn("smooth_effect_source")
+pub fn on_source(this: u64, _i: u32, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        out.write(smooth.win.add_ref(smooth.win.data(this, 0)))
+        0
+    } }
+}
+@c_fn("smooth_effect_sources")
+pub fn on_sources(_this: u64, out: std.ffi.MutPtr<u32>) -> i32 {
+    provide { std.Unsafe } { out.write(1) }
+    0
+}

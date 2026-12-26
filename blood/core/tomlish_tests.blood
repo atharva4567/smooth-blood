@@ -1,0 +1,24 @@
+namespace smooth.core.tomlish
+
+priv fn json(text: str) -> str {
+    let t = parse(text) catch { e => return "slip at ${e.at}" }
+    t.json()
+}
+
+test "reads a whole file of settings" {
+    assert json("# settings\n[bar]\nedge = \"bottom\"\norder = [\n    \"disk\",\n    \"cpu\",\n]\npins = []\n\n[bar.icons]\napp = 'C:\\x.png'\n\"a b\" = \"\"\n[look]\ntint = 0.6200000047683716\nmarquee = true # yes\n")
+        == r#"{"bar":{"edge":"bottom","order":["disk","cpu"],"pins":[],"icons":{"app":"C:\\x.png","a b":""}},"look":{"tint":0.6200000047683716,"marquee":true}}"#
+}
+
+test "reads what people write" {
+    assert json("a.b = 1\na.c = { d = +2, e = 1_000 }\r\n[x]\ny = -0.5") == r#"{"a":{"b":1,"c":{"d":2,"e":1000}},"x":{"y":-0.5}}"#
+    assert json("a = \"\"\"\none \\\n   two\"\"\"\nb = '''\nc:\\d'''\nc = \"\\u017B\\t\"") == r#"{"a":"one two","b":"c:\\d","c":"Ż\t"}"#
+    assert json("d = 2026-12-25\nx = 0xff\nn = nan") == r#"{"d":"2026-12-25","x":255,"n":null}"#
+    assert json("a = 1\n[[list]]\na = 2\n[[list]]\na = 3\n[b]\nc = 1") == r#"{"a":1,"b":{"c":1}}"#
+}
+
+test "knows what is not TOML" {
+    for bad in ["not toml [", "[look\ntint = 0.5", "a = ", "a = 1 2", "a = 1\na = 2", "a = \"x", "a = [1", "= 1", "a = tru", "[a]\nb=1\n[a.b]", "a = \"\\q\""] {
+        assert (try parse(bad)) is .Err(_)
+    }
+}

@@ -1,0 +1,202 @@
+/// Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
+namespace smooth.core.search
+
+/// A letter in small and without its accent.
+pub fn fold(c: std.text.Char) -> std.text.Char {
+        let l = std.text.lower_char(c)
+    match l {
+        0x105 | 0xe1 | 0xe0 | 0xe2 | 0xe4 | 0xe3 | 0xe5 => 'a',
+        0x107 | 0xe7 | 0x10d => 'c',
+        0x119 | 0xe9 | 0xe8 | 0xea | 0xeb | 0x11b => 'e',
+        0xed | 0xec | 0xee | 0xef => 'i',
+        0x142 => 'l',
+        0x144 | 0xf1 | 0x148 => 'n',
+        0xf3 | 0xf2 | 0xf4 | 0xf6 | 0xf5 | 0xf8 => 'o',
+        0x15b | 0x161 | 0xdf => 's',
+        0xfa | 0xf9 | 0xfb | 0xfc | 0x16f => 'u',
+        0x17a | 0x17c | 0x17e => 'z',
+        0xfd | 0xff => 'y',
+        _ => l,
+    }
+}
+
+/// Every letter of a text folded.
+pub fn fold_str(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_scalar(fold(c)) }
+    out
+}
+
+/// A name taken apart once, so that every word of a query can be held against it.
+priv struct Name {
+    low: Vec<std.text.Char>
+    /// Whether a word begins there.
+    starts: Vec<bool>
+}
+
+priv fn is_digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
+
+priv fn take_apart(name: str) -> Name {
+    let out = Name { low: [], starts: [] }
+    let before: std.text.Char = ' '
+    for c in name.chars() {
+        let l = fold(c)
+        let n = out.low.len()
+        let first = if n == 0 {
+            true
+        } else {
+            let p = out.low[n - 1]
+            let hump = std.text.lower_char(c) != c && std.text.upper_char(before) != before
+            !std.text.is_alphanumeric(p) || hump || (is_digit(l) && !is_digit(p))
+        }
+        out.low.push(l)
+        out.starts.push(first)
+        before = c
+    }
+    out
+}
+
+/// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
+pub fn score(query: str, name: str) -> Option<i64> {
+    let n = take_apart(name)
+    let total: i64 = 0
+    let any = false
+    for word in query.split_whitespace() {
+        any = true
+        let q: Vec<std.text.Char> = []
+        for c in word.chars() { q.push(fold(c)) }
+        let .Some(s) = word_score(q, n) else { return .None }
+        total += s
+    }
+    if any { .Some(total - n.low.len().to_i64() / 4) } else { .None }
+}
+
+priv fn word_score(q: Vec<std.text.Char>, name: Name) -> Option<i64> {
+    let n = q.len()
+    let m = name.low.len()
+    if n > m { return .None }
+    let worth = n.to_i64() * 4
+    let best: i64 = -1
+    for i in 0..=(m - n) {
+        if !same_at(q, name.low, i) { continue }
+        let s: i64 = if i == 0 && n == m {
+            1000
+        } else if i == 0 {
+            800
+        } else if name.starts[i] {
+            600
+        } else {
+            300 - std.num.min(i, 40).to_i64()
+        }
+        best = std.num.max(best, s + worth)
+    }
+    if best >= 0 { return .Some(best) }
+    // Initials: "vsc" finds Visual Studio Code.
+    if n >= 2 && initials(q, name) { return .Some(500 + worth) }
+    // Letters in order, starting at a word, without big holes.
+    if n < 3 { return .None }
+    let found: Option<i64> = .None
+    for s in 0..m {
+        if name.low[s] != q[0] || !name.starts[s] { continue }
+        let .Some(gaps) = holes(q, name.low, s) else { continue }
+        if gaps > n { continue }
+        let v = 200 - gaps.to_i64() * 15
+        if found is .Some(b) && b >= v { continue }
+        found = .Some(v)
+    }
+    found
+}
+
+priv fn same_at(q: Vec<std.text.Char>, low: Vec<std.text.Char>, at: u64) -> bool {
+    for k in 0..q.len() {
+        if low[at + k] != q[k] { return false }
+    }
+    true
+}
+
+priv fn initials(q: Vec<std.text.Char>, name: Name) -> bool {
+    let at: u64 = 0
+    for i in 0..name.low.len() {
+        if !name.starts[i] || !std.text.is_alphanumeric(name.low[i]) { continue }
+        if name.low[i] != q[at] { return false }
+        at += 1
+        if at == q.len() { return true }
+    }
+    false
+}
+
+/// How many letters are skipped when `q` is read from `low`, beginning at `from`.
+priv fn holes(q: Vec<std.text.Char>, low: Vec<std.text.Char>, origin: u64) -> Option<u64> {
+    let at = origin
+    let gaps: u64 = 0
+    for k in 1..q.len() {
+        let next = at + 1
+        while next < low.len() && low[next] != q[k] { next += 1 }
+        if next >= low.len() { return .None }
+        gaps += next - at - 1
+        at = next
+    }
+    .Some(gaps)
+}
+
+@derive(Eq)
+pub struct Shortcut {
+    pub name: str
+    pub url: str
+}
+
+/// `yt lofi` and friends.
+pub fn shortcut(query: str) -> Option<Shortcut> {
+    let p = query.trim().split_once(" ") catch { _ => return .None }
+    let rest = p.after.trim()
+    if rest.is_empty() { return .None }
+    let to = match p.before.lower() {
+        "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
+        "gh" => ("GitHub", "https://github.com/search?q="),
+        "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
+        "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
+        "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
+        "crates" => ("crates.io", "https://crates.io/search?q="),
+        _ => return .None,
+    }
+    .Some(Shortcut { name: to.0, url: "${to.1}${encode(rest)}" })
+}
+
+pub fn encode(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == '~' {
+            out.push_byte(b)
+        } else {
+            out.push("%")
+            out.push_hex_u64_upper(b.to_u64(), 2)
+        }
+    }
+    out
+}
+
+/// `example.com/x` typed into search is an address, `file.txt` is not.
+pub fn as_url(query: str) -> Option<str> {
+    let q = query.trim()
+    if has_space(q) { return .None }
+    if q.starts_with("https://") || q.starts_with("http://") {
+        return if q.len() > 10 { .Some(q) } else { .None }
+    }
+    let host = q.split("/")[0].clone()
+    if !host.contains(".") || host.starts_with(".") { return .None }
+    let parts = host.split(".")
+    let known = match parts[parts.len() - 1] {
+        "com" | "org" | "net" | "io" | "dev" | "pl" | "eu" | "de" | "uk" | "app" => true,
+        "ai" | "gg" | "tv" | "me" | "co" | "gov" | "edu" | "xyz" | "rs" => true,
+        _ => false,
+    }
+    if known { .Some("https://$q") } else { .None }
+}
+
+pub fn has_space(s: str) -> bool {
+    for c in s.chars() {
+        if std.text.is_whitespace(c) { return true }
+    }
+    false
+}

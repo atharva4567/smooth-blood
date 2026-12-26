@@ -1,0 +1,16 @@
+namespace smooth.shell.views.switcher
+
+test "any number of windows fits the screen" {
+    let screens: Vec<(f32, f32)> = [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)]
+    for (w, h) in screens {
+        for n in 1..60u64 {
+            let g = grid(n, smooth.shell.ui.Ctx { w, h })
+            assert g.cols.to_f32() * g.w + 2.0 * PAD <= w && rows(n, g.cols).to_f32() * g.h + 2.0 * PAD <= h * 0.8
+            assert g.w > 40.0
+        }
+    }
+}
+test "wide rather than tall" {
+    let best: Vec<u64> = [1, 2, 3, 2, 3, 3, 4, 4, 3]
+    for n in 1..=9u64 { assert grid(n, smooth.shell.ui.Ctx { w: 1920.0, h: 1080.0 }).cols == best[n - 1] }
+}

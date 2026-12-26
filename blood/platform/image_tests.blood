@@ -1,0 +1,74 @@
+namespace smooth.platform.image_tests
+
+test "trimming keeps the drawing" {
+    let p = smooth.platform.image.Pixels { w: 32, h: 32, bgra: std.Vec.zeroed_u8(32 * 32 * 4) }
+    for y in 12u64..20 {
+        for x in 8u64..24 { p.bgra[(y * 32 + x) * 4 + 3] = 255 }
+    }
+    let t = smooth.platform.image.trim(move p)
+    assert "$t" == "16x16"
+    let on: u64 = 0
+    for i in 0..t.bgra.len() / 4 { if t.bgra[i * 4 + 3] == 255 { on += 1 } }
+    assert on == 8 * 16
+    let empty = smooth.platform.image.Pixels { w: 2, h: 2, bgra: std.Vec.zeroed_u8(16) }
+    assert smooth.platform.image.trim(empty.clone()) == empty
+}
+test "blur keeps brightness" {
+    let p = smooth.platform.image.Pixels { w: 40, h: 20, bgra: std.Vec.filled(40 * 20 * 4, 100) }
+    p.blur(6)
+    assert p.bgra.all { v => v == 100 }
+    let small = p.shrink(4, 4)
+    let want: Vec<u8> = std.Vec.filled(64, 100)
+    assert small.bgra == want
+}
+test "blur spreads and shrinking averages" {
+    let p = smooth.platform.image.Pixels { w: 5, h: 1, bgra: [0, 0, 0, 0, 0, 0, 0, 0, 0, 27, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+    // Wider than the picture: every pixel beyond the edge is the one at the edge.
+    let q = p.clone()
+    q.blur(9)
+    p.blur(1)
+    assert p.bgra[1 * 4 + 1] == p.bgra[3 * 4 + 1] && p.bgra[2 * 4 + 1] > p.bgra[4 + 1] && p.bgra[4 + 1] > 0
+    let two = smooth.platform.image.Pixels { w: 2, h: 2, bgra: [10, 1, 0, 255, 20, 1, 0, 255, 30, 1, 0, 255, 40, 1, 0, 255] }
+    let one = two.shrink(1, 1)
+    assert one.bgra[0] == 25 && one.bgra[1] == 1 && one.bgra[3] == 255
+    let turned = two.rgba()
+    assert turned[0] == 0 && turned[2] == 10 && turned[3] == 255
+    assert "${two.shrink(9, 0)}" == "2x1"
+}
+test "a picture through Windows and back" {
+    provide { std.Unsafe, std.sys.SystemFs } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let _ = smooth.win.co_initialize_ex_raw(0, smooth.win.COINIT_MULTITHREADED.to_u32())
+            // Half clear, half blue, and a red corner.
+            let p = smooth.platform.image.Pixels { w: 4, h: 2, bgra: std.Vec.zeroed_u8(32) }
+            for i in [2u64, 3, 6, 7] {
+                p.bgra[i * 4] = 255
+                p.bgra[i * 4 + 3] = 255
+            }
+            p.bgra[2] = 128
+            p.bgra[3] = 128
+            assert smooth.platform.image.Pixels.receive(p.send()) == p
+
+            // Not where the user keeps anything; ignored by git.
+            std.sys.Fs.make_dir_all("out/tests")?
+            let file = "out/tests/image.png"
+            smooth.platform.image.save_png(file, p)?
+            assert smooth.platform.image.load(file, 0)? == p
+            let bytes = std.sys.Fs.read(file)?
+            assert smooth.platform.image.decode(bytes, 0)? == p
+            assert "${smooth.platform.image.decode(bytes, 2)?}" == "2x1"
+            std.sys.Fs.remove(file)?
+            assert (try smooth.platform.image.load("out/tests/none.png", 0)) is .Err(_)
+            assert (try smooth.platform.image.decode([1, 2, 3], 0)) is .Err(_)
+
+            // An icon every Windows has.
+            let icon = smooth.platform.image.from_hicon(smooth.win.load_icon_w_raw(0, 32512))
+            assert icon is .Some(_)
+            if icon is .Some(i) { assert i.w >= 16 && i.w == i.h && i.bgra.any({ v => v != 0 }) }
+            assert smooth.platform.image.from_hicon(0) is .None
+            assert smooth.platform.image.from_hbitmap(0) is .None
+        }
+        smooth.win.pool_free(at)
+    } }
+}

@@ -1,0 +1,531 @@
+/// Connection, Wi-Fi networks, Bluetooth.
+namespace smooth.platform.net
+
+/// Told whenever something about the network changed, as a `Net`.
+pub const NET: u32 = 120
+
+@derive(Eq, std.Json)
+pub struct Wifi {
+    pub ssid: str
+    /// 0–100.
+    pub signal: u32
+    pub secure: bool
+    pub known: bool
+    pub connected: bool
+    /// What Windows calls it; not always the name of the network.
+    pub profile: str
+}
+@derive(Eq, std.Json)
+pub struct Bluetooth {
+    pub name: str
+    pub connected: bool
+    pub battery: Option<u8>
+}
+@derive(Eq, std.Json)
+pub struct Net {
+    pub online: bool = false
+    /// Name of the connection; the network's name on Wi-Fi.
+    pub name: str = ""
+    pub wireless: bool = false
+    /// 0–4.
+    pub bars: u8 = 0
+    /// `None`: this computer has no such radio.
+    pub wifi: Option<bool> = .None
+    pub bluetooth: Option<bool> = .None
+    pub networks: Vec<Wifi> = []
+    /// Windows wants the location permission before it lists networks.
+    pub blocked: bool = false
+    /// The network that could not be joined last time.
+    pub failed: Option<str> = .None
+    pub devices: Vec<Bluetooth> = []
+}
+@derive(Eq, std.Json)
+pub enum Cmd {
+    Refresh
+    /// Look around for networks and devices.
+    Scan
+    WifiPower(bool)
+    BluetoothPower(bool)
+    /// With a password, if one was asked for.
+    Connect(str, Option<str>)
+    /// See whether joining this network has worked; so many looks are left.
+    Check(str, u8)
+    Disconnect
+}
+
+/// Where the commands go; lives as long as the program.
+@derive(Copy) pub struct Sender { pub q: smooth.win.Queue }
+pub fn Sender.send(s: Sender, c: Cmd) needs { smooth.win.Mem } { s.q.send(1, std.json.encode(c)) }
+/// Ends the thread.
+pub fn Sender.end(s: Sender) needs { smooth.win.Mem } { s.q.send(0, "") }
+
+pub extern service Calls {
+    @c_symbol("smooth_net") fn worker_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_net_later") fn later_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_net_status") fn status_p() -> std.ffi.CFn<fn(u64, u64) -> i32>;
+    @c_symbol("smooth_net_radio") fn radio_p() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>;
+    @c_symbol("smooth_text_first") fn first_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_text_current") fn current_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_text_has") fn has_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u8>) -> i32>;
+    @c_symbol("smooth_text_next") fn next_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u8>) -> i32>;
+    @c_symbol("smooth_text_many") fn many_p() -> std.ffi.CFn<fn(u64, u32, std.ffi.MutPtr<u64>, std.ffi.MutPtr<u32>) -> i32>;
+    /// `Lookup` of an `IMapView` with texts as keys.
+    @indirect fn look_up(fp: u64, this: u64, key: u64, mut out: u64) -> i32;
+}
+
+// Radios.
+
+/// Radios and devices may take their time; nobody waits longer than this for them.
+priv const PATIENCE: u32 = 60_000
+
+priv fn radios() -> smooth.win.IRadioStatics needs { smooth.win.Os } fails { smooth.win.Hr } { smooth.win.IRadioStatics.statics("Windows.Devices.Radios.Radio")? }
+priv fn radio(kind: i32) -> Option<smooth.win.IRadio> needs { smooth.win.Os } {
+    find_radio(kind) catch { _ => .None }
+}
+priv fn find_radio(kind: i32) -> Option<smooth.win.IRadio> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let all = smooth.win.List { p: smooth.win.own(smooth.win.result_of(radios()?.get_radios_async()?, PATIENCE)?) }
+    for i in 0..all.len()? {
+        let r = smooth.win.IRadio.of(all.at(i)?)?
+        if (r.kind() ?? -1) == kind { return .Some(r) }
+    }
+    .None
+}
+priv fn power(kind: i32, on: bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let ask = radios()?.request_access_async()?
+    smooth.win.wait(ask, PATIENCE) catch { _ => () }
+    if radio(kind) is .Some(r) {
+        let op = r.set_state_async(if on { smooth.win.RadioState_On } else { smooth.win.RadioState_Off })?
+        smooth.win.wait(op, PATIENCE)?
+    }
+}
+priv fn is_on(kind: i32) -> Option<bool> needs { smooth.win.Os } {
+    let .Some(r) = radio(kind) else { return .None }
+    .Some((r.state() ?? smooth.win.RadioState_Off) == smooth.win.RadioState_On)
+}
+
+// The connection.
+
+priv fn status(mut n: Net) needs { smooth.win.Os } {
+    n.online = false
+    n.name = ""
+    n.wireless = false
+    n.bars = 0
+    let p = profile_in_use() catch { _ => return }
+    // Not connected to anything.
+    if p.p == 0 { return }
+    n.online = (p.get_network_connectivity_level() ?? 0) == smooth.win.NetworkConnectivityLevel_InternetAccess
+    n.name = p.profile_name() ?? ""
+    n.bars = 4
+    let more = smooth.win.IConnectionProfile2.of(p.p) catch { _ => return }
+    n.wireless = more.is_wlan_connection_profile() ?? false
+    n.bars = std.num.min(bars(more) ?? 4, 4)
+}
+priv fn profile_in_use() -> smooth.win.IConnectionProfile needs { smooth.win.Os } fails { smooth.win.Hr } {
+    information()?.get_internet_connection_profile()?
+}
+priv fn information() -> smooth.win.INetworkInformationStatics needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.INetworkInformationStatics.statics("Windows.Networking.Connectivity.NetworkInformation")?
+}
+/// Fails on a cable, where there are none.
+priv fn bars(p: smooth.win.IConnectionProfile2) -> u8 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    unbox(p.get_signal_bars()?, smooth.win.IID_IReference_UInt8)?
+}
+/// A small number out of its box; `iid` says which kind of box it has to be.
+priv fn unbox(p: u64, iid: smooth.win.Guid) -> u8 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = smooth.win.query(p, iid)?
+    let out: u32 = 0
+    smooth.win.ok(smooth.win.Base.get_u32(smooth.win.slot(b, 6), b, mut out))?
+    // Only the first byte was written.
+    (out & 0xff).to_u8()
+}
+
+// Wi-Fi.
+
+@derive(Copy)
+struct Wlan {
+    handle: u64
+    interface: smooth.win.Guid
+}
+/// The number Windows gave as the reason.
+struct Refused { code: u32 }
+
+/// The first Wi-Fi adapter; `close` it.
+priv fn wlan() -> Option<Wlan> needs { smooth.win.Os } {
+    let v: u32 = 0
+    let h: u64 = 0
+    if smooth.win.wlan_open_handle(2, 0, mut v, mut h) != 0 { return .None }
+    let l: u64 = 0
+    if smooth.win.wlan_enum_interfaces(h, 0, mut l) == 0 && l != 0 {
+        // How many, a number nobody needs, and then the interfaces, which start with their id.
+        let found = smooth.win.read<u32>(l) > 0
+        let interface = if found { smooth.win.read<smooth.win.Guid>(l + 8) } else { smooth.win.Guid {} }
+        smooth.win.wlan_free_memory(l)
+        if found { return .Some(Wlan { handle: h, interface }) }
+    }
+    let _ = smooth.win.wlan_close_handle(h, 0)
+    .None
+}
+pub fn Wlan.close(w: Wlan) needs { smooth.win.Os } { let _ = smooth.win.wlan_close_handle(w.handle, 0) }
+priv fn Wlan.list(w: Wlan) -> Vec<Wifi> needs { smooth.win.Os } fails { Refused } {
+    let l: u64 = 0
+    let r = smooth.win.wlan_get_available_network_list(w.handle, w.interface, 0, 0, mut l)
+    if r != 0 || l == 0 { fail Refused { code: r } }
+    let out = networks_at(l)
+    smooth.win.wlan_free_memory(l)
+    out
+}
+/// Reads a `WLAN_AVAILABLE_NETWORK_LIST`. Each name comes once; the best ones are in front.
+priv fn networks_at(l: u64) -> Vec<Wifi> needs { smooth.win.Mem } {
+    let out: Vec<Wifi> = []
+    let size = smooth.win.SIZEOF_WLAN_AVAILABLE_NETWORK.to_u64()
+    for i in 0..smooth.win.read<u32>(l).to_u64() {
+        let n = smooth.win.read<smooth.win.WLAN_AVAILABLE_NETWORK>(l + 8 + i * size)
+        let length = std.num.min(n.dot11_ssid.u_ssid_length.to_u64(), 32)
+        let ssid = std.text.from_utf8_lossy(n.dot11_ssid.uc_ssid[0..length])
+        if ssid.is_empty() { continue }
+        let secure = n.b_security_enabled != 0
+        let known = n.dw_flags & 2 != 0
+        let connected = n.dw_flags & 1 != 0
+        let profile = smooth.win.text(n.str_profile_name)
+        if out.find_index({ o => o.ssid == ssid }) is .Some(at) {
+            out[at].signal = std.num.max(out[at].signal, n.wlan_signal_quality)
+            out[at].known = out[at].known || known
+            // Two different ones can have the same name. Better to ask for a password in vain.
+            out[at].secure = out[at].secure || secure
+            if out[at].profile.is_empty() { out[at].profile = profile }
+            out[at].connected = out[at].connected || connected
+        } else {
+            out.push(Wifi { ssid, signal: n.wlan_signal_quality, secure, known, connected, profile })
+        }
+    }
+    out.sort_by { (a: Wifi, b: Wifi) -> Ordering =>
+        if a.connected != b.connected { if a.connected { .Less } else { .Greater } }
+        else if a.known != b.known { if a.known { .Less } else { .Greater } }
+        else { b.signal.cmp(a.signal) }
+    }
+    out
+}
+priv fn Wlan.save(w: Wlan, xml: str, replace: bool) needs { smooth.win.Os } {
+    let why: u32 = 0
+    let _ = smooth.win.wlan_set_profile(w.handle, w.interface, 0, .Some(smooth.win.wide(xml)), .None, if replace { 1 } else { 0 }, 0, mut why)
+}
+/// `true` when a new password is being tried.
+priv fn Wlan.connect(w: Wlan, ssid: str, password: Option<str>) -> bool needs { smooth.win.Os } {
+    let all: Vec<Wifi> = w.list() catch { _ => return false }
+    // Gone since the list was shown.
+    let .Some(i) = all.find_index({ n => n.ssid == ssid }) else { return false }
+    let name = ssid.clone()
+    if password is .Some(p) {
+        w.save(profile(ssid, p), true)
+    } else if all[i].known {
+        name = all[i].profile.clone()
+    } else if !all[i].secure {
+        w.save(profile(ssid, ""), false)
+    } else {
+        return false
+    }
+    let c = smooth.win.WLAN_CONNECTION_PARAMETERS { wlan_connection_mode: smooth.win.wlan_connection_mode_profile, str_profile: smooth.win.wide_at(name), dot11_bss_type: smooth.win.dot11_BSS_type_any }
+    let _ = smooth.win.wlan_connect(w.handle, w.interface, c, 0)
+    password is .Some(_)
+}
+priv fn Wlan.forget(w: Wlan, name: str) needs { smooth.win.Os } {
+    let _ = smooth.win.wlan_delete_profile(w.handle, w.interface, .Some(smooth.win.wide(name)), 0)
+}
+priv fn escape(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+priv fn profile(ssid: str, password: str) -> str {
+    let security = "<authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption>"
+    // Anybody can put up an open network with the same name, so those are never joined unasked.
+    let mode = "manual"
+    if !password.is_empty() {
+        security = "<authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>${escape(password)}</keyMaterial></sharedKey>"
+        mode = "auto"
+    }
+    let s = escape(ssid)
+    "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>$s</name><SSIDConfig><SSID><name>$s</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>$mode</connectionMode><MSM><security>$security</security></MSM></WLANProfile>"
+}
+
+// Bluetooth.
+
+priv const CONNECTED: str = "System.Devices.Aep.IsConnected"
+priv const BATTERY: str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2"
+
+/// What an operation that looks for devices has found: their names, and the property that was
+/// asked for where they have it.
+priv fn found(op: u64, property: str, iid: smooth.win.Guid) -> Vec<(str, Option<u8>)> needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let all = smooth.win.List { p: smooth.win.own(smooth.win.result_of(op, PATIENCE)?) }
+    let out: Vec<(str, Option<u8>)> = []
+    for i in 0..all.len()? {
+        let d = smooth.win.IDeviceInformation.of(all.at(i)?)?
+        let name = d.name() catch { _ => continue }
+        let value: Option<u8> = .None
+        if (try property_of(d, property, iid)) is .Ok(v) { value = .Some(v) }
+        out.push((name, value))
+    }
+    out
+}
+priv fn property_of(d: smooth.win.IDeviceInformation, name: str, iid: smooth.win.Guid) -> u8 needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let map = d.properties()?
+    let out: u64 = 0
+    smooth.win.ok(Calls.look_up(smooth.win.slot(map, 6), map, smooth.win.hs(name), mut out))?
+    unbox(smooth.win.own(out), iid)?
+}
+priv fn devices() -> smooth.win.IDeviceInformationStatics needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IDeviceInformationStatics.statics("Windows.Devices.Enumeration.DeviceInformation")?
+}
+priv fn ask(selector: str) -> Vec<Bluetooth> needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let op = devices()?.find_all_async_aqs_filter_and_additional_properties(selector, one_text(CONNECTED))?
+    let out: Vec<Bluetooth> = []
+    for (name, on) in found(op, CONNECTED, smooth.win.IID_IReference_Boolean)? {
+        out.push(Bluetooth { name: name.clone(), connected: (on ?? 0) != 0, battery: .None })
+    }
+    out
+}
+priv fn classic() -> Vec<Bluetooth> needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    ask(smooth.win.IBluetoothDeviceStatics2.statics("Windows.Devices.Bluetooth.BluetoothDevice")?.get_device_selector_from_pairing_state(true)?)?
+}
+priv fn low_energy() -> Vec<Bluetooth> needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    ask(smooth.win.IBluetoothLEDeviceStatics2.statics("Windows.Devices.Bluetooth.BluetoothLEDevice")?.get_device_selector_from_pairing_state(true)?)?
+}
+/// Battery levels hang on a driver-level device with a similar name.
+priv fn levels() -> Vec<(str, Option<u8>)> needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let s = smooth.win.IDeviceInformationStatics2.of(devices()?.p)?
+    let op = s.find_all_async_with_kind_aqs_filter_and_additional_properties("System.Devices.DeviceInstanceId:~<\"BTH\"", one_text(BATTERY), smooth.win.DeviceInformationKind_Device)?
+    found(op, BATTERY, smooth.win.IID_IReference_UInt8)?
+}
+priv fn paired() -> Vec<Bluetooth> needs { smooth.win.Os, Calls } {
+    let out: Vec<Bluetooth> = classic() ?? []
+    let more: Vec<Bluetooth> = low_energy() ?? []
+    // Many devices speak both.
+    for d in more {
+        if out.find_index({ o => o.name == d.name }) is .Some(i) { out[i].connected = out[i].connected || d.connected } else { out.push(d.clone()) }
+    }
+    if (out.any { d => d.connected }) {
+        let known: Vec<(str, Option<u8>)> = levels() ?? []
+        for (name, level) in known {
+            let .Some(v) = level else { continue }
+            if out.find_index({ d => d.connected && name.starts_with(d.name) }) is .Some(i) { out[i].battery = .Some(std.num.min(v, 100)) }
+        }
+    }
+    tidy(mut out)
+    out
+}
+priv fn tidy(mut all: Vec<Bluetooth>) {
+    all.retain { d => !d.name.is_empty() }
+    all.sort_by { (a: Bluetooth, b: Bluetooth) -> Ordering => if a.connected != b.connected { if a.connected { .Less } else { .Greater } } else { a.name.lower().cmp(b.name.lower()) } }
+}
+
+// A collection of one text, which is how Windows wants to be told what to look up. The text lies
+// behind the collection, whose last word says where. What goes through it holds on to the
+// collection with its first word; its second says whether it is through.
+
+priv fn one_text(s: str) -> u64 needs { smooth.win.Os, Calls } {
+    let units = smooth.win.wide(s)
+    let calls = smooth.win.inspectable()
+    calls.push(Calls.first_p().raw())
+    let made = smooth.win.object_with([smooth.win.Face { iid: smooth.win.IID_IIterable_String, calls: move calls }], [], 0, units.len() * 2)
+    smooth.win.Base.copy_in16(smooth.win.data(made, smooth.win.LAST), units, units.len() * 2)
+    made
+}
+@c_fn("smooth_text_first")
+pub fn on_first(this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let calls = smooth.win.inspectable()
+            for c in [Calls.current_p().raw(), Calls.has_p().raw(), Calls.next_p().raw(), Calls.many_p().raw()] { calls.push(c) }
+            let made = smooth.win.object([smooth.win.Face { iid: smooth.win.IID_IIterator_String, calls: move calls }], [this, 0], 1)
+            out.write(smooth.win.add_ref(made))
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn the_text(this: u64) -> u64 needs { smooth.win.Mem } { smooth.win.hstring(smooth.win.text_at(smooth.win.data(smooth.win.data(this, 0), smooth.win.LAST))) }
+@c_fn("smooth_text_current")
+pub fn on_current(this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        out.write(0)
+        // Out of bounds.
+        if smooth.win.data(this, 1) != 0 { return -2147483637 }
+        out.write(the_text(this))
+    } }
+    0
+}
+@c_fn("smooth_text_has")
+pub fn on_has(this: u64, out: std.ffi.MutPtr<u8>) -> i32 {
+    provide { std.Unsafe } { out.write(if smooth.win.data(this, 1) == 0 { 1 } else { 0 }) }
+    0
+}
+@c_fn("smooth_text_next")
+pub fn on_next(this: u64, out: std.ffi.MutPtr<u8>) -> i32 {
+    provide { std.Unsafe } {
+        smooth.win.set_data(this, 1, 1)
+        out.write(0)
+    }
+    0
+}
+@c_fn("smooth_text_many")
+pub fn on_many(this: u64, room: u32, items: std.ffi.MutPtr<u64>, out: std.ffi.MutPtr<u32>) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        let some = room > 0 && smooth.win.data(this, 1) == 0
+        if some {
+            items.write(the_text(this))
+            smooth.win.set_data(this, 1, 1)
+        }
+        out.write(if some { 1 } else { 0 })
+    } }
+    0
+}
+
+// Events. The only word of these objects is the queue of the worker.
+
+priv fn look_again(this: u64) needs { smooth.win.Mem } { Sender { q: smooth.win.Queue { p: smooth.win.data(this, 0) } }.send(.Refresh) }
+@c_fn("smooth_net_status")
+pub fn on_status(this: u64, _sender: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } { look_again(this) } }
+    0
+}
+@c_fn("smooth_net_radio")
+pub fn on_radio(this: u64, _sender: u64, _args: u64) -> i32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } { look_again(this) } }
+    0
+}
+
+/// Sends a command after some milliseconds. Words: the queue, how long, the length of the text;
+/// then the text.
+priv fn later(s: Sender, ms: u32, c: Cmd) needs { smooth.win.Mem, Calls } {
+    let text = std.json.encode(c)
+    let at = smooth.win.alloc(24 + text.len())
+    smooth.win.set_word(at, 0, s.q.p)
+    smooth.win.set_word(at, 1, ms.to_u64())
+    smooth.win.set_word(at, 2, text.len())
+    smooth.win.put_bytes(at + 24, std.bytes.of_str(text))
+    smooth.win.spawn(Calls.later_p().raw(), at)
+}
+@c_fn("smooth_net_later")
+pub fn on_later(at: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        smooth.win.Base.pause(smooth.win.word(at, 1).to_u32())
+        let text = std.text.from_utf8_lossy(smooth.win.bytes_at(at + 24, smooth.win.word(at, 2)))
+        smooth.win.Queue { p: smooth.win.word(at, 0) }.send(1, text)
+        // There may have been a password in it.
+        smooth.win.put_bytes(at + 24, std.Vec.zeroed_u8(smooth.win.word(at, 2)))
+        smooth.win.free(at)
+    } }
+    0
+}
+
+// The worker.
+
+pub fn start() -> Sender needs { smooth.win.Mem, Calls } {
+    let q = smooth.win.Queue.new()
+    smooth.win.spawn(Calls.worker_p().raw(), q.p)
+    Sender { q }
+}
+@c_fn("smooth_net")
+pub fn worker(arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            run(Sender { q: smooth.win.Queue { p: arg } })
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn obey(me: Sender, cmd: Cmd, mut net: Net) needs { smooth.win.Os, Calls } {
+    match cmd {
+        .WifiPower(on) => { power(smooth.win.RadioKind_WiFi, on) catch { _ => () } }
+        .BluetoothPower(on) => { power(smooth.win.RadioKind_Bluetooth, on) catch { _ => () } }
+        .Connect(ssid, password) => {
+            net.failed = .None
+            if wlan() is .Some(w) {
+                if w.connect(ssid, password) { later(me, 1500, .Check(ssid.clone(), 10)) }
+                w.close()
+            }
+            later(me, 2500, .Scan)
+        }
+        .Check(ssid, left) => {
+            if wlan() is .Some(w) {
+                let all: Vec<Wifi> = w.list() ?? []
+                let on = all.any { n => n.ssid == ssid && n.connected }
+                if on {
+                    later(me, 0, .Scan)
+                } else if left > 0 {
+                    later(me, 1500, .Check(ssid.clone(), left - 1))
+                } else {
+                    // A wrong password must not stay, or nobody would be asked for the right one.
+                    w.forget(ssid)
+                    net.failed = .Some(ssid.clone())
+                    later(me, 0, .Scan)
+                }
+                w.close()
+            }
+        }
+        .Disconnect => {
+            if wlan() is .Some(w) {
+                let _ = smooth.win.wlan_disconnect(w.handle, w.interface, 0)
+                w.close()
+            }
+        }
+        _ => {}
+    }
+}
+priv fn scan(mut net: Net) needs { smooth.win.Os, Calls } {
+    if wlan() is .Some(w) {
+        let _ = smooth.win.wlan_scan_raw(w.handle, guid_at(w.interface), 0, 0, 0)
+        match try w.list() {
+            .Ok(all) => {
+                net.networks = all.clone()
+                net.blocked = false
+            }
+            .Err(e) => { net.blocked = e.code == smooth.win.ERROR_ACCESS_DENIED }
+        }
+        w.close()
+    }
+    net.devices = if net.bluetooth is .Some(true) { paired() } else { [] }
+}
+priv fn guid_at(g: smooth.win.Guid) -> u64 needs { smooth.win.Os } {
+    let at = smooth.win.scratch(16)
+    smooth.win.write(at, g)
+    at
+}
+priv fn run(me: Sender) needs { smooth.win.Os, Calls } {
+    let info: Option<(smooth.win.INetworkInformationStatics, i64)> = .None
+    let heard = smooth.win.delegate(smooth.win.IID_NetworkStatusChangedEventHandler, Calls.status_p().raw(), [me.q.p], 0)
+    if (try information()) is .Ok(i) { if (try i.network_status_changed(heard)) is .Ok(token) { info = .Some((i, token)) } }
+    // Kept: the event dies with the object.
+    let watched: Vec<(smooth.win.IRadio, i64)> = []
+    for kind in [smooth.win.RadioKind_WiFi, smooth.win.RadioKind_Bluetooth] {
+        let .Some(r) = radio(kind) else { continue }
+        let changed = smooth.win.delegate(smooth.win.IID_TypedEventHandler_Radio_Object, Calls.radio_p().raw(), [me.q.p], 0)
+        if (try r.state_changed(changed)) is .Ok(token) { watched.push((r, token)) }
+    }
+    // All of the above stays until the end.
+    let floor = smooth.win.Pool.mark()
+    let net = Net {}
+    let last: Option<Net> = .None
+    let cmd: Cmd = .Refresh
+    loop {
+        obey(me, cmd, mut net)
+        status(mut net)
+        net.wifi = is_on(smooth.win.RadioKind_WiFi)
+        net.bluetooth = is_on(smooth.win.RadioKind_Bluetooth)
+        if cmd is .Scan { scan(mut net) }
+        let same = if last is .Some(l) { l == net } else { false }
+        if !same {
+            smooth.win.tell(NET, std.json.encode(net))
+            last = .Some(net.clone())
+        }
+        smooth.win.Pool.drain(floor)
+        let got = me.q.wait(smooth.win.FOREVER)
+        cmd = .Refresh
+        if got is .Some((kind, text)) {
+            if kind == 0 { break }
+            cmd = std.json.decode(text) catch { _ => Cmd.Refresh }
+        }
+    }
+    if info is .Some((i, token)) { i.remove_network_status_changed(token) catch { _ => () } }
+    for (r, token) in watched { r.remove_state_changed(token) catch { _ => () } }
+}

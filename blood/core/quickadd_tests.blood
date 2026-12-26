@@ -1,0 +1,23 @@
+namespace smooth.core.quickadd
+
+priv fn today() -> smooth.core.date.Date { smooth.core.date.Date.new(2026, 12, 24) }
+
+priv fn is(text: str, title: str, ahead: i64, minutes: Option<i64>) -> bool {
+    parse(text, today()) == .Some(Entry { title: title.clone(), day: today().add(ahead), minutes })
+}
+
+test "understands" {
+    assert is("Dentist 3pm", "Dentist", 0, .Some(900))
+    assert is("Dentist at 3 pm tomorrow", "Dentist", 1, .Some(900))
+    assert is("Dentysta jutro o 15:30", "Dentysta", 1, .Some(930))
+    assert is("Call Sam on Friday", "Call Sam", 1, .None)
+    assert is("Obiad w czwartek 12.00", "Obiad", 7, .Some(720))
+    assert is("Buy 2 tickets", "Buy 2 tickets", 0, .None)
+    assert parse("15:00", today()) is .None
+    assert parse("  ", today()) is .None
+}
+
+test "durations" {
+    let all: Vec<(str, i64)> = [("25", 1500), ("10m", 600), ("1h 30m", 5400), ("1h30", 0), ("90s", 90), ("1:30", 90), ("5 min", 300), ("0", 0), ("abc", 0), ("99999999999999999999h", 0)]
+    for x in all { assert (duration(x.0) ?? 0) == x.1 }
+}

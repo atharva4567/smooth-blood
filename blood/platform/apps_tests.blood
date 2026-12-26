@@ -1,0 +1,95 @@
+namespace smooth.platform.apps_tests
+
+priv fn link(name: str, target: str, args: bool) -> smooth.platform.apps.Link {
+    smooth.platform.apps.Link { app: smooth.platform.apps.App { id: name.clone(), name: name.clone(), target: target.clone() }, args }
+}
+test "a shortcut with arguments does not own the program" {
+    let v: Vec<smooth.platform.apps.Link> = [
+        link("Build prompt", r"C:\Windows\system32\cmd.exe", true),
+        link("Mail", r"C:\B\brave.exe", true),
+        link("Brave", r"C:\B\Brave.exe", false),
+        link("Discord", r"C:\D\Update.exe", true),
+    ]
+    let own = smooth.platform.apps.own_targets(move v, r"C:\WINDOWS")
+    assert own.len() == 4
+    assert own[0].target.is_empty() && own[1].target.is_empty()
+    assert own[2].target == r"C:\B\Brave.exe" && own[3].target == r"C:\D\Update.exe"
+}
+test "apps go through a message unchanged" {
+    let e = smooth.core.removal.Entry { key: "0x", name: "Żółw", command: "a \"b\"" }
+    let v: Vec<smooth.platform.apps.App> = [
+        smooth.platform.apps.App { id: "a!b", name: "A", remove: .Package("p") },
+        smooth.platform.apps.App { id: "c", remove: .Entry(e) },
+        smooth.platform.apps.App { id: "d", remove: .List },
+        smooth.platform.apps.App {},
+    ]
+    let back: Vec<smooth.platform.apps.App> = std.json.decode(std.json.encode(v))?
+    assert back == v
+}
+test "pins are read no further than they go" {
+    // A list of one item of four bytes, then one that claims more than there is.
+    let blob: Vec<u8> = [0, 6, 0, 0, 0, 4, 0, 7, 7, 0, 0, 0, 6, 0, 0, 0, 9, 0, 1, 1, 0, 0, 0xff, 1, 2]
+    let v = smooth.platform.apps.pin_lists(blob)
+    assert v.len() == 1 && v[0].len() == 6 && v[0][2] == 7
+    assert smooth.platform.apps.pin_lists([]).is_empty()
+    assert smooth.platform.apps.pin_lists([0, 255, 255, 255, 255, 1]).is_empty()
+    assert smooth.platform.apps.pin_lists([0, 2, 0, 0, 0, 1, 0]).is_empty()
+}
+test "games of a made-up Steam" {
+    provide { std.sys.SystemFs } {
+        let dir = "out/tests/steam"
+        std.sys.Fs.make_dir_all("$dir/steamapps")?
+        std.sys.Fs.write("$dir/steamapps/libraryfolders.vdf", std.bytes.of_str("\"path\"  \"out\\\\tests\\\\steam\"\n"))?
+        std.sys.Fs.write("$dir/steamapps/appmanifest_7.acf", std.bytes.of_str("\"appid\" \"7\"\n\"name\" \"Game\"\n\"installdir\" \"Game dir\"\n"))?
+        std.sys.Fs.write("$dir/steamapps/appmanifest_8.acf", std.bytes.of_str("\"appid\" \"8\"\n\"name\" \"Steamworks Common\"\n"))?
+        let v = smooth.platform.apps.games(dir)
+        std.sys.Fs.remove_tree(dir)?
+        assert v.len() == 1
+        assert v[0] == smooth.platform.apps.App { id: "steam://rungameid/7", name: "Game", place: r"out\tests\steam\steamapps\common\Game dir", remove: .Steam("7") }
+        assert smooth.platform.apps.games("out/tests/none").is_empty()
+    }
+}
+test "apps, icons and links of this computer" {
+    provide { std.Unsafe, std.sys.SystemFs } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let _ = smooth.win.co_initialize_ex_raw(0, smooth.win.COINIT_APARTMENTTHREADED.to_u32())
+            let v = smooth.platform.apps.installed()
+            assert v.len() > 5
+            assert v.all { a => !a.id.is_empty() && !a.name.is_empty() }
+            assert v.any { a => a.id.contains("!") && !a.place.is_empty() }
+            assert v.any { a => a.remove is .Package(_) }
+            for a in v { if a.remove is .Entry(e) { assert smooth.platform.apps.listed(e) } }
+            // A few of each kind.
+            let shown: u64 = 0
+            for i in 0..std.num.min(v.len(), 8) { if smooth.platform.apps.icon(v[i].id, 48) is .Some(p) { if p.w > 0 && p.w == p.h { shown += 1 } } }
+            assert shown > 4
+            let own = smooth.platform.apps.icon(r"C:\Windows\explorer.exe", 48)
+            assert own is .Some(p) && p.w >= 32 && p.w <= 48
+            assert smooth.platform.apps.icon("no such app", 48) is .None
+            assert smooth.platform.apps.preview("C:/Windows/explorer.exe", 64) is .Some(_)
+            assert smooth.platform.apps.preview("C:/no/such.png", 64) is .None
+            assert smooth.platform.apps.sender_icon("no such sender") is .None
+            assert !smooth.platform.apps.listed(smooth.core.removal.Entry { key: "0no such key" })
+            assert !smooth.platform.apps.listed(smooth.core.removal.Entry { key: "9x" })
+            assert smooth.platform.apps.uninstall(.No) is .Ok(false)
+            let _ = smooth.platform.apps.steam()
+
+            let pins = smooth.platform.apps.taskbar_pins()
+            assert pins.all { p => !p.is_empty() }
+            let recent = smooth.platform.apps.recent(3)
+            assert recent.len() <= 3
+            for r in recent { assert smooth.platform.util.is_file(r.path) && r.path.ends_with(r.name) }
+
+            std.sys.Fs.make_dir_all("out/tests")?
+            let full = smooth.win.scratch(2048)
+            let _ = smooth.win.get_full_path_name_w_raw(smooth.win.wide_at("out/tests/żółw.lnk"), 1024, full, 0)
+            let lnk = smooth.win.text_at(full)
+            smooth.platform.apps.write_link(lnk, "C:/Windows/explorer.exe", "a b", "About")?
+            assert smooth.platform.apps.link_target(lnk).lower() == r"c:\windows\explorer.exe"
+            std.sys.Fs.remove(smooth.platform.util.forward(lnk))?
+            assert smooth.platform.apps.link_target("C:/no/such.lnk") == ""
+        }
+        smooth.win.pool_free(at)
+    } }
+}

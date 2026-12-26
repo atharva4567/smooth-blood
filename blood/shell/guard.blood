@@ -1,0 +1,108 @@
+/// A second, tiny process that waits for the first one to end. However that happens, the
+/// Windows taskbar comes back.
+namespace smooth.shell.guard
+
+/// What a program ends with that has given up by itself. Blood ends one with 101, too.
+pub const PANIC: u32 = 101
+
+priv fn spawn(how: str, pid: u32) needs { smooth.win.Os } {
+    // Its own process group, so closing a console does not take it along.
+    let _ = smooth.shell.process.launch(smooth.shell.process.line(smooth.shell.process.exe(), [how.clone(), "$pid"]), smooth.shell.process.ALONE)
+}
+pub fn start() needs { smooth.win.Os } { spawn("--guard", smooth.win.get_current_process_id()) }
+/// The guard is started by a process that ends at once. That way it belongs to nobody, and
+/// "End process tree" in Task Manager does not reach it.
+pub fn detach(pid: u32) needs { smooth.win.Os } { spawn("--watch", pid) }
+
+/// Come back after a crash, but not in circles, and not when somebody ended it on purpose.
+pub fn again(code: u32, lived: i64) -> bool { (code == PANIC || code >= 0xC000_0000) && lived > 60 }
+
+/// The guard itself.
+pub fn watch(pid: u32) needs { smooth.win.Os, std.sys.Fs } {
+    let p = smooth.win.open_process(smooth.win.PROCESS_SYNCHRONIZE | smooth.win.PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    if p == 0 {
+        smooth.platform.taskbar.restore()
+        return
+    }
+    // Holds almost nothing in memory while it waits.
+    let _ = smooth.win.set_process_working_set_size(smooth.win.get_current_process(), std.u64.MAX, std.u64.MAX)
+    let started = smooth.platform.util.now()
+    let _ = smooth.win.wait_for_single_object(p, smooth.win.FOREVER)
+    let at = smooth.win.scratch(8)
+    let _ = smooth.win.get_exit_code_process_raw(p, at)
+    let code = smooth.win.read<u32>(at)
+    let _ = smooth.win.close_handle(p)
+    let lived = smooth.platform.util.now() - started
+    // The next copy may be there already. It looks after the taskbar itself, and after the report.
+    if !running() {
+        smooth.platform.taskbar.restore()
+        collect(smooth.platform.util.data_dir())
+    }
+    smooth.win.Base.pause(2000)
+    smooth.platform.taskbar.settle()
+    if again(code, lived) {
+        let _ = smooth.shell.process.launch(smooth.shell.process.quoted(smooth.shell.process.exe()), 0)
+        return
+    }
+    // Explorer itself may be down, or just starting. Wait until there is a taskbar to give back,
+    // unless another copy has taken over.
+    for _ in 0..600 {
+        if !smooth.platform.taskbar.hidden() || running() { break }
+        let mark = smooth.win.Pool.mark()
+        smooth.win.Base.pause(1000)
+        smooth.platform.taskbar.restore()
+        if !smooth.platform.taskbar.hidden() {
+            smooth.win.Base.pause(2000)
+            smooth.platform.taskbar.settle()
+        }
+        smooth.win.Pool.drain(mark)
+    }
+}
+
+/// Blood says on the standard error output what went wrong and where, and then ends the program.
+/// There is no console to see it in, so it goes to a file.
+pub fn report(dir: str) needs { smooth.win.Os, std.sys.Fs } {
+    // The first time there is no folder yet.
+    std.sys.Fs.make_dir_all(dir) catch { _ => () }
+    collect(dir)
+    let to = smooth.win.create_file_w(.Some(smooth.win.wide(smooth.platform.util.backward("$dir/crash.new"))), smooth.win.FILE_APPEND_DATA, smooth.win.FILE_SHARE_READ | smooth.win.FILE_SHARE_WRITE | smooth.win.FILE_SHARE_DELETE, 0, smooth.win.CREATE_ALWAYS, 0, 0)
+    if to != smooth.win.INVALID_HANDLE_VALUE { let _ = smooth.win.set_std_handle(smooth.win.STD_ERROR_HANDLE, to) }
+}
+/// If the last copy left a report, that is `crash.txt` from now on.
+pub fn collect(dir: str) needs { std.sys.Fs } {
+    let from = "$dir/crash.new"
+    let text = std.sys.Fs.read_text(from) ?? ""
+    if !text.is_empty() { std.sys.write_text("$dir/crash.txt", "Smooth ${smooth.core.release.OWN}\n$text") catch { _ => return } }
+    std.sys.Fs.remove(from) catch { _ => () }
+}
+
+/// Each data folder has its own instance.
+pub fn name() -> str needs { smooth.win.Os } { name_of(smooth.platform.util.backward(smooth.platform.util.data_dir())) }
+@overflow(wrap)
+pub fn name_of(dir: str) -> str {
+    let id: u64 = 0xcbf2_9ce4_8422_2325
+    for b in std.bytes.of_str(dir.lower()) { id = (id ^ b.to_u64()) * 0x100_0000_01b3 }
+    "Local\\SmoothShell-${smooth.shell.place.hex(id, 16)}"
+}
+priv fn running() -> bool needs { smooth.win.Os } {
+    let m = smooth.win.open_mutex_w(smooth.win.SYNCHRONIZATION_SYNCHRONIZE, 0, .Some(smooth.win.wide(name())))
+    if m != 0 { let _ = smooth.win.close_handle(m) }
+    m != 0
+}
+/// `true` when this is the only instance using this data folder.
+pub fn alone() -> bool needs { smooth.win.Os } {
+    let m = smooth.win.create_mutex_w(0, 0, .Some(smooth.win.wide(name())))
+    if m == 0 { return false }
+    // Kept open until the process ends, but not if it belongs to somebody else: it would outlive them.
+    let ours = smooth.win.get_last_error() != smooth.win.ERROR_ALREADY_EXISTS
+    if !ours { let _ = smooth.win.close_handle(m) }
+    ours
+}
+/// Wait for a process to end, but not for longer than so many milliseconds.
+pub fn ended(pid: u32, ms: u32) -> bool needs { smooth.win.Os } {
+    let p = smooth.win.open_process(smooth.win.PROCESS_SYNCHRONIZE, 0, pid)
+    if p == 0 { return true }
+    let gone = smooth.win.wait_for_single_object(p, ms) == 0
+    let _ = smooth.win.close_handle(p)
+    gone
+}

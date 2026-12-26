@@ -1,0 +1,373 @@
+/// Settings. One TOML file; anything missing or wrong falls back to its default.
+namespace smooth.core.config
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Edge {
+    @std.Json(rename: "bottom") Bottom
+    @std.Json(rename: "top") Top
+}
+
+/// When the bar leaves by itself.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Hide {
+    @std.Json(rename: "never") Never
+    @std.Json(rename: "covered") Covered
+    @std.Json(rename: "always") Always
+}
+
+/// Which limit of an account stands for all of them.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Number {
+    @std.Json(rename: "fullest") Fullest
+    @std.Json(rename: "session") Session
+    @std.Json(rename: "week") Week
+}
+
+/// What the numbers and rings of the AI limits stand for.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Count {
+    @std.Json(rename: "left") Left
+    @std.Json(rename: "used") Used
+}
+
+/// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Detail {
+    @std.Json(rename: "rings") Rings
+    @std.Json(rename: "numbers") Numbers
+    @std.Json(rename: "names") Names
+}
+
+/// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Agents {
+    @std.Json(rename: "off") Off
+    @std.Json(rename: "needed") Needed
+    @std.Json(rename: "all") All
+}
+
+/// Where an AI account is shown.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Seat {
+    @std.Json(rename: "bar") Bar
+    @std.Json(rename: "panel") Panel
+    @std.Json(rename: "hidden") Hidden
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Glass {
+    @std.Json(rename: "live") Live
+    @std.Json(rename: "wallpaper") Wallpaper
+    @std.Json(rename: "solid") Solid
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Theme {
+    @std.Json(rename: "dark") Dark
+    @std.Json(rename: "light") Light
+    @std.Json(rename: "auto") Auto
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum MotionStyle {
+    @std.Json(rename: "springy") Springy
+    @std.Json(rename: "calm") Calm
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum MotionSpeed {
+    @std.Json(rename: "normal") Normal
+    @std.Json(rename: "relaxed") Relaxed
+    @std.Json(rename: "snappy") Snappy
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Clock {
+    @std.Json(rename: "auto") Auto
+    @std.Json(rename: "h24") H24
+    @std.Json(rename: "h12") H12
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Units {
+    @std.Json(rename: "celsius") Celsius
+    @std.Json(rename: "fahrenheit") Fahrenheit
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Lang {
+    @std.Json(rename: "auto") Auto
+    @std.Json(rename: "en") En
+    @std.Json(rename: "pl") Pl
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Size {
+    @std.Json(rename: "normal") Normal
+    @std.Json(rename: "small") Small
+    @std.Json(rename: "large") Large
+    @std.Json(rename: "larger") Larger
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Engine {
+    @std.Json(rename: "google") Google
+    @std.Json(rename: "duck-duck-go") DuckDuckGo
+    @std.Json(rename: "bing") Bing
+    @std.Json(rename: "brave") Brave
+}
+
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub enum Island {
+    @std.Json(rename: "status") Status
+    @std.Json(rename: "pill") Pill
+    @std.Json(rename: "apps") Apps
+    @std.Json(rename: "memory") Memory
+    @std.Json(rename: "cpu") Cpu
+    @std.Json(rename: "disk") Disk
+    @std.Json(rename: "network") Network
+    @std.Json(rename: "ai") Ai
+    @std.Json(rename: "github") Github
+    @std.Json(rename: "screen-time") ScreenTime
+    @std.Json(rename: "wallpaper") Wallpaper
+}
+pub const ISLANDS: [Island; 11] = [.Status, .Pill, .Apps, .Memory, .Cpu, .Disk, .Network, .Ai, .Github, .ScreenTime, .Wallpaper]
+/// The pill and the apps are the bar itself; the rest can be switched off.
+pub fn Island.fixed(i: Island) -> bool { i is .Pill | .Apps | .Status }
+
+pub fn Size.factor(s: Size) -> f32 {
+    match s {
+        .Small => 0.88,
+        .Normal => 1.0,
+        .Large => 1.14,
+        .Larger => 1.3,
+    }
+}
+
+pub fn Engine.url(e: Engine, q: str) -> str {
+    let base = match e {
+        .Google => "https://www.google.com/search?q=",
+        .DuckDuckGo => "https://duckduckgo.com/?q=",
+        .Bing => "https://www.bing.com/search?q=",
+        .Brave => "https://search.brave.com/search?q=",
+    }
+    "$base${smooth.core.search.encode(q)}"
+}
+pub fn Engine.name(e: Engine) -> str {
+    match e {
+        .Google => "Google",
+        .DuckDuckGo => "DuckDuckGo",
+        .Bing => "Bing",
+        .Brave => "Brave",
+    }
+}
+
+@derive(std.Json, Default)
+pub struct Config {
+    pub general: General = General {}
+    pub look: Look = Look {}
+    pub bar: Bar = Bar {}
+    pub home: Home = Home {}
+    pub weather: Weather = Weather {}
+    pub search: Search = Search {}
+    pub alerts: Alerts = Alerts {}
+    pub games: Games = Games {}
+    pub feeds: Feeds = Feeds {}
+    pub ai: Ai = Ai {}
+}
+
+@derive(std.Json, Default)
+pub struct General {
+    pub language: Lang = .Auto
+    pub name: str = ""
+    pub size: Size = .Normal
+    pub replace_taskbar: bool = true
+    pub win_key: bool = true
+    pub alt_tab: bool = true
+    pub media_keys: bool = true
+    /// Win+V opens our list of copied things.
+    pub clips_key: bool = true
+    pub clock: Clock = .Auto
+    pub week_starts_monday: bool = true
+    pub welcomed: bool = false
+    /// Ask GitHub for new versions.
+    pub updates: bool = true
+}
+
+@derive(std.Json, Default)
+pub struct Look {
+    pub theme: Theme = .Auto
+    pub glass: Glass = .Live
+    /// 0.3 (clear) – 0.95 (nearly solid).
+    pub tint: f32 = 0.62
+    /// `#rrggbb`; empty follows the wallpaper.
+    pub accent: str = ""
+    pub font: str = ""
+    pub style: MotionStyle = .Springy
+    pub speed: MotionSpeed = .Normal
+    pub marquee: bool = true
+    pub album_colour: bool = true
+}
+
+@derive(std.Json, Default)
+pub struct Bar {
+    pub edge: Edge = .Bottom
+    pub order: Vec<Island> = [.Disk, .Memory, .Cpu, .Status, .Pill, .Apps, .Ai]
+    pub all_screens: bool = true
+    pub hide: Hide = .Never
+    /// Only while the bar never hides.
+    pub reserve_space: bool = true
+    pub magnify: bool = true
+    pub labels: bool = true
+    /// App ids. `None` until the first change: then the taskbar's own pins are used.
+    pub pins: Option<Vec<str>> = .None
+    pub hidden_apps: Vec<str> = Vec.new()
+    pub icons: Map<str, str> = Map.new()
+    pub start_pins: Option<Vec<str>> = .None
+}
+
+@derive(std.Json, Default)
+pub struct Home {
+    pub media: bool = true
+    pub timer: bool = true
+    pub stash: bool = true
+    pub todo: bool = true
+    pub notifications: bool = true
+    pub calendar: bool = true
+    pub focus_minutes: i64 = 25
+}
+
+@derive(std.Json, Default)
+pub struct Weather {
+    pub town: Option<smooth.core.feeds.Town> = .None
+    pub units: Units = .Celsius
+}
+
+@derive(std.Json, Default)
+pub struct Search {
+    pub engine: Engine = .Google
+    pub files: bool = true
+    pub recent: bool = true
+    /// Every app below the pins in Start; without it the search still finds them.
+    pub all_apps: bool = true
+}
+
+@derive(std.Json, Default)
+pub struct Alerts {
+    pub do_not_disturb: bool = false
+    pub in_pill: bool = true
+    pub codes: bool = true
+    pub seconds: u32 = 6
+    pub agents: Agents = .Off
+    /// Screenshots wait in the pill for a moment, to be dragged somewhere.
+    pub shots: bool = true
+    pub muted: Vec<str> = Vec.new()
+}
+
+@derive(std.Json, Default)
+pub struct Games {
+    pub step_aside: bool = true
+    pub exes: Vec<str> = Vec.new()
+}
+
+@derive(std.Json, Default)
+pub struct Feeds {
+    pub github: str = ""
+    pub calendars: Vec<str> = Vec.new()
+    pub clipboard: bool = true
+}
+
+@derive(std.Json, Default)
+pub struct Ai {
+    /// Read what T3 Code knows.
+    pub t3: bool = true
+    pub codex: bool = true
+    /// Files and https addresses with numbers of one's own.
+    pub sources: Vec<str> = Vec.new()
+    pub number: Number = .Fullest
+    pub count: Count = .Left
+    pub detail: Detail = .Rings
+    pub warn: bool = true
+    /// By account. For the others see `smooth.core.usage.seats`.
+    pub accounts: Map<str, Seat> = Map.new()
+}
+
+/// What to show for a limit of which this share, 0–1, is used.
+pub fn Ai.shown(a: Ai, used: f32) -> f32 {
+    match a.count {
+        .Left => 1.0 - used,
+        .Used => used,
+    }
+}
+
+/// One section. One bad value must not throw away the rest of it: only the keys that do not parse are dropped.
+priv fn section<T: std.Json + std.Default>(doc: smooth.core.tomlish.Table, key: str) -> T {
+    let .Some(t) = doc.get(key) else { return std.Default.default() }
+    if (try std.json.decode<T>(t.json())) is .Ok(_) { return std.json.decode<T>(t.json()) catch { _ => std.Default.default() } }
+    let good = smooth.core.tomlish.Table {}
+    for l in t.leaves {
+        let one = smooth.core.tomlish.Table { leaves: [l.clone()] }
+        if (try std.json.decode<T>(one.json())) is .Ok(_) { good.leaves.push(l.clone()) }
+    }
+    for n in t.tables {
+        let one = smooth.core.tomlish.Table { tables: [n.clone()] }
+        if (try std.json.decode<T>(one.json())) is .Ok(_) { good.tables.push(n.clone()) }
+    }
+    std.json.decode<T>(good.json()) catch { _ => std.Default.default() }
+}
+
+pub fn Config.parse(text: str) -> Config {
+    let t = smooth.core.tomlish.parse(text) catch { _ => return Config {} }
+    let c = Config {
+        general: section(t, "general"),
+        look: section(t, "look"),
+        bar: section(t, "bar"),
+        home: section(t, "home"),
+        weather: section(t, "weather"),
+        search: section(t, "search"),
+        alerts: section(t, "alerts"),
+        games: section(t, "games"),
+        feeds: section(t, "feeds"),
+        ai: section(t, "ai"),
+    }
+    c.repair()
+    c
+}
+
+priv fn must(mut order: Vec<Island>, i: Island, at: u64) {
+    if !order.contains(i) { order.insert(std.num.min(at, order.len()), i) catch { _ => () } }
+}
+/// Puts right what could not work, whoever wrote it.
+pub fn Config.repair(mut c: Config) {
+    let order: Vec<Island> = []
+    for i in c.bar.order {
+        if !order.contains(i) { order.push(i) }
+    }
+    must(mut order, .Pill, order.len() / 2)
+    must(mut order, .Status, 0)
+    must(mut order, .Apps, order.len())
+    c.bar.order = order
+    let t = c.look.tint
+    c.look.tint = if t < 0.3 { 0.3 } else if t > 0.95 { 0.95 } else if t == t { t } else { 0.62 }
+    if smooth.shapes.Color.parse(c.look.accent) is .None { c.look.accent = "" }
+    c.alerts.seconds = std.num.clamp(c.alerts.seconds, 2, 60)
+    c.home.focus_minutes = std.num.clamp(c.home.focus_minutes, 1, 240)
+}
+
+pub fn Config.load(path: str) -> Config needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(t) = smooth.core.store.read(path) else { return Config {} }
+    if (try smooth.core.tomlish.parse(t)) is .Err(_) {
+        // A slip made by hand would otherwise be lost for good with the next change.
+        std.sys.write_text(smooth.core.store.beside(path, "broken.toml"), t) catch { _ => () }
+    }
+    Config.parse(t)
+}
+pub fn Config.save(c: Config, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    smooth.core.store.write_atomic(path, c.text())?
+}
+
+/// The settings as TOML.
+pub fn Config.text(c: Config) -> str {
+    let .Some(v) = smooth.core.json.parse(std.json.encode(c)) else { return "" }
+    smooth.core.tomlish.write(v)
+}

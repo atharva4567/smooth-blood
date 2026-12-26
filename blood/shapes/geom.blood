@@ -1,0 +1,69 @@
+namespace smooth.shapes
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
+
+pub fn Rect.right(r: Rect) -> f32 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f32 { r.y + r.h }
+pub fn Rect.cx(r: Rect) -> f32 { r.x + r.w / 2.0 }
+pub fn Rect.cy(r: Rect) -> f32 { r.y + r.h / 2.0 }
+pub fn Rect.center_point(r: Rect) -> (f32, f32) { (r.cx(), r.cy()) }
+
+pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool {
+    x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+}
+
+pub fn Rect.inset(r: Rect, dx: f32, dy: f32) -> Rect {
+    rect(r.x + dx, r.y + dy, (r.w - 2.0 * dx).max(0.0), (r.h - 2.0 * dy).max(0.0))
+}
+
+pub fn Rect.offset(r: Rect, dx: f32, dy: f32) -> Rect { rect(r.x + dx, r.y + dy, r.w, r.h) }
+pub fn Rect.scale(r: Rect, k: f32) -> Rect { rect(r.x * k, r.y * k, r.w * k, r.h * k) }
+
+/// Take a strip off one side; `r` keeps the rest.
+pub fn Rect.cut_top(mut r: Rect, h: f32) -> Rect {
+    let n = h.min(r.h)
+    let out = rect(r.x, r.y, r.w, n)
+    r.y += n
+    r.h -= n
+    out
+}
+
+pub fn Rect.cut_bottom(mut r: Rect, h: f32) -> Rect {
+    let n = h.min(r.h)
+    r.h -= n
+    rect(r.x, r.y + r.h, r.w, n)
+}
+
+pub fn Rect.cut_left(mut r: Rect, w: f32) -> Rect {
+    let n = w.min(r.w)
+    let out = rect(r.x, r.y, n, r.h)
+    r.x += n
+    r.w -= n
+    out
+}
+
+pub fn Rect.cut_right(mut r: Rect, w: f32) -> Rect {
+    let n = w.min(r.w)
+    r.w -= n
+    rect(r.x + r.w, r.y, n, r.h)
+}
+
+/// `n` equal columns with `gap` between them.
+pub fn Rect.columns(r: Rect, n: u64, gap: f32) -> Vec<Rect> {
+    let w = (r.w - gap * (n.to_f32() - 1.0)) / n.to_f32()
+    let out: Vec<Rect> = []
+    for i in 0..n {
+        out.push(rect(r.x + i.to_f32() * (w + gap), r.y, w, r.h))
+    }
+    out
+}
+
+pub fn Rect.center(r: Rect, w: f32, h: f32) -> Rect { rect(r.cx() - w / 2.0, r.cy() - h / 2.0, w, h) }

@@ -1,0 +1,74 @@
+namespace smooth.shell.update_tests
+
+test "names of the files" {
+    let exe = "C:/Some.folder/smooth.exe"
+    assert smooth.shell.update.new(exe) == "C:/Some.folder/smooth.new.exe"
+    assert smooth.shell.update.old(exe) == "C:/Some.folder/smooth.old.exe"
+    assert smooth.shell.update.back(smooth.shell.update.old(exe)) == exe
+    assert smooth.shell.update.back(exe) == exe
+}
+test "what GitHub says" {
+    assert smooth.shell.update.answer("-") is .Silence
+    assert smooth.shell.update.answer("") is .Nothing
+    assert smooth.shell.update.answer("{\"tag_name\":\"beta\"}") is .Nothing
+}
+/// Something that is not the program must leave the running one alone.
+test "a wrong file changes nothing" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let dir = "${smooth.platform.util.forward(smooth.platform.util.env("TEMP") ?? "C:/Windows/Temp")}/smooth-update-${smooth.win.get_current_process_id()}"
+            std.sys.Fs.make_dir_all(dir)?
+            let exe = "$dir/smooth.exe"
+            std.sys.Fs.write(exe, std.bytes.of_str("the old one"))?
+            let r = ""
+            smooth.shell.update.replace(exe, std.bytes.of_str("not a program"), "9.9.9", false) catch { e => { r = e.text } }
+            assert r == smooth.shell.update.DEAD
+            assert std.sys.Fs.read_text(exe)? == "the old one"
+            assert std.sys.Fs.list(dir)?.len() == 1
+            // A program that runs, but is another one.
+            assert smooth.shell.update.says("C:/Windows/System32/where.exe") is .None
+            std.sys.Fs.remove(exe)?
+            std.sys.Fs.remove_tree(dir)?
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "the guard" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            // The same sum as ever: an old copy and a new one must know of each other.
+            assert smooth.shell.guard.name_of("") == "Local\\SmoothShell-cbf29ce484222325"
+            assert smooth.shell.guard.name_of("A") == "Local\\SmoothShell-af63dc4c8601ec8c"
+            assert smooth.shell.guard.again(0xC000_0005, 61) && smooth.shell.guard.again(101, 61)
+            assert !smooth.shell.guard.again(0xC000_0005, 60) && !smooth.shell.guard.again(1, 1000)
+            let .Some(c) = smooth.shell.process.start("cmd.exe /c exit 0", .None, smooth.shell.process.HIDDEN, .None, false) else { fail std.NotFound {} }
+            assert c.wait(10000) == .Some(0)
+            c.close()
+            assert !smooth.shell.guard.ended(smooth.win.get_current_process_id(), 0)
+            assert smooth.platform.util.message(smooth.win.Hr { code: -2147024894 }) != ""
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "what a crash leaves" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let dir = "${smooth.platform.util.forward(smooth.platform.util.env("TEMP") ?? "C:/Windows/Temp")}/smooth-crash-${smooth.win.get_current_process_id()}"
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text("$dir/crash.new", "it broke")?
+            smooth.shell.guard.collect(dir)
+            assert std.sys.Fs.read_text("$dir/crash.txt")? == "Smooth ${smooth.core.release.OWN}\nit broke"
+            // A copy that ended well says nothing, and the last report stays.
+            std.sys.write_text("$dir/crash.new", "")?
+            smooth.shell.guard.collect(dir)
+            smooth.shell.guard.collect(dir)
+            assert std.sys.Fs.read_text("$dir/crash.txt")?.ends_with("it broke")
+            assert std.sys.Fs.list(dir)?.len() == 1
+            std.sys.Fs.remove_tree(dir)?
+        }
+        smooth.win.pool_free(at)
+    } }
+}

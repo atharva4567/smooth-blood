@@ -1,0 +1,131 @@
+namespace smooth.shell.demo_tests
+
+/// Everything `pick` knows and the view it stands for.
+priv fn known() -> Vec<(str, smooth.shell.state.What)> {
+    let v: Vec<(str, smooth.shell.state.What)> = [
+        ("home", .Home), ("month", .Home), ("notes", .Home), ("newer", .Home),
+        ("start", .Start), ("search", .Start), ("code", .Code),
+        ("update", .Update), ("updating", .Update), ("updated", .Update), ("stuck", .Update),
+        ("clips", .Clips), ("clips-pictures", .Clips), ("clips-search", .Clips), ("clips-empty", .Clips), ("shot", .Shot),
+        ("switcher", .Switcher), ("windows", .Windows("Notes")), ("carried", .Carried(61)),
+        ("quick", .Quick(.Main)), ("wifi", .Quick(.Wifi)), ("bluetooth", .Quick(.Bluetooth)), ("sound", .Quick(.Sound)), ("power", .Quick(.Power)),
+        ("weather", .Weather), ("tip", .Tip("Visual Studio Code")),
+        ("menu", .Menu(.App("Notes"))), ("menu-start", .Menu(.StartApp("Notes"))), ("menu-uninstall", .Menu(.Uninstall("Notes"))),
+        ("welcome0", .Welcome(0)), ("welcome1", .Welcome(1)), ("welcome2", .Welcome(2)),
+        ("about", .Settings(.About)), ("settings-general", .Settings(.General)), ("settings-look", .Settings(.Look)), ("settings-bar", .Settings(.Bar)),
+        ("settings-home", .Settings(.Home)), ("settings-search", .Settings(.Search)), ("settings-alerts", .Settings(.Alerts)), ("settings-keys", .Settings(.Keys)),
+        ("settings-ai", .Settings(.Ai)), ("settings-feeds", .Settings(.Feeds)), ("settings-privacy", .Settings(.Privacy)), ("settings-about", .Settings(.About)),
+        ("widget-status", .Widget(.Status)), ("widget-pill", .Widget(.Pill)), ("widget-apps", .Widget(.Apps)), ("widget-memory", .Widget(.Memory)),
+        ("widget-cpu", .Widget(.Cpu)), ("widget-disk", .Widget(.Disk)), ("widget-network", .Widget(.Network)), ("widget-ai", .Widget(.Ai)),
+        ("widget-github", .Widget(.Github)), ("widget-screentime", .Widget(.ScreenTime)), ("widget-wallpaper", .Widget(.Wallpaper)),
+    ]
+    for mode in ["shot", "toast", "agent", "agents", "code", "volume", "timer", "music", "next", "idle"] { v.push(("pill-$mode", .Island(.Pill))) }
+    v
+}
+test "every name gives a view" {
+    provide { std.Unsafe, std.sys.SystemFs, smooth.core.i18n.English } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            let all = known()
+            // Nobody forgot a page or an island.
+            for p in smooth.shell.state.PAGES { assert (all.any { x => x.1 == .Settings(p) }) }
+            for i in smooth.core.config.ISLANDS { assert (all.any { x => x.1 == .Widget(i) }) }
+            let st = smooth.shell.demo.demo(true, .None, .None)
+            let wrong: Vec<str> = []
+            for (name, what) in all { if smooth.shell.demo.pick(mut st, name) != .Some([what.clone()]) { wrong.push(name.clone()) } }
+            assert smooth.shell.demo.pick(mut st, "bar") == .Some([])
+            for name in ["", "nothing", "settings-nothing", "settings-", "widget-screen-time", "home-bar", "-"] { if smooth.shell.demo.pick(mut st, name) is .Some(_) { wrong.push(name.clone()) } }
+            assert wrong == []
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+priv const PILLS: [(str, smooth.shell.state.Pill); 6] = [("pill-code", .Code), ("pill-next", .Next(0)), ("pill-timer", .Timer), ("pill-toast", .Toast), ("pill-shot", .Shot), ("pill-volume", .Volume)]
+
+test "each name sets its scene" {
+    provide { std.Unsafe, std.sys.SystemFs, smooth.core.i18n.English } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            let st = smooth.shell.demo.demo(true, .None, .None)
+            let _ = smooth.shell.demo.pick(mut st, "month")
+            assert st.month && st.tab == .Todo
+            let _ = smooth.shell.demo.pick(mut st, "notes")
+            assert st.tab == .Notes
+            let _ = smooth.shell.demo.pick(mut st, "newer")
+            assert st.update.newer() is .Some(_) && !st.update.busy()
+            let _ = smooth.shell.demo.pick(mut st, "updating")
+            assert st.update.busy()
+            let _ = smooth.shell.demo.pick(mut st, "stuck")
+            assert st.update.stage is .Failed(_)
+            let _ = smooth.shell.demo.pick(mut st, "updated")
+            assert st.update.newer() is .None
+            let _ = smooth.shell.demo.pick(mut st, "search")
+            assert st.draft(.Search) == "no" && (st.results.any { h => h.title == "Notepad" })
+            let _ = smooth.shell.demo.pick(mut st, "pill-music")
+            assert st.pill() == .Media
+
+            // The pictures of Windows, some of them of the screen.
+            let _ = smooth.shell.demo.pick(mut st, "clips")
+            assert st.clips.len() == st.stash.items.len()
+            // The first is the one that is kept, so the list begins with the next.
+            assert st.selected == 1
+            let _ = smooth.shell.demo.pick(mut st, "clips-search")
+            assert st.clips.len() == 2
+            st.no_draft(.Clips)
+            let _ = smooth.shell.demo.pick(mut st, "clips-pictures")
+            assert !st.clips.is_empty() && st.clips.len() < st.stash.items.len()
+            for id in st.clips { assert (if st.stash.get(id) is .Some(i) { i.picture is .Some(p) && p.w > 0 && p.bytes > 0 } else { false }) }
+            assert st.pill() == .Shot
+            let _ = smooth.shell.demo.pick(mut st, "clips-empty")
+            assert st.clips.is_empty()
+
+            // What the pill says, the least important first.
+            let st = smooth.shell.demo.demo(true, .None, .None)
+            for (name, pill) in PILLS {
+                let _ = smooth.shell.demo.pick(mut st, name)
+                assert st.pill() == pill
+            }
+            let _ = smooth.shell.demo.pick(mut st, "pill-agent")
+            assert st.busy_agents().len() == 1
+            let _ = smooth.shell.demo.pick(mut st, "pill-agents")
+            assert st.busy_agents().len() == 2
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "the made-up day fits together" {
+    provide { std.Unsafe, std.sys.SystemFs, smooth.core.i18n.English } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
+            let st = smooth.shell.demo.demo(false, .None, .None)
+            assert !st.pal.dark && st.clock(smooth.core.date.minutes(st.now)) == "16:29" && st.today() == st.day
+            let handles: Vec<u64> = []
+            for w in st.wins { handles.push(w.hwnd) }
+            assert handles == [1, 21, 41, 42, 61, 62, 63] && st.switch == handles
+            for w in st.wins { assert st.owner.lookup(w.hwnd) == .Some(w.aumid.clone()) }
+            assert st.agenda(st.day).len() == 3 && st.github.len() == 200 && st.cpu.len() == 60 && st.traffic.len() == 60
+            assert st.screen.total(st.day) == 900 * 15 && st.stash.items[1].pinned
+            let .Some(c) = st.cover else { fail smooth.win.Hr { code: -1 } }
+            assert c.picture.w() == 96 && c.color is .Some(_)
+            // Its brightest point.
+            let middle = (38 * 96 + 60) * 4
+            let bgra = c.picture.bgra()
+            assert [bgra[middle], bgra[middle + 1], bgra[middle + 2], bgra[middle + 3]] == [150, 180, 217, 255]
+
+            // A picture behind everything gives the colour, unless there is one already.
+            let wall = r"C:\Windows\Web\Wallpaper\Windows\img19.jpg"
+            let red = smooth.shapes.rgb(0xff0000)
+            let own = smooth.shell.demo.demo(true, .Some(wall.clone()), .None)
+            let given = smooth.shell.demo.demo(true, .Some(wall), .Some(red))
+            assert own.wallpaper is .Some(a) && a.w() == 480 && own.cfg.bar.order.contains(.Wallpaper)
+            assert given.wallpaper is .Some(b) && b.w() > 480 && !given.cfg.bar.order.contains(.Wallpaper) && given.accent == red
+            assert smooth.shell.demo.demo(true, .Some("C:\\no such file"), .None).wallpaper is .None
+        }
+        smooth.win.pool_free(at)
+    } }
+}

@@ -1,0 +1,579 @@
+/// What the system and the threads say, and what of it the user is told.
+namespace smooth.shell.app
+
+priv fn read<T: std.Json>(text: str) -> Option<T> {
+    let x: T = std.json.decode(text) catch { _ => return .None }
+    .Some(x)
+}
+
+/// A window heard something.
+pub fn App.event(mut a: App, e: smooth.shell.win.Ev) needs { World } {
+    match e {
+        .Active(h, on) => {
+            if !a.ours(h) { return }
+            // Clicking anywhere else closes what is open.
+            let stays = a.shown.panel is .Some(p) && p.what is .Switcher | .Welcome(_)
+            if !on && !a.soft && a.shown.panel is .Some(_) && !stays { a.close(false) } else if !on { a.close_menu() }
+        }
+        .Shell(code, h) => a.shell(code, h)
+        .Clipboard => { if a.st.cfg.feeds.clipboard { a.to.clips.send(0, "") } }
+        .Settings(what) => {
+            // SPI_SETDESKWALLPAPER
+            if what == 0x14 { a.wallpaper() }
+            let look = smooth.platform.util.system_look()
+            if look != a.st.look {
+                a.st.look = look
+                a.look()
+                a.restyle()
+                a.wallpaper()
+            }
+            a.after(.Display, 400)
+        }
+        .Display => a.after(.Display, 400)
+        .Resumed => {
+            a.after(.Display, 800)
+            a.after(.Minute, 0)
+            a.later(.Weather, 8000)
+            a.later(.Calendars, 8000)
+            a.later(.Github, 8000)
+            a.to.net.send(.Refresh)
+        }
+        .Visible(on) => {
+            a.screen_time()
+            a.visible = on
+            a.dirty |= smooth.shell.views.CLOCK
+        }
+        .Power => a.battery()
+        .Explorer => {
+            // A new taskbar knows nothing about the old one, nor about our strips.
+            if !a.run.trial { smooth.platform.taskbar.cover_again() }
+            for s in mut a.screens { s.reserve_none() }
+            a.reserve()
+            a.after(.Cover, 1500)
+        }
+        .Ending => {
+            a.screen_time()
+            a.save()
+        }
+        .Call(c) => if c is .Quit { a.quit() } else { a.open(.Settings(.General), .None, .None) }
+        .Drop(_, files, text) => a.dropped(files, text)
+        .Drag(h, at) => a.dragged(h, at)
+        .Ask(h, id, what, value, text) => a.asked(h, id, what, value, text)
+        _ => a.input(e)
+    }
+}
+
+priv const FLASH: u32 = 0x8006
+pub fn App.shell(mut a: App, code: u32, h: u64) needs { World } {
+    if code == FLASH {
+        if a.pass_to(h) { return }
+        if h != a.st.active && !a.st.attention.contains(h) {
+            a.st.attention.push(h)
+            a.dirty |= smooth.shell.views.APPS
+            if a.st.owner.lookup(h) is .Some(id) { a.poke(id, .Hop(smooth.shell.surface.LEAP)) }
+        }
+        return
+    }
+    if code == 4 || code == 0x8004 {
+        a.activated()
+        for s in a.screens { s.raise() }
+    }
+    a.after(.Windows, 40)
+}
+/// Something is about to be started: its window is to have the keyboard.
+pub fn App.expect(mut a: App) needs { World } {
+    let known: Vec<u64> = []
+    for w in a.st.wins { if !w.minimized { known.push(w.hwnd) } }
+    let holder = smooth.platform.wins.foreground()
+    a.passing = .Some(Passing { holder, before: a.before, known })
+    // Started from the bar, the keyboard is with another program, where somebody may go on typing.
+    a.later(.Passing, if a.ours(holder) { 15_000 } else { 5000 })
+    smooth.platform.wins.let_forward()
+}
+/// This is the window that was started, or one that wants to come forward and may not.
+pub fn App.pass_to(mut a: App, h: u64) -> bool needs { World } {
+    let holder: u64 = if a.passing is .Some(p) { p.holder } else { return false }
+    a.passing = .None
+    a.cancel(.Passing)
+    // Somebody else has the keyboard by now, most likely the right one.
+    let still = smooth.platform.wins.foreground() == holder && h != holder
+    if still { smooth.platform.wins.activate(h) }
+    still
+}
+/// Let the icon of an app feel something, wherever it can be seen.
+pub fn App.poke(mut a: App, id: str, p: smooth.shell.surface.Poke) needs { World } {
+    for n in 0..a.screens.len() {
+        if a.screens[n].side is .Here { let _ = a.on(n, .Bar(.Apps), { st, cx, mut s => s.page.poke(cx, st, id, p) catch { _ => () } }) }
+    }
+}
+/// The icon hops until the app has a new window, or it takes too long.
+pub fn App.starts(mut a: App, id: str) needs { World } {
+    let had = a.windows_of(id).len()
+    a.starting.retain { s => s.id != id }
+    // An app that is open already may only come to the front.
+    a.starting.push(Starting { id: id.clone(), had, left: if had > 0 { 2 } else { 8 } })
+    a.later(.Hop, 0)
+}
+pub fn App.hop(mut a: App) needs { World } {
+    let list = std.mem.replace(mut a.starting, Vec.new())
+    for s in list {
+        if s.left > 0 && a.windows_of(s.id).len() <= s.had {
+            a.poke(s.id, .Hop(smooth.shell.surface.LEAP))
+            a.starting.push(Starting { id: s.id.clone(), had: s.had, left: s.left - 1 })
+        }
+    }
+    let time = a.motion.hop()
+    if !a.starting.is_empty() && time != 0 { a.after(.Hop, time / MS + 40) }
+}
+/// Another window came to the front.
+pub fn App.activated(mut a: App) needs { World } {
+    let h = smooth.platform.wins.root_owner(smooth.platform.wins.foreground())
+    if h == 0 || a.ours(h) { return }
+    if a.st.active != h {
+        a.screen_time()
+        a.st.active = h
+        a.st.attention.retain { x => x != h }
+        a.dirty |= smooth.shell.views.APPS
+    }
+    a.used = a.st.owner.lookup(h) ?? ""
+}
+
+/// A thread has something to say.
+pub fn App.message(mut a: App, kind: u32, text: str) needs { World } {
+    if kind >= smooth.shell.jobs.ICON { return a.job(kind, text) }
+    if kind == smooth.platform.keys.KEY {
+        let k: Option<smooth.platform.keys.Key> = read(text)
+        if k is .Some(k) { a.key(k) }
+    } else if kind == smooth.platform.media.TRACK { a.track(text) } else if kind == smooth.platform.audio.LEVELS {
+        let v = read<Vec<f32>>(text) ?? []
+        if v.len() != smooth.platform.audio.BANDS { return }
+        a.st.levels = v.clone()
+        for s in a.screens { if s.has_wave() { s.levels(v, 60 * MS) } }
+    } else if kind == smooth.platform.audio.SOUND {
+        let s: Option<smooth.platform.audio.Sound> = read(text)
+        // While a slider is being dragged it knows better.
+        let mine = a.grab is .Slide(x) && x.what is .Volume | .App(_)
+        if s is .Some(s) && !mine && s != a.st.sound {
+            a.st.sound = s
+            a.dirty |= smooth.shell.views.SOUND
+        }
+    } else if kind == smooth.platform.net.NET {
+        let n: Option<smooth.platform.net.Net> = read(text)
+        if n is .Some(n) && n != a.st.net {
+            a.st.net = n
+            a.dirty |= smooth.shell.views.NET
+        }
+    } else if kind == smooth.platform.power.SCREENS {
+        let v: Option<Vec<smooth.platform.power.Screen>> = read(text)
+        let mine = a.grab is .Slide(x) && x.what is .Brightness(_)
+        if v is .Some(v) && !mine {
+            a.st.screens = v
+            a.dirty |= smooth.shell.views.SOUND
+        }
+    } else if kind == smooth.platform.privacy.IN_USE {
+        let v: Option<smooth.platform.privacy.InUse> = read(text)
+        if v is .Some(v) {
+            a.st.in_use = v
+            a.dirty |= smooth.shell.views.PRIVACY
+        }
+    } else if kind == smooth.platform.notify.NOTES {
+        let e: Option<smooth.platform.notify.Event> = read(text)
+        if e is .Some(e) { a.notes(e) }
+    } else if kind == smooth.platform.tray.EVENT {
+        let e: Option<smooth.platform.tray.Event> = read(text)
+        if e is .Some(e) { a.tray(e) }
+    } else if kind == smooth.platform.wins.CHANGE {
+        let c: Option<smooth.platform.wins.Change> = read(text)
+        if c is .Some(c) {
+            match c {
+                .List => a.after(.Windows, 40)
+                .Moved => a.after(.Look, 60)
+                .Taskbar => {
+                    if !a.run.trial {
+                        smooth.platform.taskbar.cover()
+                        a.after(.Cover, 300)
+                    }
+                }
+            }
+        }
+    } else if kind == smooth.shell.pick.PICKED {
+        a.picked(read(text))
+    } else if kind == smooth.shell.take.DRAGGED { a.drag_on() } else if kind == smooth.shell.take.TAKEN { a.taken(text == "true") } else if kind == smooth.shell.update.RELEASE {
+        a.newest(smooth.shell.update.answer(text))
+    } else if kind == smooth.shell.update.FETCHED {
+        let part = std.num.parse_u32(text) catch { _ => 0 }
+        if a.st.update.busy() {
+            a.st.update.stage = .Fetching(part.to_f32() / 100.0)
+            a.dirty |= smooth.shell.views.UPDATE
+        }
+    } else if kind == smooth.shell.update.UPDATED {
+        a.dirty |= smooth.shell.views.UPDATE
+        if text.is_empty() {
+            a.st.update.stage = .Ready
+            a.keep_timer()
+            a.quit()
+        } else {
+            let what = smooth.shell.update.trouble(text)
+            if !a.shows(.Update) { a.say(smooth.core.i18n.tr("That did not work"), what) }
+            a.st.update.stage = .Failed(what)
+        }
+    }
+}
+pub fn App.track(mut a: App, text: str) needs { World } {
+    a.player.take(text)
+    let t = a.player.track.clone()
+    let id: u64 = if t is .Some(x) { x.cover } else { 0 }
+    let shown = if a.st.cover is .Some(c) { c.id == "$id" } else { false }
+    if !shown {
+        if a.st.cover is .Some(c) { a.old.push(c.picture) }
+        a.st.cover = .None
+        if id != 0 && a.player.cover_id == id && a.player.cover is .Some(p) {
+            a.st.cover = .Some(smooth.shell.state.Cover { id: "$id", picture: bitmap(p).keep(), color: smooth.shapes.accent(p.rgba()) })
+        }
+    }
+    a.st.track = t
+    a.dirty |= smooth.shell.views.MEDIA
+}
+/// The last so many.
+priv fn shorten<T>(mut v: Vec<T>) { while v.len() > 60 { let _ = v.try_remove(0) } }
+
+pub fn App.job(mut a: App, kind: u32, text: str) needs { World } {
+    if kind == smooth.shell.jobs.ICON {
+        let i: Option<smooth.shell.jobs.Loaded> = read(text)
+        let .Some(i) = i else { return }
+        // Whatever is still in use will be asked for again.
+        if a.st.icons.len() > 500 { a.keep_icons({ k => k.starts_with("tray:") }) }
+        let b: Option<smooth.compose.Bitmap> = if i.at != 0 { .Some(bitmap(smooth.platform.image.Pixels.receive(i.at))) } else { .None }
+        a.put_icon(i.key, b)
+        a.dirty |= smooth.shell.views.ICONS
+    } else if kind == smooth.shell.jobs.COPIED {
+        let c: Option<smooth.shell.jobs.Copied> = read(text)
+        if c is .Some(c) { a.copied(c) }
+    } else if kind == smooth.shell.jobs.STATS {
+        let m: Option<smooth.shell.jobs.Measured> = read(text)
+        let .Some(m) = m else { return }
+        a.st.cpu.push(m.now.cpu)
+        a.st.traffic.push((m.now.down.to_f32(), m.now.up.to_f32()))
+        shorten(mut a.st.cpu)
+        shorten(mut a.st.traffic)
+        a.st.stats = m.now
+        if m.top is .Some(t) { a.st.top = t }
+        a.dirty |= smooth.shell.views.STATS
+    } else if kind == smooth.shell.jobs.APPS {
+        let v: Option<Vec<smooth.platform.apps.App>> = read(text)
+        let .Some(v) = v else { return }
+        a.st.apps = v
+        a.windows()
+        a.dirty |= smooth.shell.views.APPS | smooth.shell.views.SEARCH
+    } else if kind == smooth.shell.jobs.GONE {
+        let g: Option<smooth.shell.jobs.Gone> = read(text)
+        if g is .Some(g) { a.uninstalled(g) }
+    } else if kind == smooth.shell.jobs.PINS {
+        a.st.taskbar_pins = read<Vec<str>>(text) ?? []
+        a.windows()
+    } else if kind == smooth.shell.jobs.NAME {
+        let n: Option<smooth.shell.jobs.Named> = read(text)
+        if n is .Some(n) { a.st.names.insert(n.id.clone(), n.name.clone()) }
+        a.dirty |= smooth.shell.views.APPS | smooth.shell.views.STATS
+    } else if kind == smooth.shell.jobs.RECENT {
+        let v = read<Vec<smooth.platform.apps.Recent>>(text) ?? []
+        a.st.recent.clear()
+        for r in v { a.st.recent.push((r.name.clone(), r.path.clone())) }
+        a.dirty |= smooth.shell.views.SEARCH
+    } else if kind == smooth.shell.jobs.FILES {
+        let f: Option<smooth.shell.jobs.Files> = read(text)
+        if f is .Some(f) && a.st.draft(.Search).trim() == f.query {
+            a.st.results.retain { h => !(h.icon is .File(_)) }
+            for h in f.hits { a.st.results.push(smooth.shell.search.file_hit(h)) }
+            smooth.shell.search.sort(mut a.st.results)
+            a.dirty |= smooth.shell.views.SEARCH
+        }
+    } else if kind == smooth.shell.jobs.WEATHER {
+        let w: Option<smooth.core.feeds.Weather> = read<Option<smooth.core.feeds.Weather>>(text) ?? .None
+        if w is .Some(_) {
+            a.st.weather = w
+            a.dirty |= smooth.shell.views.WEATHER
+        } else {
+            // Perhaps there is no network yet.
+            a.later(.Weather, 60_000)
+        }
+    } else if kind == smooth.shell.jobs.TOWNS {
+        a.st.towns = read<Vec<smooth.core.feeds.Town>>(text) ?? []
+        a.dirty |= smooth.shell.views.VIEW
+    } else if kind == smooth.shell.jobs.EVENTS {
+        a.st.events = read<Vec<smooth.core.ics.Event>>(text) ?? []
+        a.dirty |= smooth.shell.views.AGENDA
+    } else if kind == smooth.shell.jobs.GITHUB {
+        a.st.github = read<Vec<smooth.core.feeds.Busy>>(text) ?? []
+        a.dirty |= smooth.shell.views.GITHUB
+    } else if kind == smooth.shell.jobs.LIMITS {
+        let l: Option<smooth.shell.jobs.Limits> = read(text)
+        let .Some(l) = l else { return }
+        if l.plans != a.st.accounts || l.found != a.st.found {
+            a.st.accounts = l.plans
+            a.st.found = l.found
+            a.dirty |= smooth.shell.views.LIMITS
+        }
+        a.limits()
+    } else if kind == smooth.shell.jobs.AGENTS {
+        let now: Option<Vec<smooth.core.agents.Agent>> = read<Option<Vec<smooth.core.agents.Agent>>>(text) ?? .None
+        if now != a.st.agents { a.agents(now) }
+    } else if kind == smooth.shell.jobs.WALLPAPER {
+        let w: Option<smooth.shell.jobs.Wallpaper> = read(text)
+        if w is .Some(w) { a.papered(w) }
+    } else if kind == smooth.shell.jobs.WALLPAPERS {
+        a.st.wallpapers = read<Vec<str>>(text) ?? []
+        a.dirty |= smooth.shell.views.WALL
+    } else if kind == smooth.shell.jobs.CHOSEN {
+        let n: Option<smooth.shell.jobs.Named> = read(text)
+        if n is .Some(n) { a.set({ mut c => { c.bar.icons.insert(n.id.clone(), n.name.clone()) } }) }
+    }
+}
+pub fn App.papered(mut a: App, w: smooth.shell.jobs.Wallpaper) needs { World } {
+    if a.st.wallpaper is .Some(b) { a.old.push(b) }
+    a.st.wallpaper = if w.small != 0 { .Some(bitmap(smooth.platform.image.Pixels.receive(w.small)).keep()) } else { .None }
+    for b in a.walls.values() { a.old.push(b) }
+    a.walls = Map.new()
+    for b in w.blurred { if b.at != 0 { a.walls.insert(b.screen, bitmap(smooth.platform.image.Pixels.receive(b.at)).keep()) } }
+    let accent = w.accent ?? smooth.shapes.rgb(0x7aa2f7)
+    if accent != a.st.accent || !a.walls.is_empty() {
+        a.st.accent = accent
+        a.look()
+        a.restyle()
+    }
+    a.dirty |= smooth.shell.views.WALL
+}
+pub fn App.uninstalled(mut a: App, g: smooth.shell.jobs.Gone) needs { World } {
+    if g.wrong is .Some(e) { return a.say("${smooth.core.i18n.tr("That did not work")}: ${g.name}", e) }
+    let start: Vec<str> = if a.st.cfg.bar.start_pins is .Some(v) { v.clone() } else { [] }
+    let bar = a.st.pins()
+    let (in_start, in_bar) = (start.contains(g.id), bar.contains(g.id))
+    if in_start || in_bar {
+        start.retain { p => p != g.id }
+        bar.retain { p => p != g.id }
+        a.set({ mut c => {
+            if in_bar { c.bar.pins = .Some(bar.clone()) }
+            if in_start { c.bar.start_pins = .Some(start.clone()) }
+        } })
+    }
+    a.apps_at = .None
+    a.refresh_apps()
+    // Its shortcut may go a moment later, so Start has another look when it opens.
+    a.apps_at = .None
+    a.say(smooth.core.i18n.tr("{} is uninstalled").replace("{}", g.name), "")
+}
+
+// Things that happen to the user.
+
+pub fn App.notes(mut a: App, e: smooth.platform.notify.Event) needs { World } {
+    a.dirty |= smooth.shell.views.NOTES
+    match e {
+        .Denied => { a.st.notes_denied = true }
+        .All { notes, fresh } => {
+            a.st.notes_denied = false
+            a.st.notes = notes.clone()
+            // Pictures of people go when their messages do.
+            let faces: Vec<str> = []
+            for n in notes { if n.face is .Some(f) { faces.push("${smooth.shell.icons.FACE}${f.path}") } }
+            a.keep_icons({ k => !k.starts_with(smooth.shell.icons.FACE) || faces.contains(k) })
+            let i = notes.len()
+            while i > 0 {
+                i -= 1
+                if fresh.contains(notes[i].id) && !a.st.cfg.alerts.muted.contains(notes[i].aumid) { a.toast(notes[i]) }
+            }
+        }
+    }
+}
+pub fn App.quiet(a: App) -> bool { a.st.cfg.alerts.do_not_disturb || (if a.st.timer is .Some(t) { t.focus && t.paused is .None } else { false }) }
+pub fn App.patience(a: App) -> u64 { a.st.cfg.alerts.seconds.to_u64() * SECOND }
+
+/// Let the pill say something.
+pub fn App.toast(mut a: App, n: smooth.platform.notify.Note) needs { World } {
+    // The same thing said twice: by a program and by the phone, or as a balloon that Windows
+    // turns into a notification.
+    let now = smooth.win.now()
+    let text = "${n.title}\n${n.body}"
+    let again = a.said == text && now.saturating_sub(a.said_at) < 4 * SECOND
+    a.said = text.clone()
+    a.said_at = now
+    if again || a.told_by_shot(n.aumid) { return }
+    // The agents of T3 Code are told about by `agents`, which knows the thread.
+    if a.st.cfg.alerts.agents != .Off && a.st.t3() is .Some(t) && t.id == a.st.sender(n) { return }
+    if a.st.cfg.alerts.codes && smooth.core.codes.find(text) is .Some(d) {
+        let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() }
+        a.keep(.Code { code: d.clone(), from: from.clone() })
+        a.st.code = .Some(smooth.shell.state.Code { digits: d, from, copied: false, until: now + CODE })
+        a.dirty |= smooth.shell.views.PILL
+        return
+    }
+    if a.st.cfg.alerts.in_pill && !a.quiet() {
+        a.st.toast = .Some(smooth.shell.state.Toast { note: n.clone(), until: now + a.patience(), to: .Sender })
+        a.dirty |= smooth.shell.views.NOTES
+    }
+}
+/// A message of our own.
+pub fn App.say(mut a: App, title: str, body: str) needs { World } {
+    let note = smooth.platform.notify.Note { app: "Smooth", title: title.clone(), body: body.clone(), at: smooth.platform.util.now() }
+    a.st.toast = .Some(smooth.shell.state.Toast { note, until: smooth.win.now() + a.patience(), to: .Sender })
+    a.announce("$title $body")
+    a.dirty |= smooth.shell.views.NOTES
+}
+pub fn App.tray(mut a: App, e: smooth.platform.tray.Event) needs { World } {
+    match e {
+        .Icons { icons, pictures } => {
+            a.album.take(icons, pictures)
+            a.keep_icons({ k => !k.starts_with("tray:") })
+            for i in 0..icons.len() {
+                let b: Option<smooth.compose.Bitmap> = if a.album.of(icons[i]) is .Some(p) { .Some(bitmap(p)) } else { .None }
+                a.put_icon("tray:$i", b)
+            }
+            a.st.tray = icons.clone()
+            a.dirty |= smooth.shell.views.TRAY
+        }
+        .Balloon { hwnd, title, body } => {
+            let exe = ""
+            if (a.st.tray.find { i => i.hwnd == hwnd }) is .Some(i) { exe = smooth.platform.util.process_path(smooth.platform.tray.owner_pid(i)) ?? "" }
+            let id = if (a.st.apps.find { x => std.text.eq_ignore_ascii_case(x.target, exe) }) is .Some(x) { x.id.clone() } else { exe }
+            if !a.st.cfg.alerts.muted.contains(id) {
+                let app = a.st.app_name(id)
+                a.toast(smooth.platform.notify.Note { app, aumid: id, title: title.clone(), body: body.clone(), at: smooth.platform.util.now() })
+            }
+        }
+    }
+}
+
+priv struct Turned { name: str, turn: smooth.core.usage.Turn, window: smooth.core.usage.Window }
+/// Say when a limit is nearly used up, and when it is back.
+pub fn App.limits(mut a: App) needs { World } {
+    let now = smooth.platform.util.now()
+    let seats = smooth.core.usage.seats(a.st.cfg.ai, a.st.accounts)
+    let news: Vec<Turned> = []
+    for n in 0..a.st.accounts.len() {
+        let p = a.st.accounts[n].clone()
+        for w in p.windows {
+            let is = w.current(now)
+            let was = a.used_up.replace("${p.id}\n${w.label}\n${w.length}", is.used)
+            if was is .Some(x) && seats[n] != .Hidden && smooth.core.usage.turn(x, is.used) is .Some(t) { news.push(Turned { name: p.name.clone(), turn: t, window: is }) }
+        }
+    }
+    if !a.st.cfg.ai.warn || a.quiet() { return }
+    for t in news {
+        let what = smooth.shell.views.widgets.window_name(t.window)
+        let w = t.window.clone()
+        if t.turn is .Fresh {
+            a.say("${t.name}: ${smooth.core.i18n.tr("limit is back")}", what)
+        } else {
+            let left = smooth.shell.views.bar.limit(a.st.cfg.ai, w.used)
+            let when = if w.resets_at > now { ", ${smooth.core.i18n.tr("resets in")} ${smooth.core.date.span(w.resets_at - now)}" } else { "" }
+            a.say("${t.name}: ${smooth.core.i18n.tr("limit nearly used up")}", "$what: $left$when")
+        }
+    }
+}
+priv fn weight(p: smooth.core.agents.Phase) -> u32 { if p.waits() { 2 } else if p is .Failed { 1 } else { 0 } }
+/// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
+pub fn App.agents(mut a: App, now: Option<Vec<smooth.core.agents.Agent>>) needs { World } {
+    let was = a.st.agents.clone()
+    a.st.agents = now.clone()
+    a.dirty |= smooth.shell.views.APPS | smooth.shell.views.PILL
+    let (.Some(before), .Some(after)) = (was, now.clone()) else { return }
+    let best: Option<smooth.core.agents.Agent> = .None
+    let most: u32 = 0
+    for x in smooth.core.agents.news(before, after) {
+        if x.phase.wanted(a.st.cfg.alerts.agents) && weight(x.phase) >= most {
+            most = weight(x.phase)
+            best = .Some(x.clone())
+        }
+    }
+    let .Some(x) = best else { return }
+    let app = if a.st.t3() is .Some(t) { t.id.clone() } else { "" }
+    let looking = !app.is_empty() && a.belongs(a.st.active, app)
+    if looking || a.quiet() { return }
+    let doing = smooth.shell.views.bar.doing(x.phase)
+    let body = if doing.is_empty() { x.project.clone() } else if x.project.is_empty() { doing } else { "$doing · ${x.project}" }
+    a.say(x.title, body)
+    if a.st.toast is .Some(t) {
+        let note = smooth.platform.notify.Note { app: "T3 Code", aumid: app, ..t.note.clone() }
+        a.st.toast = .Some(smooth.shell.state.Toast { note, until: t.until, to: .Thread(x.id.clone()) })
+    }
+}
+
+// New versions.
+
+/// The first moments of this copy. If it is an update, or one that had to be taken back, that is worth a word.
+pub fn App.arrived(mut a: App) needs { World } {
+    let kept = file("timer.json")
+    if smooth.platform.util.is_file(kept) {
+        let t: smooth.core.store.KeptTimer = smooth.core.store.load(kept)
+        std.sys.Fs.remove(kept) catch { _ => () }
+        if t.now(smooth.platform.util.now()) is .Some(ms) {
+            let left = ms.to_u64() * MS
+            a.st.timer = .Some(smooth.shell.state.Timer { total: t.total, ends: smooth.win.now() + left, paused: if t.paused { .Some(left) } else { .None }, focus: t.focus })
+        }
+    }
+    let was = a.memory.clone()
+    let own = smooth.core.release.OWN
+    let news = a.memory.begin(own)
+    if a.memory != was {
+        smooth.shell.install.refresh()
+        smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () }
+    }
+    // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
+    a.after(.Update, if news == .Some(.Updated) { 1000 } else { 40_000 })
+    // By then the old copy has seen that this one is well.
+    a.after(.Clean, 40_000)
+    if news is .Some(n) {
+        match n {
+            .Updated => a.say_update(smooth.core.i18n.tr("Smooth is now {}").replace("{}", "$own"), smooth.core.i18n.tr("Click to see what is new"))
+            .Failed(v) => a.say_update(smooth.core.i18n.tr("Smooth {} did not start").replace("{}", v), smooth.core.i18n.tr("So this is {} again").replace("{}", "$own"))
+        }
+    }
+}
+/// A word about a version; a click on it shows more.
+pub fn App.say_update(mut a: App, title: str, body: str) needs { World } {
+    a.say(title, body)
+    if a.st.toast is .Some(t) { a.st.toast = .Some(smooth.shell.state.Toast { note: t.note.clone(), until: t.until + 6 * SECOND, to: .Update }) }
+}
+pub fn App.look_for_update(mut a: App) needs { World } {
+    if a.st.update.busy() { return }
+    a.st.update.stage = .Looking
+    a.dirty |= smooth.shell.views.UPDATE
+    smooth.shell.update.look()
+}
+pub fn App.newest(mut a: App, said: smooth.shell.update.Answer) needs { World } {
+    if a.st.update.busy() { return }
+    let asked = a.st.update.stage is .Looking
+    a.st.update.stage = .Rest
+    match said {
+        .Newest(r) => {
+            a.st.update.release = .Some(r.clone())
+            a.st.update.looked = .Some(smooth.platform.util.local_now())
+        }
+        .Nothing => { a.st.update.looked = .Some(smooth.platform.util.local_now()) }
+        .Silence => {
+            if asked { a.st.update.stage = .Failed(smooth.core.i18n.tr("GitHub does not answer")) }
+            a.later(.Update, 30 * 60_000)
+        }
+    }
+    a.dirty |= smooth.shell.views.UPDATE
+    // Told once for each version, and not while somebody wants quiet. A later look tells it then.
+    let v: smooth.core.release.Version = if a.st.update.newer() is .Some(r) { r.version } else { return }
+    let looking = asked || a.shows(.Update)
+    if (looking || !a.quiet() && !a.game) && a.memory.tell(v) {
+        smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () }
+        if !looking { a.say_update(smooth.core.i18n.tr("Smooth {} is here").replace("{}", "$v"), smooth.core.i18n.tr("Click to see what is new")) }
+    }
+}
+/// A timer goes on in the next copy.
+pub fn App.keep_timer(a: App) needs { World } {
+    if a.st.timer is .Some(t) {
+        let kept = smooth.core.store.KeptTimer { total: t.total, left: (t.left() / MS).to_i64(), at: smooth.platform.util.now(), paused: t.paused is .Some(_), focus: t.focus }
+        smooth.core.store.save(file("timer.json"), kept) catch { _ => () }
+    }
+}
+pub fn App.timer_done(mut a: App) needs { World } {
+    let t: smooth.shell.state.Timer = if a.st.timer is .Some(t) { t } else { return }
+    a.st.timer = .None
+    let _ = smooth.win.message_beep(smooth.win.MB_ICONASTERISK)
+    a.say(if t.focus { smooth.core.i18n.tr("Focus is over") } else { smooth.core.i18n.tr("Time is up") }, smooth.core.date.exact(t.total))
+    a.dirty |= smooth.shell.views.TIMER
+}

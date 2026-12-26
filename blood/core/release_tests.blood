@@ -1,0 +1,61 @@
+namespace smooth.core.release
+
+const ANSWER: str = r###"{
+    "tag_name": "v0.5.0", "draft": false, "prerelease": false, "html_url": "https://github.com/REPO/releases/tag/v0.5.0",
+    "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
+    "assets": [{
+        "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+        "url": "https://api.github.com/repos/REPO/releases/assets/1",
+        "browser_download_url": "https://github.com/REPO/releases/download/v0.5.0/smooth.exe"
+    }]
+}"###
+
+/// The answer with one thing in it changed.
+priv fn answer(from: str, to: str) -> Option<Release> { read(ANSWER.replace("REPO", REPO).replace(from, to)) }
+
+test "versions" {
+    assert Version.parse("v0.2.10") == .Some(Version.new(0, 2, 10))
+    assert Version.new(0, 2, 10) > Version.new(0, 2, 9) && Version.new(1, 0, 0) > Version.new(0, 99, 99)
+    for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] { assert Version.parse(bad) is .None }
+    assert "$OWN" == "0.4.0"
+}
+
+test "a release" {
+    let .Some(r) = answer("nothing", "") else { fail NotFound {} }
+    assert r.version == Version.new(0, 5, 0)
+    assert r.size == 3_000_000
+    assert r.sum.starts_with("ba7816bf")
+    assert r.notes == [.Head("New"), .Item("Updates from the program itself, with notes"), .Item("Second"), .Text("Thanks!")]
+}
+
+test "whatever cannot be checked, or comes from somewhere else, is not offered" {
+    assert answer("\"prerelease\": false", "\"prerelease\": true") is .None
+    assert answer("\"smooth.exe\"", "\"smooth-arm64.exe\"") is .None
+    assert answer("\"digest\"", "\"other\"") is .None
+    assert answer("sha256:BA78", "sha256:78") is .None
+    assert answer("3000000", "1099511627776") is .None
+    assert answer("/releases/download/", "-shell/releases/download/") is .None
+    assert answer("\"https://github.com/$REPO/releases/download", "\"http://github.com/$REPO/releases/download") is .None
+    assert read(r#"{"message": "Not Found"}"#) is .None
+}
+
+test "told once" {
+    let m = Memory {}
+    assert m.tell(Version.new(0, 3, 0))
+    assert !m.tell(Version.new(0, 3, 0))
+    assert !m.tell(Version.new(0, 2, 9))
+    assert m.tell(Version.new(0, 3, 1))
+}
+
+test "after an update" {
+    let m = Memory {}
+    // The very first start is no update.
+    assert m.begin(Version.new(0, 2, 0)) is .None
+    assert m.begin(Version.new(0, 3, 0)) == .Some(.Updated)
+    assert m.begin(Version.new(0, 3, 0)) is .None
+    // Back to an old one by hand.
+    assert m.begin(Version.new(0, 2, 0)) is .None
+    m.failed = "0.3.1"
+    assert m.begin(Version.new(0, 2, 0)) == .Some(.Failed("0.3.1"))
+    assert m.begin(Version.new(0, 2, 0)) is .None
+}

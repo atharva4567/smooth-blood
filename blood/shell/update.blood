@@ -1,0 +1,204 @@
+/// Updating. The new version is fetched, checked and tried before anything is replaced. The old file
+/// stays next to it, and that old program watches over the first seconds of the new one: if it does not
+/// start, everything goes back to how it was.
+namespace smooth.shell.update
+
+/// What came of looking for a new version.
+pub enum Answer {
+    Newest(smooth.core.release.Release),
+    /// There is no release, or none this program could use.
+    Nothing,
+    Silence,
+}
+/// Tells the main loop what GitHub said, for `answer`.
+pub const RELEASE: u32 = 403
+/// How many per cent have arrived.
+pub const FETCHED: u32 = 404
+/// Done, if the text is empty; otherwise what went wrong.
+pub const UPDATED: u32 = 405
+priv const SILENCE: str = "-"
+pub fn answer(said: str) -> Answer {
+    if said == SILENCE { return .Silence }
+    if smooth.core.release.read(said) is .Some(r) { .Newest(r) } else { .Nothing }
+}
+
+pub extern service Calls {
+    @c_symbol("smooth_update_look") fn look_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_update_fetch") fn fetch_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+/// The files next to the program that updating needs: the one to come and the one before.
+pub fn new(exe: str) -> str { "${stem(exe)}.new.exe" }
+pub fn old(exe: str) -> str { "${stem(exe)}.old.exe" }
+/// smooth.old.exe → smooth.exe
+pub fn back(old: str) -> str {
+    let s = stem(old)
+    "${std.text.strip_suffix(s, ".old") ?? s}.exe"
+}
+priv fn stem(exe: str) -> str { std.text.strip_suffix(exe, ".exe") ?? exe.clone() }
+priv fn own() -> str needs { smooth.win.Os } { smooth.platform.util.forward(smooth.shell.process.exe()) }
+/// Once nobody needs them any more.
+pub fn clean() needs { smooth.win.Os, std.sys.Fs } {
+    for f in [new(own()), old(own())] { std.sys.Fs.remove(f) catch { _ => () } }
+}
+
+/// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
+/// Smooth itself never sees a password or a token.
+priv fn gh(args: Vec<str>) -> Option<Vec<u8>> needs { smooth.win.Os } {
+    let all: Vec<str> = ["api"]
+    for a in args { all.push(a.clone()) }
+    smooth.shell.process.answer(smooth.shell.process.line("gh", all))
+}
+
+pub fn look() needs { smooth.win.Os, Calls } { smooth.win.spawn(Calls.look_p().raw(), 0) }
+@c_fn("smooth_update_look")
+pub fn on_look(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } { smooth.win.tell(RELEASE, asked()) }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn asked() -> str needs { smooth.win.Os } {
+    let path = "repos/${smooth.core.release.REPO}/releases/latest"
+    smooth.platform.web.get("https://api.github.com/$path") catch { e => {
+        if !smooth.platform.web.missing(e) { return SILENCE.clone() }
+        if gh([path.clone()]) is .Some(b) { std.text.from_utf8_lossy(b) } else { "" }
+    } }
+}
+
+/// What to fetch, on its way to the thread that does it.
+@derive(std.Json)
+priv struct Job {
+    version: str
+    url: str
+    api: str
+    size: u64
+    sum: str
+    trial: bool
+}
+/// Fetch it and put it in place. When that has worked, this program only has to end.
+pub fn fetch(r: smooth.core.release.Release, trial: bool) needs { smooth.win.Os, Calls } {
+    let q = smooth.win.Queue.new()
+    q.send(0, std.json.encode(Job { version: "${r.version}", url: r.url.clone(), api: r.api.clone(), size: r.size, sum: r.sum.clone(), trial }))
+    smooth.win.spawn(Calls.fetch_p().raw(), q.p)
+}
+@c_fn("smooth_update_fetch")
+pub fn on_fetch(p: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        let q = smooth.win.Queue { p }
+        provide { smooth.win.Pooled(at) } {
+            if q.next() is .Some((_, text)) {
+                let wrong = ""
+                run(text) catch { e => { wrong = e.text } }
+                smooth.win.tell(UPDATED, wrong)
+            }
+        }
+        q.close()
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn run(text: str) needs { smooth.win.Os, std.sys.Fs } fails { smooth.shell.place.Trouble } {
+    let job: Job = std.json.decode(text) catch { _ => fail wrong("") }
+    let b = bytes(job)?
+    replace(own(), b, job.version, job.trial)?
+}
+/// Texts are in English here; the main loop, which knows the language, translates them.
+pub const DIFFERENT: str = "What arrived is not what was published"
+pub const DEAD: str = "The new version does not start on this computer"
+pub const LOCKED: str = "Smooth cannot change its own file:"
+priv fn wrong(t: str) -> smooth.shell.place.Trouble { smooth.shell.place.Trouble { text: t.clone() } }
+priv fn locked(e: std.sys.IoError) -> smooth.shell.place.Trouble { smooth.shell.place.Trouble { text: "$LOCKED ${smooth.shell.place.io(e)}" } }
+/// The text of `UPDATED` in the user's language.
+pub fn trouble(text: str) -> str needs { smooth.core.i18n.Lang } {
+    if text.starts_with(LOCKED) { return "${smooth.core.i18n.tr(LOCKED)}${std.text.strip_prefix(text, LOCKED) ?? ""}" }
+    if text == DIFFERENT || text == DEAD { smooth.core.i18n.tr(text) } else { text.clone() }
+}
+
+priv fn bytes(job: Job) -> Vec<u8> needs { smooth.win.Os } fails { smooth.shell.place.Trouble } {
+    let told: u64 = 0
+    let size = std.num.max(job.size, 1)
+    let b = smooth.platform.web.fetch(job.url, smooth.core.release.LARGEST, { n => {
+        let p = std.num.min(n * 100 / size, 100)
+        if p >= told + 2 {
+            told = p
+            smooth.win.tell(FETCHED, "$p")
+        }
+    } }) catch { e => {
+        if !smooth.platform.web.missing(e) { fail wrong(smooth.platform.util.message(e)) }
+        let path = std.text.strip_prefix(job.api, "https://api.github.com/") ?? job.api.clone()
+        let .Some(got) = gh(["-H", "Accept: application/octet-stream", path]) else { fail wrong(smooth.platform.util.message(e)) }
+        got
+    } }
+    if b.len() != job.size || smooth.platform.util.sha256(b) != job.sum { fail wrong(DIFFERENT) }
+    b
+}
+
+pub fn replace(exe: str, bytes: Vec<u8>, version: str, trial: bool) needs { smooth.win.Os, std.sys.Fs } fails { smooth.shell.place.Trouble } {
+    let (new, old) = (new(exe), old(exe))
+    // A folder that belongs to administrators, for example.
+    std.sys.Fs.write_durable(new, bytes, .Stable) catch { e => fail locked(e) }
+    if says(new) != .Some("Smooth $version") {
+        std.sys.Fs.remove(new) catch { _ => () }
+        fail wrong(DEAD)
+    }
+    std.sys.Fs.remove(old) catch { _ => () }
+    // Windows lets a program that is running be renamed, but not overwritten.
+    std.sys.Fs.rename(exe, old) catch { e => fail locked(e) }
+    std.sys.Fs.rename(new, exe) catch { e => {
+        std.sys.Fs.rename(old, exe) catch { _ => () }
+        fail locked(e)
+    } }
+    let args: Vec<str> = ["--handover", "${smooth.win.get_current_process_id()}", version.clone()]
+    if trial { args.push("--try") }
+    if !smooth.shell.process.launch(smooth.shell.process.line(old, args), smooth.shell.process.ALONE) {
+        let e = smooth.win.last()
+        std.sys.Fs.rename(exe, new) catch { _ => () }
+        std.sys.Fs.rename(old, exe) catch { _ => () }
+        fail wrong(smooth.platform.util.message(e))
+    }
+}
+/// What a program answers to `--version`, if it does so within a moment.
+pub fn says(exe: str) -> Option<str> needs { smooth.win.Os } {
+    let c = smooth.shell.process.start(smooth.shell.process.line(exe, ["--version"]), .None, smooth.shell.process.HIDDEN, .None, true)?
+    // Whoever looks for viruses wants to see a new program first, and may take a while.
+    let end = c.wait(20000)
+    if end is .None { c.kill() }
+    let out = c.rest()
+    c.close()
+    if end is .Some(0) { .Some(std.text.from_utf8_lossy(out).trim().clone()) } else { .None }
+}
+
+/// The old program, started under its new name: wait for the running copy to end, start the new one,
+/// and take its place again if it ends badly or never gets anywhere.
+pub fn hand_over(pid: u32, version: str, args: Vec<str>) needs { smooth.win.Os, std.sys.Fs, std.sys.Clock } {
+    if !smooth.shell.guard.ended(pid, 20000) { let _ = smooth.platform.wins.end(pid) }
+    let me = own()
+    let exe = back(me)
+    if exe == me { return }
+    let line = smooth.shell.process.line(exe, args)
+    if smooth.shell.process.start(line, .None, smooth.shell.process.ALONE, .None, false) is .Some(p) {
+        let end = p.wait(20000)
+        // Somebody may have closed it already.
+        let ok = if end is .Some(code) { code == 0 } else { smooth.shell.win.there() }
+        if !ok && end is .None { p.kill() }
+        p.close()
+        if ok { return }
+    }
+    // Its guard may still be busy with the taskbar, so the file can be renamed but not deleted.
+    std.sys.Fs.remove(new(exe)) catch { _ => () }
+    if swapped(exe, me) {
+        let m: smooth.core.release.Memory = smooth.core.store.load(smooth.shell.place.memory())
+        m.failed = version.clone()
+        smooth.core.store.save(smooth.shell.place.memory(), m) catch { _ => () }
+    }
+    let _ = smooth.shell.process.launch(line, smooth.shell.process.ALONE)
+}
+priv fn swapped(exe: str, me: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.rename(exe, new(exe)) catch { _ => return false }
+    std.sys.Fs.rename(me, exe) catch { _ => return false }
+    true
+}

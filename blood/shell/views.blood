@@ -1,0 +1,198 @@
+/// What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+namespace smooth.shell.views
+
+/// Parts of the state. A view is painted again only when one of its parts changed.
+pub const CLOCK: u32 = 1
+pub const MEDIA: u32 = 0x2
+pub const SOUND: u32 = 0x4
+pub const NET: u32 = 0x8
+pub const POWER: u32 = 0x10
+pub const STATS: u32 = 0x20
+pub const APPS: u32 = 0x40
+pub const ICONS: u32 = 0x80
+pub const NOTES: u32 = 0x100
+pub const TRAY: u32 = 0x200
+pub const WEATHER: u32 = 0x400
+pub const AGENDA: u32 = 0x800
+pub const LISTS: u32 = 0x1000
+pub const TIMER: u32 = 0x2000
+pub const SEARCH: u32 = 0x4000
+pub const LIMITS: u32 = 0x8000
+pub const GITHUB: u32 = 0x10000
+pub const SCREEN: u32 = 0x20000
+pub const WALL: u32 = 0x40000
+pub const EDIT: u32 = 0x80000
+pub const PRIVACY: u32 = 0x100000
+pub const PILL: u32 = 0x200000
+pub const VIEW: u32 = 0x400000
+pub const UPDATE: u32 = 0x800000
+pub const ALL: u32 = 0xffffffff
+
+/// What a surface is called, for those who cannot see it.
+pub fn title(st: smooth.shell.state.State, w: smooth.shell.state.What) -> str needs { smooth.core.i18n.Lang } {
+    match w {
+        .Home => smooth.core.i18n.tr("Home")
+        .Start => smooth.core.i18n.tr("Start")
+        .Code => smooth.core.i18n.tr("Login code")
+        .Clips => smooth.core.i18n.tr("Clipboard")
+        .Shot => smooth.core.i18n.tr("Screenshot")
+        .Update => smooth.core.i18n.tr("New version")
+        .Quick(_) => smooth.core.i18n.tr("Quick settings")
+        .Weather => smooth.core.i18n.tr("Weather")
+        .Windows(id) => st.app_name(id)
+        .Carried(h) => if st.win(h) is .Some(x) { x.title.clone() } else { "" }
+        .Settings(_) => smooth.core.i18n.tr("Settings")
+        .Welcome(_) => "Smooth"
+        .Switcher => smooth.core.i18n.tr("Switch windows")
+        .Menu(m) => if m is .Uninstall(id) { smooth.shell.views.menu.question(st, id) } else { smooth.core.i18n.tr("Menu") }
+        .Tip(t) => t.clone()
+        .Island(i) | .Widget(i) => smooth.shell.views.settings.island_name(i)
+    }
+}
+
+pub fn topics(w: smooth.shell.state.What) -> u32 {
+    match w {
+        .Island(i) => match i {
+            .Pill => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS
+            .Status => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY
+            .Memory | .Cpu | .Disk | .Network => STATS
+            _ => widget_topics(i)
+        }
+        .Widget(i) => widget_topics(i)
+        .Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE
+        .Start => SEARCH | ICONS | APPS | EDIT | VIEW
+        .Code => PILL | VIEW
+        .Clips => LISTS | ICONS | EDIT | VIEW | CLOCK
+        .Shot => PILL | LISTS | ICONS | VIEW
+        .Update => UPDATE | VIEW
+        .Switcher => VIEW | ICONS | EDIT
+        .Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER
+        .Weather => WEATHER
+        .Windows(_) | .Carried(_) => APPS | ICONS
+        .Menu(_) => VIEW
+        .Tip(_) => 0
+        .Settings(_) | .Welcome(_) => VIEW | EDIT | ICONS | UPDATE
+    }
+}
+priv fn widget_topics(i: smooth.core.config.Island) -> u32 {
+    match i {
+        .Apps => APPS | ICONS
+        .Memory | .Cpu | .Disk | .Network => STATS | ICONS
+        .Ai => LIMITS | CLOCK
+        .Github => GITHUB
+        .ScreenTime => SCREEN | ICONS | VIEW
+        .Wallpaper => WALL | ICONS
+        .Pill | .Status => VIEW
+    }
+}
+
+/// While this and what is shown stay the same a change is painted in place; when it differs, the
+/// content cross-fades.
+pub fn key(st: smooth.shell.state.State, w: smooth.shell.state.What) -> str needs { smooth.win.Mem } {
+    match w {
+        .Island(i) => if i is .Pill { pill_key(st) } else { "" }
+        .Home => "home${tab_no(st.tab)} ${st.month}"
+        .Clips => "clips${st.sort}"
+        .Start => if st.draft(.Search).is_empty() { "start" } else { "found" }
+        .Update => "update${stage_no(st.update.stage)}"
+        _ => ""
+    }
+}
+priv fn pill_key(st: smooth.shell.state.State) -> str needs { smooth.win.Mem } {
+    match st.pill() {
+        .Media => if st.track is .Some(t) { "m${t.title}" } else { "m" }
+        .Shot => if st.shot is .Some(s) { "s${s.id}" } else { "s" }
+        .Toast => if st.toast is .Some(t) { "t${t.note.id}${t.note.title}" } else { "" }
+        .Agents => "agents"
+        .Volume => "volume"
+        .Code => "code"
+        .Timer => "timer"
+        .Next(n) => "next$n"
+        .Idle => "idle"
+    }
+}
+priv fn tab_no(t: smooth.shell.state.Tab) -> u8 { match t { .Stash => 0, .Todo => 1, .Notes => 2 } }
+priv fn stage_no(s: smooth.shell.state.Stage) -> u8 { match s { .Rest => 0, .Looking => 1, .Fetching(_) => 2, .Ready => 3, .Failed(_) => 4 } }
+
+/// Size in units of the interface, before scaling.
+pub fn size(st: smooth.shell.state.State, fonts: smooth.compose.Fonts, ctx: smooth.shell.ui.Ctx, w: smooth.shell.state.What) -> (f32, f32) needs { smooth.shell.state.View } {
+    match w {
+        .Island(i) => smooth.shell.views.bar.size(st, fonts, ctx, i)
+        .Home => smooth.shell.views.home.size(st, ctx)
+        .Start => smooth.shell.views.start.size(st, ctx)
+        .Code => smooth.shell.views.bar.CODE_SIZE
+        .Clips => smooth.shell.views.clips.size(ctx)
+        .Shot => smooth.shell.views.clips.shot_size(st)
+        .Update => smooth.shell.views.update.size(st, fonts, ctx)
+        .Switcher => smooth.shell.views.switcher.size(st, ctx)
+        .Quick(q) => smooth.shell.views.quick.size(st, ctx, q)
+        .Widget(_) | .Weather | .Windows(_) => smooth.shell.views.widgets.size(st, ctx, w)
+        .Carried(_) => smooth.shell.views.widgets.PREVIEW
+        .Menu(m) => smooth.shell.views.menu.size(st, fonts, m)
+        .Tip(t) => (fonts.measure(t, 12.5, 400, .None).0.min(420.0).ceil() + 22.0 + (if swatch(t) is .Some(_) { 22.0 } else { 0.0 }), 30.0)
+        .Settings(_) => (smooth.shell.views.settings.W.min(ctx.w - 24.0), smooth.shell.views.settings.H.min(ctx.h - 90.0))
+        .Welcome(_) => smooth.shell.views.welcome.SIZE
+    }
+}
+
+/// Whether one simply takes the place of the other, as colours under a moving pointer do.
+pub fn flows(a: smooth.shell.state.What, b: smooth.shell.state.What) -> bool {
+    match (a, b) {
+        (.Tip(p), .Tip(q)) => swatch(p) is .Some(_) && swatch(q) is .Some(_)
+        _ => false
+    }
+}
+/// A tip that names a colour shows it too.
+priv fn swatch(t: str) -> Option<smooth.shapes.Color> { if t.starts_with("#") { smooth.shapes.Color.parse(t) } else { .None } }
+
+/// Corner radius of the glass.
+pub fn radius(w: smooth.shell.state.What, h: f32) -> f32 {
+    match w {
+        .Island(_) => (h / 2.0).min(24.0)
+        .Menu(_) => 18.0
+        .Carried(_) => 15.0
+        .Tip(_) => 11.0
+        .Widget(_) | .Weather | .Windows(_) => 24.0
+        _ => 28.0
+    }
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, w: smooth.shell.state.What) needs { smooth.shell.state.View } {
+    match w {
+        .Island(i) => smooth.shell.views.bar.draw(mut ui, st, i)
+        .Home => smooth.shell.views.home.draw(mut ui, st)
+        .Start => smooth.shell.views.start.draw(mut ui, st)
+        .Code => smooth.shell.views.bar.code(mut ui, st)
+        .Clips => smooth.shell.views.clips.draw(mut ui, st)
+        .Shot => smooth.shell.views.clips.shot(mut ui, st)
+        .Update => smooth.shell.views.update.draw(mut ui, st)
+        .Switcher => smooth.shell.views.switcher.draw(mut ui, st)
+        .Quick(q) => smooth.shell.views.quick.draw(mut ui, st, q)
+        .Widget(_) | .Weather | .Windows(_) | .Carried(_) => smooth.shell.views.widgets.draw(mut ui, st, w)
+        .Menu(m) => smooth.shell.views.menu.draw(mut ui, st, m)
+        .Tip(t) => {
+            let a = ui.p.area()
+            if swatch(t) is .Some(c) {
+                let _ = a.cut_left(9.0)
+                ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c)
+            }
+            ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+        }
+        .Settings(p) => smooth.shell.views.settings.draw(mut ui, st, p)
+        .Welcome(n) => smooth.shell.views.welcome.draw(mut ui, st, n)
+    }
+}
+
+/// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
+pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, w: smooth.shell.state.What) needs { smooth.shell.state.View } {
+    match w {
+        .Home => smooth.shell.views.home.body(mut ui, st)
+        .Start => smooth.shell.views.start.body(mut ui, st)
+        .Clips => smooth.shell.views.clips.body(mut ui, st)
+        .Quick(q) => smooth.shell.views.quick.body(mut ui, st, q)
+        .Settings(p) => smooth.shell.views.settings.body(mut ui, st, p)
+        .Update => smooth.shell.views.update.body(mut ui, st)
+        .Widget(_) | .Weather | .Windows(_) => smooth.shell.views.widgets.body(mut ui, st, w)
+        _ => ()
+    }
+}

@@ -1,0 +1,593 @@
+/// What every other part needs to talk to Windows: errors, texts, memory, objects.
+namespace smooth.win
+
+@repr(C) @derive(Copy, Eq)
+pub struct Guid {
+    pub a: u32 = 0
+    pub b: u16 = 0
+    pub c: u16 = 0
+    pub d: u64 = 0
+}
+
+/// Windows did not do it. The number says why.
+@derive(Copy, Eq, Show)
+pub struct Hr { pub code: i32 }
+
+/// Everything a call to Windows takes.
+/// Enough for memory and for counting who holds an object; what a callback can have.
+pub bundle Mem = { std.Unsafe, Base }
+pub bundle Os = { std.Unsafe, Win, Com, Base, Pool }
+
+/// Where new objects, texts and pieces of memory go until the end of the turn. Nothing has to be
+/// given back by hand, except what was held on to with `keep`.
+pub service Pool {
+    fn add(p: u64)
+    fn mark() -> u64
+    /// Gives back everything that came after the mark.
+    fn drain(to: u64)
+}
+/// `at` comes from `pool_new`. Each thread has its own.
+pub layer Pooled(at: u64): Pool needs { std.Unsafe, Base } {
+    fn add(p: u64) {
+        let head = std.ffi.MutPtr.from_raw<u64>(at)
+        let n = head.read_at(0)
+        if n == head.read_at(1) {
+            let more = Base.heap_alloc(Base.heap(), 8, n * 16)
+            Base.move_bytes(more, head.read_at(2), n * 8)
+            let _ = Base.heap_free(Base.heap(), 0, head.read_at(2))
+            head.write_at(1, n * 2)
+            head.write_at(2, more)
+        }
+        std.ffi.MutPtr.from_raw<u64>(head.read_at(2)).write_at(n, p)
+        head.write_at(0, n + 1)
+    }
+    fn mark() -> u64 { std.ffi.Ptr.from_raw<u64>(at).read() }
+    fn drain(to: u64) { empty(at, to) }
+}
+priv fn empty(at: u64, to: u64) needs { std.Unsafe, Base } {
+    let head = std.ffi.MutPtr.from_raw<u64>(at)
+    while head.read_at(0) > to {
+        let n = head.read_at(0) - 1
+        head.write_at(0, n)
+        let p = std.ffi.Ptr.from_raw<u64>(head.read_at(2)).read_at(n)
+        // The lowest bits, always free in an address, say what it is.
+        let at = p & ~3u64
+        match p & 3 {
+            0 => {
+                let table = std.ffi.Ptr.from_raw<u64>(at).read()
+                let _ = Base.count(std.ffi.Ptr.from_raw<u64>(table).read_at(2), at)
+            }
+            1 => { let _ = Base.string_free(at) }
+            _ => { let _ = Base.heap_free(Base.heap(), 0, at) }
+        }
+    }
+}
+pub fn pool_new() -> u64 needs { std.Unsafe, Base } {
+    let at = Base.heap_alloc(Base.heap(), 8, 24)
+    let head = std.ffi.MutPtr.from_raw<u64>(at)
+    head.write_at(1, 1024)
+    head.write_at(2, Base.heap_alloc(Base.heap(), 8, 8192))
+    at
+}
+/// Empties a pool and gives it back too.
+pub fn pool_free(at: u64) needs { std.Unsafe, Base } {
+    empty(at, 0)
+    let _ = Base.heap_free(Base.heap(), 0, std.ffi.Ptr.from_raw<u64>(at).read_at(2))
+    let _ = Base.heap_free(Base.heap(), 0, at)
+}
+/// Leaves an object to the pool.
+pub fn own(p: u64) -> u64 needs { Os } {
+    if p != 0 { Pool.add(p) }
+    p
+}
+/// Memory full of zeros, until the end of the turn.
+pub fn scratch(n: u64) -> u64 needs { Os } {
+    let at = alloc(n)
+    Pool.add(at | 2)
+    at
+}
+
+pub extern service Base {
+    fn heap() -> u64 = "GetProcessHeap";
+    fn heap_alloc(heap: u64, flags: u32, n: u64) -> u64 = "HeapAlloc";
+    fn heap_free(heap: u64, flags: u32, at: u64) -> i32 = "HeapFree";
+    fn copy_out(@ptr mut to: [u8], from: u64, n: u64) = "RtlMoveMemory";
+    fn copy_out16(@ptr mut to: [u16], from: u64, n: u64) = "RtlMoveMemory";
+    fn copy_in(to: u64, @ptr from: [u8], n: u64) = "RtlMoveMemory";
+    fn copy_in16(to: u64, @ptr from: [u16], n: u64) = "RtlMoveMemory";
+    fn move_bytes(to: u64, from: u64, n: u64) = "RtlMoveMemory";
+    fn counter(mut n: i64) -> i32 = "QueryPerformanceCounter";
+    fn frequency(mut n: i64) -> i32 = "QueryPerformanceFrequency";
+    fn lock(at: u64) = "AcquireSRWLockExclusive";
+    fn unlock(at: u64) = "ReleaseSRWLockExclusive";
+    fn pause(ms: u32) = "Sleep";
+    fn set_slot(p: u64) -> u64 = "_set_purecall_handler";
+    fn get_slot() -> u64 = "_get_purecall_handler";
+    fn event(attributes: u64, manual: i32, set: i32, name: u64) -> u64 = "CreateEventW";
+    fn set_event(e: u64) -> i32 = "SetEvent";
+    fn wait_for(h: u64, ms: u32) -> u32 = "WaitForSingleObject";
+    fn close(h: u64) -> i32 = "CloseHandle";
+    fn post(window: u64, msg: u32, w: u64, l: i64) -> i32 = "PostMessageW";
+    fn thread(attributes: u64, stack: u64, entry: u64, arg: u64, flags: u32, id: u64) -> u64 = "CreateThread";
+    @c_symbol("smooth_query") fn query_p() -> std.ffi.CFn<fn(u64, Guid, std.ffi.MutPtr<u64>) -> i32>;
+    @c_symbol("smooth_add") fn add_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_release") fn release_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_refuse") fn refuse_p() -> std.ffi.CFn<fn(u64) -> i32>;
+    @c_symbol("smooth_crew") fn crew_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_nothing") fn nothing_p() -> std.ffi.CFn<fn(u64, std.ffi.MutPtr<u64>) -> i32>;
+    fn string_new(@ptr text: [u16], len: u32, mut out: u64) -> i32 = "WindowsCreateString";
+    fn string_free(s: u64) -> i32 = "WindowsDeleteString";
+    fn string_text(s: u64, mut len: u32) -> u64 = "WindowsGetStringRawBuffer";
+    fn activate(class: u64, mut out: u64) -> i32 = "RoActivateInstance";
+    fn factory_of(class: u64, iid: Guid, mut out: u64) -> i32 = "RoGetActivationFactory";
+    fn last_error() -> u32 = "GetLastError";
+    @indirect fn query(fp: u64, this: u64, iid: Guid, mut out: u64) -> i32;
+    @indirect fn call(fp: u64, this: u64) -> i32;
+    @indirect fn put(fp: u64, this: u64, v: u64) -> i32;
+    @indirect fn get_u32(fp: u64, this: u64, mut out: u32) -> i32;
+    @indirect fn get_i32(fp: u64, this: u64, mut out: i32) -> i32;
+    @indirect fn get_u64(fp: u64, this: u64, mut out: u64) -> i32;
+    @indirect fn nth(fp: u64, this: u64, i: u32, mut out: u64) -> i32;
+    @indirect fn count(fp: u64, this: u64) -> u32;
+}
+
+pub fn ok(code: i32) fails { Hr } { if code < 0 { fail Hr { code } } }
+/// What went wrong with the last function that only says that something did.
+pub fn last() -> Hr needs { Mem } {
+    let n = Base.last_error()
+    Hr { code: (n & 0xffff).to_i32() - 2_147_024_896 }
+}
+
+// Memory that Blood does not look after.
+
+pub fn word(at: u64, n: u64) -> u64 needs { Mem } { std.ffi.Ptr.from_raw<u64>(at).read_at(n) }
+pub fn set_word(at: u64, n: u64, v: u64) needs { Mem } { std.ffi.MutPtr.from_raw<u64>(at).write_at(n, v) }
+pub fn read<T: std.Copy>(at: u64) -> T needs { Mem } { std.ffi.Ptr.from_raw<T>(at).read() }
+pub fn write<T: std.Copy>(at: u64, move v: T) needs { Mem } { std.ffi.MutPtr.from_raw<T>(at).write(v) }
+/// Memory full of zeros.
+pub fn alloc(n: u64) -> u64 needs { Mem } { Base.heap_alloc(Base.heap(), 8, n) }
+pub fn free(at: u64) needs { Mem } { if at != 0 { let _ = Base.heap_free(Base.heap(), 0, at) } }
+/// UTF-16 with a zero at the end; `free` it.
+pub fn keep_wide(s: str) -> u64 needs { Mem } {
+    let units = wide(s)
+    let at = alloc(units.len() * 2)
+    Base.copy_in16(at, units, units.len() * 2)
+    at
+}
+pub fn bytes_at(at: u64, n: u64) -> Vec<u8> needs { Mem } {
+    let out = std.Vec.zeroed_u8(n)
+    if n > 0 { Base.copy_out(mut out, at, n) }
+    out
+}
+pub fn put_bytes(at: u64, b: [u8]) needs { Mem } { if b.len > 0 { Base.copy_in(at, b, b.len) } }
+/// A copy of the bytes that Windows can be pointed to; `free` it.
+pub fn keep(b: [u8]) -> u64 needs { Mem } {
+    let at = alloc(b.len + 2)
+    put_bytes(at, b)
+    at
+}
+
+// Texts.
+
+/// The way Windows wants it: UTF-16 with a zero at the end.
+pub fn wide(s: str) -> Vec<u16> {
+    let v = std.utf16.utf8_to_utf16(s)
+    v.push(0)
+    v
+}
+/// The text of a buffer, up to the first zero.
+pub fn text(b: [u16]) -> str {
+    let n: u64 = 0
+    while n < b.len && b[n] != 0 { n += 1 }
+    std.utf16.utf16_to_utf8_lossy(b[0..n])
+}
+/// The text somewhere in memory.
+pub fn text_at(at: u64) -> str needs { Mem } {
+    if at == 0 { return "" }
+    let p = std.ffi.Ptr.from_raw<u16>(at)
+    let v: Vec<u16> = []
+    let i: u64 = 0
+    while p.read_at(i) != 0 {
+        v.push(p.read_at(i))
+        i += 1
+    }
+    std.utf16.utf16_to_utf8_lossy(v)
+}
+pub fn hstring(s: str) -> u64 needs { Mem } {
+    if s.is_empty() { return 0 }
+    let units = std.utf16.utf8_to_utf16(s)
+    let out: u64 = 0
+    let _ = Base.string_new(units, units.len().to_u32(), mut out)
+    out
+}
+/// The same, until the end of the turn.
+pub fn hs(s: str) -> u64 needs { Os } {
+    let h = hstring(s)
+    if h != 0 { Pool.add(h | 1) }
+    h
+}
+/// UTF-16 with a zero at the end, somewhere in memory, until the end of the turn.
+pub fn wide_at(s: str) -> u64 needs { Os } {
+    let units = wide(s)
+    let at = scratch(units.len() * 2)
+    Base.copy_in16(at, units, units.len() * 2)
+    at
+}
+pub fn drop_hstring(s: u64) needs { Mem } { let _ = Base.string_free(s) }
+/// Takes over a text that Windows made.
+pub fn take_hstring(s: u64) -> str needs { Mem } {
+    if s == 0 { return "" }
+    let n: u32 = 0
+    let at = Base.string_text(s, mut n)
+    let units: Vec<u16> = std.Vec.filled(n.to_u64(), 0)
+    if n > 0 { Base.copy_out16(mut units, at, n.to_u64() * 2) }
+    drop_hstring(s)
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+// Objects.
+
+/// The function in a place of an object's table.
+pub fn slot(this: u64, n: u64) -> u64 needs { Mem } { word(word(this, 0), n) }
+pub fn query(p: u64, iid: Guid) -> u64 needs { Os } fails { Hr } {
+    if p == 0 { fail Hr { code: -2147467261 } }
+    let out: u64 = 0
+    ok(Base.query(slot(p, 0), p, iid, mut out))?
+    own(out)
+}
+pub fn add_ref(p: u64) -> u64 needs { Mem } {
+    if p != 0 { let _ = Base.count(slot(p, 1), p) }
+    p
+}
+pub fn release(p: u64) needs { Mem } { if p != 0 { let _ = Base.count(slot(p, 2), p) } }
+/// The part of a Windows Runtime class that belongs to no object.
+pub fn factory(class: str, iid: Guid) -> u64 needs { Os } fails { Hr } {
+    let name = hstring(class)
+    let out: u64 = 0
+    let r = Base.factory_of(name, iid, mut out)
+    drop_hstring(name)
+    ok(r)?
+    own(out)
+}
+pub fn activate(class: str) -> u64 needs { Os } fails { Hr } {
+    let name = hstring(class)
+    let out: u64 = 0
+    let r = Base.activate(name, mut out)
+    drop_hstring(name)
+    ok(r)?
+    own(out)
+}
+
+/// Nanoseconds since the computer started.
+pub fn now() -> u64 needs { Mem } {
+    let n: i64 = 0
+    let f: i64 = 1
+    let _ = Base.counter(mut n)
+    let _ = Base.frequency(mut f)
+    let (n, f) = (n.to_u64(), f.to_u64())
+    n / f * 1_000_000_000 + n % f * 1_000_000_000 / f
+}
+
+// Generic interfaces of the Windows Runtime; `iid` is one of `IID_IVector_…`.
+
+/// The list `p` as an `IVector` or `IVectorView`.
+@derive(Copy) pub struct List { pub p: u64 }
+pub fn List.of(p: u64, iid: Guid) -> List needs { Os } fails { Hr } { List { p: query(p, iid)? } }
+pub fn List.len(this: List) -> u64 needs { Os } fails { Hr } {
+    let n: u32 = 0
+    ok(Base.get_u32(slot(this.p, 7), this.p, mut n))?
+    n.to_u64()
+}
+/// An object of the list.
+pub fn List.at(this: List, i: u64) -> u64 needs { Os } fails { Hr } {
+    let out: u64 = 0
+    ok(Base.nth(slot(this.p, 6), this.p, i.to_u32(), mut out))?
+    own(out)
+}
+/// Only for an `IVector`.
+pub fn List.push(this: List, item: u64) needs { Os } fails { Hr } { ok(Base.put(slot(this.p, 13), this.p, item))? }
+pub fn List.clear(this: List) needs { Os } fails { Hr } { ok(Base.call(slot(this.p, 15), this.p))? }
+
+const ASYNC: Guid = Guid { a: 0x00000036, b: 0, c: 0, d: 0x46000000_000000C0 }
+
+/// Waits for an `IAsyncOperation` or `IAsyncAction` for some milliseconds.
+pub fn wait(op: u64, ms: u32) needs { Os } fails { Hr } {
+    let info = query(op, ASYNC)?
+    for _ in 0..ms / 5 + 1 {
+        let state: u32 = 0
+        ok(Base.get_u32(slot(info, 7), info, mut state))?
+        if state == 1 { return }
+        if state > 1 {
+            let why: i32 = 0
+            ok(Base.get_i32(slot(info, 8), info, mut why))?
+            fail Hr { code: if why == 0 { -2147467260 } else { why } }
+        }
+        Base.pause(5)
+    }
+    fail Hr { code: -2147023436 }
+}
+/// What an `IAsyncOperation` came to: an object, or a number.
+pub fn result_of(op: u64, ms: u32) -> u64 needs { Os } fails { Hr } {
+    wait(op, ms)?
+    let out: u64 = 0
+    ok(Base.get_u64(slot(op, 8), op, mut out))?
+    out
+}
+
+// Objects of our own, for Windows to call.
+//
+//   0  how many hold it      1  how many interfaces      2  how many of the words are objects
+//   3  a lock                4  twelve words for whoever made it
+//  16  for each interface: its table, where all this starts, its number (two words)
+
+const WORDS: u64 = 16
+pub const LAST: u64 = 11
+
+/// One interface of an object: its number and the functions after the first three.
+pub struct Face { pub iid: Guid, pub calls: Vec<u64> }
+
+/// Makes an object. The first `held` words of `data` are objects it holds on to. Goes to the pool.
+pub fn object(faces: Vec<Face>, data: [u64], held: u64) -> u64 needs { Os } { object_with(faces, data, held, 0) }
+/// The same with room for `extra` more bytes, whose address is in the last word.
+pub fn object_with(faces: Vec<Face>, data: [u64], held: u64, extra: u64) -> u64 needs { Os } {
+    let total: u64 = WORDS + 4 * faces.len()
+    for f in faces { total += 3 + f.calls.len() }
+    let at = alloc(total * 8 + extra)
+    set_word(at, 0, 1)
+    if extra > 0 { set_word(at, 4 + LAST, at + total * 8) }
+    set_word(at, 1, faces.len())
+    set_word(at, 2, held)
+    for i in 0..data.len {
+        set_word(at, 4 + i, data[i])
+        if i < held { let _ = add_ref(data[i]) }
+    }
+    let next = WORDS + 4 * faces.len()
+    for i in 0..faces.len() {
+        let f = WORDS + 4 * i
+        set_word(at, f, at + next * 8)
+        set_word(at, f + 1, at)
+        write(at + (f + 2) * 8, faces[i].iid)
+        set_word(at, next, Base.query_p().raw())
+        set_word(at, next + 1, Base.add_p().raw())
+        set_word(at, next + 2, Base.release_p().raw())
+        for j in 0..faces[i].calls.len() { set_word(at, next + 3 + j, faces[i].calls[j]) }
+        next += 3 + faces[i].calls.len()
+    }
+    own(at + WORDS * 8)
+}
+/// The functions every Windows Runtime object starts with, none of which anyone calls.
+pub fn inspectable() -> Vec<u64> needs { Mem } {
+    let no = Base.refuse_p().raw()
+    [no, no, no]
+}
+/// Inside a call: one of the words of the object.
+pub fn data(this: u64, n: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(base_of(this)).read_at(4 + n) }
+pub fn set_data(this: u64, n: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(base_of(this)).write_at(4 + n, v) }
+/// A number of an interface kept in two of the words.
+pub fn get_guid(this: u64, n: u64) -> Guid needs { std.Unsafe } { std.ffi.Ptr.from_raw<Guid>(base_of(this) + (4 + n) * 8).read() }
+pub fn set_guid(this: u64, n: u64, v: Guid) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Guid>(base_of(this) + (4 + n) * 8).write(v) }
+priv fn base_of(this: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(this).read_at(1) }
+/// A delegate: an object that is one function, called with itself first.
+pub fn delegate(iid: Guid, invoke: u64, data: [u64], held: u64) -> u64 needs { Os } {
+    object([Face { iid, calls: [invoke] }], data, held)
+}
+
+priv fn change(base: u64, by: i64) -> u64 needs { std.Unsafe, Base } {
+    let p = std.ffi.MutPtr.from_raw<u64>(base)
+    Base.lock(base + 24)
+    let n = (p.read().to_i64() + by).to_u64()
+    p.write(n)
+    Base.unlock(base + 24)
+    n
+}
+pub const UNKNOWN: Guid = Guid { a: 0, b: 0, c: 0, d: 0x46000000_000000C0 }
+const AGILE: Guid = Guid { a: 0x94ea2b94, b: 0xe9cc, c: 0x49e0, d: 0x905b8fca_64eeffc0 }
+
+@c_fn("smooth_query")
+pub fn on_query(this: u64, iid: Guid, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { provide { Base } {
+        let base = base_of(this)
+        let p = std.ffi.Ptr.from_raw<u64>(base)
+        for i in 0..p.read_at(1) {
+            let f = base + (WORDS + 4 * i) * 8
+            let known = std.ffi.Ptr.from_raw<Guid>(f + 16).read()
+            if known == iid || (i == 0 && (iid == UNKNOWN || iid == AGILE)) {
+                let _ = change(base, 1)
+                out.write(f)
+                return 0
+            }
+        }
+        out.write(0)
+        -2147467262
+    } }
+}
+@c_fn("smooth_add")
+pub fn on_add(this: u64) -> u32 {
+    provide { std.Unsafe } { provide { Base } { change(base_of(this), 1).to_u32() } }
+}
+@c_fn("smooth_release")
+pub fn on_release(this: u64) -> u32 {
+    provide { std.Unsafe } { provide { Base } {
+        let base = base_of(this)
+        let left = change(base, -1)
+        if left == 0 {
+            let p = std.ffi.Ptr.from_raw<u64>(base)
+            for i in 0..p.read_at(2) {
+                let held = p.read_at(4 + i)
+                if held != 0 {
+                    let table = std.ffi.Ptr.from_raw<u64>(held).read()
+                    let _ = Base.count(std.ffi.Ptr.from_raw<u64>(table).read_at(2), held)
+                }
+            }
+            let _ = Base.heap_free(Base.heap(), 0, base)
+        }
+        left.to_u32()
+    } }
+}
+/// Not implemented.
+@c_fn("smooth_refuse")
+pub fn on_refuse(_this: u64) -> i32 { -2147467263 }
+/// Done, and the answer is nothing.
+@c_fn("smooth_nothing")
+pub fn on_nothing(_this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
+    provide { std.Unsafe } { out.write(0) }
+    0
+}
+
+// Threads.
+
+/// Memory of the whole program: 256 words, zero at first, for what callbacks have to know. Which
+/// word is whose is written down here:
+///
+///   0       the queue of the main loop
+///   1–63    smooth.platform
+///   64–254  smooth.shell
+///   255     the threads of `spawn`
+///
+/// Its address is kept in the C library's place for a function that C++ programs use, because
+/// Blood has no variables outside of functions. A word is read and written in one go.
+pub fn home() -> u64 needs { Mem } {
+    let at = Base.get_slot()
+    if at != 0 { return at }
+    let fresh = alloc(256 * 8)
+    let _ = Base.set_slot(fresh)
+    fresh
+}
+pub fn shared(n: u64) -> u64 needs { Mem } { word(home(), n) }
+pub fn set_shared(n: u64, v: u64) needs { Mem } { set_word(home(), n, v) }
+
+/// Messages from thread to thread: a number that says what it is, and a text, often JSON.
+/// A handle; it lives as long as the program.
+///
+/// Words: a lock, an event, the first and the last message, a window to wake and its message.
+@derive(Copy) pub struct Queue { pub p: u64 }
+pub fn Queue.new() -> Queue needs { Mem } {
+    let p = alloc(48)
+    set_word(p, 1, Base.event(0, 0, 0, 0))
+    Queue { p }
+}
+/// Also posts `msg` to a window whenever something comes in.
+pub fn Queue.wakes(q: Queue, window: u64, msg: u32) needs { Mem } {
+    set_word(q.p, 5, msg.to_u64())
+    set_word(q.p, 4, window)
+}
+pub fn Queue.send(q: Queue, kind: u32, text: str) needs { Mem } {
+    if q.p == 0 { return }
+    // Words: the next one, the kind, the length; then the text.
+    let m = alloc(24 + text.len())
+    set_word(m, 1, kind.to_u64())
+    set_word(m, 2, text.len())
+    put_bytes(m + 24, std.bytes.of_str(text))
+    Base.lock(q.p)
+    let last = word(q.p, 3)
+    if last == 0 { set_word(q.p, 2, m) } else { set_word(last, 0, m) }
+    set_word(q.p, 3, m)
+    Base.unlock(q.p)
+    let _ = Base.set_event(word(q.p, 1))
+    if word(q.p, 4) != 0 { let _ = Base.post(word(q.p, 4), word(q.p, 5).to_u32(), 0, 0) }
+}
+/// Gives it back with whatever is still in it. Nobody may know it any more.
+pub fn Queue.close(q: Queue) needs { Mem } {
+    while q.next() is .Some(_) { }
+    let _ = Base.close(word(q.p, 1))
+    free(q.p)
+}
+/// The next message, if there is one.
+pub fn Queue.next(q: Queue) -> Option<(u32, str)> needs { Mem } {
+    Base.lock(q.p)
+    let m = word(q.p, 2)
+    if m != 0 {
+        set_word(q.p, 2, word(m, 0))
+        if word(m, 0) == 0 { set_word(q.p, 3, 0) }
+        // Several threads may wait for work here, and a signal wakes only one of them.
+        if word(m, 0) != 0 { let _ = Base.set_event(word(q.p, 1)) }
+    }
+    Base.unlock(q.p)
+    if m == 0 { return .None }
+    let kind = word(m, 1).to_u32()
+    let text = std.text.from_utf8_lossy(bytes_at(m + 24, word(m, 2)))
+    free(m)
+    .Some((kind, text))
+}
+/// The next message; waits for it no longer than some milliseconds, `FOREVER` for as long as it takes.
+pub fn Queue.wait(q: Queue, ms: u32) -> Option<(u32, str)> needs { Mem } {
+    loop {
+        if q.next() is .Some(m) { return .Some(m) }
+        if Base.wait_for(word(q.p, 1), ms) != 0 { return q.next() }
+    }
+}
+pub const FOREVER: u32 = 0xffff_ffff
+
+/// The queue the main loop reads.
+pub fn main_queue() -> Queue needs { Mem } {
+    if shared(0) == 0 { set_shared(0, Queue.new().p) }
+    Queue { p: shared(0) }
+}
+/// Tells the main loop something, from any thread.
+pub fn tell(kind: u32, text: str) needs { Mem } { main_queue().send(kind, text) }
+
+/// Runs a `@c_fn` that takes a number and returns a `u32` on a thread that does nothing else then.
+///
+/// Threads that are done wait for more to do, because Blood keeps about a megabyte for each that
+/// ends. There are never more than were busy at the same time.
+///
+/// Word 255 leads to these words: a lock, an event, the first job that waits, and how many threads
+/// are free for one. A job is the next one, the function and its number.
+pub fn spawn(entry: u64, arg: u64) needs { Mem } {
+    if shared(CREW) == 0 {
+        let fresh = alloc(32)
+        set_word(fresh, 1, Base.event(0, 0, 0, 0))
+        set_shared(CREW, fresh)
+    }
+    let crew = shared(CREW)
+    let job = alloc(24)
+    set_word(job, 1, entry)
+    set_word(job, 2, arg)
+    Base.lock(crew)
+    let free = word(crew, 3)
+    if free != 0 {
+        set_word(crew, 3, free - 1)
+        set_word(job, 0, word(crew, 2))
+        set_word(crew, 2, job)
+    }
+    Base.unlock(crew)
+    if free != 0 {
+        let _ = Base.set_event(word(crew, 1))
+        return
+    }
+    // The stack is only reserved, not used up.
+    let h = Base.thread(0, 1 << 20, Base.crew_p().raw(), job, 0x10000, 0)
+    if h != 0 { let _ = Base.close(h) }
+}
+priv const CREW: u64 = 255
+/// Does the job it was made for, and then whatever comes.
+@c_fn("smooth_crew")
+pub fn on_crew(first: u64) -> u32 {
+    provide { std.Unsafe } { provide { Base, Win } {
+        let crew = shared(CREW)
+        let job = first
+        while job != 0 {
+            let (entry, arg) = (word(job, 1), word(job, 2))
+            free(job)
+            let _ = Base.count(entry, arg)
+            // What was said to the thread was meant for that job.
+            let m = MSG {}
+            while Win.peek_message_w(mut m, 0, 0, 0, PM_REMOVE) != 0 { }
+            Base.lock(crew)
+            set_word(crew, 3, word(crew, 3) + 1)
+            Base.unlock(crew)
+            job = 0
+            while job == 0 {
+                let _ = Base.wait_for(word(crew, 1), FOREVER)
+                Base.lock(crew)
+                job = word(crew, 2)
+                if job != 0 { set_word(crew, 2, word(job, 0)) }
+                let more = word(crew, 2) != 0
+                Base.unlock(crew)
+                // A signal wakes only one of them.
+                if more { let _ = Base.set_event(word(crew, 1)) }
+            }
+        }
+    } }
+    0
+}

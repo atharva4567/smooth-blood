@@ -1,0 +1,15 @@
+namespace smooth.core.codes
+
+test "finds" {
+    assert find("Your login code is 482913") == .Some("482913")
+    assert find("482 913 to Twój kod weryfikacyjny") == .Some("482913")
+    assert find("Verification code: 7KQ2XM") == .Some("7KQ2XM")
+    assert find("Kod: 0042. Ważny 10 minut") == .Some("0042")
+    assert find("G-123456 is your Google verification code") == .Some("123456")
+}
+
+test "ignores" {
+    for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
+        assert find(t) is .None
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "smooth.platform"
+    version: "0.4.0"
+    deps: [Dep { name: "smooth.win", allow_ffi: true }, Dep { name: "smooth.core" }, Dep { name: "smooth.shapes" }]
+    ffi: Ffi { symbols: ["smooth_*", "@indirect"] }
+}

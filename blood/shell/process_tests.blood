@@ -1,0 +1,33 @@
+namespace smooth.shell.process_tests
+
+test "arguments survive a command line" {
+    assert smooth.shell.process.quoted("plain") == "plain"
+    assert smooth.shell.process.quoted("") == "\"\""
+    assert smooth.shell.process.quoted(r"C:\a b\") == "\"C:\\a b\\\\\""
+    assert smooth.shell.process.quoted("say \"hi\\\"") == "\"say \\\"hi\\\\\\\"\""
+    assert smooth.shell.process.line(r"C:\x y\z.exe", ["--a", "1 2"]) == "\"C:\\x y\\z.exe\" --a \"1 2\""
+}
+test "programs are heard, given something to read and stopped" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let said = smooth.shell.process.answer("cmd.exe /C echo hello") ?? []
+            assert std.text.from_utf8_lossy(said).trim() == "hello"
+            assert smooth.shell.process.answer("cmd.exe /C exit 3") is .None
+            assert smooth.shell.process.answer("no-such-program-at-all.exe") is .None
+            // More than fits into a pipe at once, both ways.
+            let long = "0123456789abcdef\r\n".repeat(20000)
+            let .Some(c) = smooth.shell.process.start("findstr.exe x", .None, smooth.shell.process.HIDDEN, .Some(long), true) else { fail smooth.win.Hr { code: 1 } }
+            assert c.rest().len() == 0
+            assert c.wait(10000) is .Some(1)
+            c.close()
+            let .Some(c) = smooth.shell.process.start("ping.exe -n 30 127.0.0.1", .None, smooth.shell.process.HIDDEN, .None, true) else { fail smooth.win.Hr { code: 2 } }
+            assert c.wait(50) is .None
+            c.kill()
+            assert c.wait(5000) is .Some(1)
+            c.close()
+            assert smooth.shell.process.exe().ends_with(".exe")
+        }
+        smooth.win.pool_free(at)
+    } }
+}

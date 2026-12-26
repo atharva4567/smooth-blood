@@ -1,0 +1,480 @@
+/// Everything the interface can show, and everything it can ask for.
+namespace smooth.shell.state
+
+/// What the views need: Windows and the language.
+pub bundle View = { smooth.win.Os, smooth.core.i18n.Lang }
+
+/// Something that can be shown in a piece of glass.
+@derive(Eq)
+pub enum What {
+    Island(smooth.core.config.Island),
+    Home,
+    Start,
+    Code,
+    /// What was copied, to choose from.
+    Clips,
+    /// The screenshot that was just taken.
+    Shot,
+    /// A new version, and what is new in it.
+    Update,
+    Switcher,
+    Quick(Quick),
+    Widget(smooth.core.config.Island),
+    Weather,
+    /// The windows of one app.
+    Windows(str),
+    /// One of them, taken from there by the pointer.
+    Carried(u64),
+    Menu(Menu),
+    Tip(str),
+    Settings(Page),
+    Welcome(u8),
+}
+@derive(Copy, Eq)
+pub enum Quick { Main, Wifi, Bluetooth, Sound, Power }
+@derive(Eq)
+pub enum Menu {
+    App(str),
+    StartApp(str),
+    /// Asks first: many uninstallers do not.
+    Uninstall(str),
+    File(str),
+    Bar,
+    Power,
+    Stash(u64),
+    /// A program that may have nothing but its icon in the notification area.
+    Tray(u32),
+}
+@derive(Copy, Eq)
+pub enum Page { General, Look, Bar, Home, Search, Alerts, Keys, Ai, Feeds, Privacy, About }
+pub const PAGES: [Page; 11] = [.General, .Look, .Bar, .Home, .Search, .Alerts, .Keys, .Ai, .Feeds, .Privacy, .About]
+@derive(Copy, Eq)
+pub enum Tab { Stash, Todo, Notes }
+@derive(Copy, Eq)
+pub enum Field {
+    Search, Todo, Agenda, Timer, WifiPassword, Town, Github, Calendar
+    /// A file or address with limits.
+    Limits
+    Name, Font, Filter
+    /// The search in what was copied.
+    Clips
+}
+@derive(Eq)
+pub enum Slide {
+    Volume,
+    /// Of one screen.
+    Brightness(u64),
+    App(str),
+    Seek,
+    Tint,
+}
+@derive(Copy, Eq)
+pub enum Session { Lock, Sleep, SignOut, Restart, ShutDown }
+
+/// What happens when something is clicked.
+pub enum Act {
+    None,
+    Open(What),
+    Toggle(What),
+    Close,
+    App(str),
+    Windows(str),
+    Launch(str),
+    Admin(str),
+    NewWindow(str),
+    Pin(str),
+    Unpin(str),
+    StartPin(str, bool),
+    Uninstall(str),
+    HideApp(str),
+    ChooseIcon(str),
+    ResetIcon(str),
+    CloseApp(str),
+    EndTask(str),
+    EndProcess(u32),
+    Window(u64),
+    CloseWindow(u64),
+    Media(smooth.platform.media.Cmd),
+    Timer(i64),
+    Focus,
+    TimerPause,
+    TimerStop,
+    Tab(Tab),
+    /// Copy it and put it where the user was writing.
+    Paste(u64),
+    StashCopy(u64),
+    StashPin(u64),
+    StashDelete(u64),
+    StashClear,
+    Sort(smooth.core.stash.Sort),
+    /// Draw on a picture.
+    Edit(str),
+    TodoDone(u64),
+    TodoDelete(u64),
+    NoteOpen(u32),
+    /// Show a thread of T3 Code.
+    Agent(str),
+    NoteDismiss(u32),
+    NotesClear,
+    CopyCode,
+    Day(smooth.core.date.Date),
+    Month,
+    EventDelete(u64),
+    Field(Field),
+    Submit(Field),
+    Slide(Slide),
+    Result(u64),
+    Session(Session),
+    Wifi(bool),
+    Bluetooth(bool),
+    Connect(str, bool),
+    Disconnect,
+    Output(str),
+    Mute,
+    MuteApp(str, bool),
+    Mode(smooth.platform.power.Mode),
+    /// A power plan, by its id.
+    Plan(smooth.win.Guid),
+    Tray(u64),
+    TrayMenu(u64),
+    Wallpaper(str),
+    ScreenDay(i64),
+    Url(str),
+    Reveal(str),
+    Copy(str),
+    Town(smooth.core.feeds.Town),
+    Set(smooth.shell.change.Change),
+    Autostart(bool),
+    ClaudeSetup,
+    /// Ask for a new version now.
+    LookForUpdate,
+    Update,
+    ColorPicker,
+    Quit,
+    RestartExplorer,
+}
+
+@derive(Eq)
+pub enum IconRef {
+    /// One of `smooth.shell.g`.
+    Glyph(u16),
+    App(str),
+    File(str),
+}
+/// A further thing to do with something that was found.
+pub struct More { pub glyph: u16, pub name: str, pub act: Act }
+pub struct Hit {
+    pub title: str
+    pub sub: str
+    pub icon: IconRef
+    pub act: Act
+    pub kind: str
+    pub more: Vec<More> = Vec.new()
+    pub score: i32
+}
+
+/// Moments are nanoseconds of `smooth.win.now`.
+@derive(Copy)
+pub struct Timer {
+    /// Seconds.
+    pub total: i64
+    pub ends: u64
+    /// What was left when it was stopped, in nanoseconds.
+    pub paused: Option<u64>
+    pub focus: bool
+}
+/// What is left, in nanoseconds.
+pub fn Timer.left(t: Timer) -> u64 needs { smooth.win.Mem } {
+    if t.paused is .Some(p) { return p }
+    let now = smooth.win.now()
+    if t.ends > now { t.ends - now } else { 0 }
+}
+
+/// Something the pill says for a few seconds.
+pub struct Toast {
+    pub note: smooth.platform.notify.Note
+    pub until: u64
+    /// Where a click leads.
+    pub to: To
+}
+@derive(Eq)
+pub enum To {
+    /// Whoever sent it.
+    Sender,
+    /// A thread of T3 Code.
+    Thread(str),
+    Update,
+}
+
+/// What is known about new versions.
+pub struct Update {
+    /// The newest one, which may be the one that is running.
+    pub release: Option<smooth.core.release.Release> = .None
+    pub stage: Stage = .Rest
+    /// When GitHub answered last, in local time.
+    pub looked: Option<i64> = .None
+}
+pub enum Stage {
+    Rest,
+    Looking,
+    Fetching(f32),
+    /// In place; this copy is about to end.
+    Ready,
+    Failed(str),
+}
+/// A version newer than this one.
+pub fn Update.newer(u: Update) -> Option<smooth.core.release.Release> {
+    let .Some(r) = u.release.clone() else { return .None }
+    if r.version > smooth.core.release.OWN { .Some(r) } else { .None }
+}
+pub fn Update.busy(u: Update) -> bool { u.stage is .Fetching(_) | .Ready }
+
+pub struct Code {
+    pub digits: str
+    pub from: str
+    pub copied: bool
+    pub until: u64
+}
+/// A screenshot the pill has on offer.
+@derive(Copy)
+pub struct Shot {
+    pub id: u64
+    pub until: u64
+    /// Its picture is still on the way there.
+    pub away: bool
+}
+
+/// What the pill is showing while closed; the first that applies.
+@derive(Copy, Eq)
+pub enum Pill {
+    /// Agents that wait or work, when there is nothing else to tell.
+    Agents,
+    Volume,
+    Toast,
+    Shot,
+    Code,
+    Timer,
+    Media,
+    Next(u64),
+    Idle,
+}
+
+/// What the search for limits came upon.
+@derive(Eq, std.Json)
+pub struct Found {
+    /// Accounts T3 Code knows; `None` when it is not on this PC.
+    pub t3: Option<u64> = .None
+    /// Accounts in each source of one's own.
+    pub own: Vec<u64> = Vec.new()
+}
+
+/// The cover of what is playing: which one, the picture and its colour.
+pub struct Cover {
+    pub id: str
+    pub picture: smooth.compose.Bitmap
+    pub color: Option<smooth.shapes.Color>
+}
+pub struct Draft { pub field: Field, pub text: smooth.core.edit.TextBox }
+
+pub struct State {
+    pub cfg: smooth.core.config.Config
+    pub look: smooth.platform.util.SystemLook
+    pub pal: smooth.shapes.Palette
+    /// Taken from the wallpaper.
+    pub accent: smooth.shapes.Color
+    /// Local time in seconds.
+    pub now: i64
+    pub user: str = ""
+
+    pub apps: Vec<smooth.platform.apps.App> = Vec.new()
+    pub wins: Vec<smooth.platform.wins.Win> = Vec.new()
+    /// Window → app id.
+    pub owner: Map<u64, str> = Map.new()
+    pub names: Map<str, str> = Map.new()
+    pub active: u64 = 0
+    pub attention: Vec<u64> = Vec.new()
+    pub tasks: Vec<smooth.core.tasks.Task> = Vec.new()
+    pub order: Vec<str> = Vec.new()
+    pub taskbar_pins: Vec<str> = Vec.new()
+    /// Pictures by key; `None`: on its way, or there is none. What is missing is asked for with
+    /// `Out.wanted`.
+    pub icons: Map<str, Option<smooth.compose.Bitmap>> = Map.new()
+
+    pub track: Option<smooth.platform.media.Track> = .None
+    pub cover: Option<Cover> = .None
+    pub levels: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
+    pub sound: smooth.platform.audio.Sound = smooth.platform.audio.Sound {}
+    pub net: smooth.platform.net.Net = smooth.platform.net.Net {}
+    pub battery: Option<smooth.platform.power.Battery> = .None
+    pub screens: Vec<smooth.platform.power.Screen> = Vec.new()
+    pub mode: Option<smooth.platform.power.Mode> = .None
+    pub plans: Vec<smooth.platform.power.Plan> = Vec.new()
+    pub in_use: smooth.platform.privacy.InUse = smooth.platform.privacy.InUse { microphone: [], camera: [] }
+
+    pub stats: smooth.platform.stats.Stats = smooth.platform.stats.Stats { cpu: 0.0, mem_used: 0, mem_total: 0, disks: [], down: 0.0, up: 0.0 }
+    pub cpu: Vec<f32> = Vec.new()
+    /// Down and up.
+    pub traffic: Vec<(f32, f32)> = Vec.new()
+    pub top: Vec<smooth.platform.stats.Process> = Vec.new()
+
+    pub notes: Vec<smooth.platform.notify.Note> = Vec.new()
+    pub notes_denied: bool = false
+    pub toast: Option<Toast> = .None
+    /// The threads of T3 Code, once they are known.
+    pub agents: Option<Vec<smooth.core.agents.Agent>> = .None
+    pub code: Option<Code> = .None
+    pub shot: Option<Shot> = .None
+    pub volume_until: Option<u64> = .None
+    pub tray: Vec<smooth.platform.tray.Icon> = Vec.new()
+
+    pub weather: Option<smooth.core.feeds.Weather> = .None
+    pub towns: Vec<smooth.core.feeds.Town> = Vec.new()
+    pub events: Vec<smooth.core.ics.Event> = Vec.new()
+    pub own: Vec<smooth.core.store.OwnEvent> = Vec.new()
+    pub todos: Vec<smooth.core.store.Todo> = Vec.new()
+    pub stash: smooth.core.stash.Stash = smooth.core.stash.Stash {}
+    pub screen: smooth.core.store.ScreenTime = smooth.core.store.ScreenTime {}
+    pub accounts: Vec<smooth.core.usage.Plan> = Vec.new()
+    pub found: Found = Found {}
+    pub github: Vec<smooth.core.feeds.Busy> = Vec.new()
+    pub update: Update = Update {}
+    pub wallpaper: Option<smooth.compose.Bitmap> = .None
+    pub wallpapers: Vec<str> = Vec.new()
+    /// Name and path.
+    pub recent: Vec<(str, str)> = Vec.new()
+    pub timer: Option<Timer> = .None
+
+    // The interface itself.
+    pub tab: Tab = .Stash
+    pub day: smooth.core.date.Date
+    pub month: bool = false
+    pub drafts: Vec<Draft> = Vec.new()
+    pub field: Option<Field> = .None
+    pub results: Vec<Hit> = Vec.new()
+    /// What the list of copied things shows, and which part of them.
+    pub clips: Vec<u64> = Vec.new()
+    pub sort: smooth.core.stash.Sort = .All
+    /// Which of them, in search, in that list and in the switcher.
+    pub selected: u64 = 0
+    pub screen_day: i64 = 0
+    pub wifi_ask: Option<str> = .None
+    pub switch: Vec<u64> = Vec.new()
+    pub monitor: u64 = 0
+    pub claude_ready: bool = false
+    pub autostart: bool = false
+}
+
+pub fn State.new(cfg: smooth.core.config.Config, look: smooth.platform.util.SystemLook, now: i64) -> State {
+    let accent = smooth.shapes.rgb(0x7aa2f7)
+    State { pal: smooth.shapes.Palette.new(true, accent, cfg.look.tint), cfg: cfg.clone(), look, accent, now, day: smooth.core.date.Date.of(now) }
+}
+pub fn State.today(st: State) -> smooth.core.date.Date { smooth.core.date.Date.of(st.now) }
+pub fn State.h24(st: State) -> bool {
+    match st.cfg.general.clock { .Auto => st.look.h24, .H24 => true, .H12 => false }
+}
+pub fn State.clock(st: State, minutes: i64) -> str { smooth.core.date.clock(minutes, st.h24()) }
+
+pub fn State.box_of(st: State, f: Field) -> smooth.core.edit.TextBox {
+    if (st.drafts.find { d => d.field == f }) is .Some(d) { d.text } else { smooth.core.edit.TextBox.new("") }
+}
+pub fn State.draft(st: State, f: Field) -> str { st.box_of(f).text }
+/// Puts the text of a field in place of what is there.
+pub fn State.set_box(mut st: State, f: Field, move text: smooth.core.edit.TextBox) {
+    if (st.drafts.find_index { d => d.field == f }) is .Some(i) { st.drafts[i].text = text } else { st.drafts.push(Draft { field: f, text }) }
+}
+pub fn State.set_draft(mut st: State, f: Field, text: str) { st.set_box(f, smooth.core.edit.TextBox.new(text)) }
+pub fn State.no_draft(mut st: State, f: Field) { st.drafts.retain { d => d.field != f } }
+
+/// Which of the listed clips to begin with: the one copied last. Those kept for good stand above
+/// it. In a search the best is always the first.
+pub fn State.newest(st: State) -> u64 {
+    if !st.draft(.Clips).trim().is_empty() { return 0 }
+    for i in 0..st.clips.len() {
+        if !(if st.stash.get(st.clips[i]) is .Some(c) { c.pinned } else { false }) { return i }
+    }
+    0
+}
+/// The app behind a notification. Some programs send theirs under a name of their own.
+pub fn State.sender(st: State, n: smooth.platform.notify.Note) -> str {
+    if (st.apps.find { a => a.id == n.aumid }) is .Some(a) { return a.id }
+    let best = ""
+    for a in st.apps { if a.id.len() > best.len() && n.aumid.starts_with("${a.id}.") { best = a.id.clone() } }
+    if !best.is_empty() { return best }
+    if !n.app.is_empty() && (st.apps.find { a => a.name == n.app }) is .Some(a) { return a.id }
+    n.aumid.clone()
+}
+pub fn State.app(st: State, id: str) -> Option<smooth.platform.apps.App> { st.apps.find { a => a.id == id } }
+pub fn State.app_name(st: State, id: str) -> str {
+    if st.app(id) is .Some(a) { return a.name }
+    st.names.lookup_str(id) ?? smooth.platform.util.file_stem(id)
+}
+pub fn State.win(st: State, h: u64) -> Option<smooth.platform.wins.Win> { st.wins.find { w => w.hwnd == h } }
+pub fn State.pins(st: State) -> Vec<str> { if st.cfg.bar.pins is .Some(p) { p.clone() } else { st.taskbar_pins.clone() } }
+
+pub fn State.pill(st: State) -> Pill needs { smooth.win.Mem } {
+    let now = smooth.win.now()
+    let toast = if st.toast is .Some(t) { t.until } else { 0 }
+    let shot = if st.shot is .Some(s) { s.until } else { 0 }
+    let volume = st.volume_until ?? 0
+    if volume > now { return .Volume }
+    // Of these two whichever came last.
+    if shot > now && (toast <= now || shot > toast) { return .Shot }
+    if toast > now { return .Toast }
+    if st.code is .Some(c) && c.until > now { return .Code }
+    if st.timer is .Some(_) { return .Timer }
+    if st.track is .Some(t) && t.playing { return .Media }
+    if st.next_event() is .Some(i) { return .Next(i) }
+    if !st.busy_agents().is_empty() { return .Agents }
+    if st.track is .Some(_) { .Media } else { .Idle }
+}
+/// T3 Code, if it is installed.
+pub fn State.t3(st: State) -> Option<smooth.platform.apps.App> { st.apps.find { a => a.name.starts_with("T3 Code") } }
+/// The agents that wait for the user, or else those at work, if that is of interest.
+pub fn State.busy_agents(st: State) -> Vec<smooth.core.agents.Agent> {
+    let waiting: Vec<smooth.core.agents.Agent> = []
+    let working: Vec<smooth.core.agents.Agent> = []
+    if st.agents is .Some(all) {
+        for a in all {
+            if a.phase.waits() { waiting.push(a.clone()) }
+            if a.phase is .Working { working.push(a.clone()) }
+        }
+    }
+    if waiting.is_empty() && st.cfg.alerts.agents == .All { working } else { waiting }
+}
+/// Does a program want the user?
+pub fn State.alert(st: State, t: smooth.core.tasks.Task) -> bool {
+    if (t.windows.any { w => st.attention.contains(w) }) { return true }
+    if t.windows.is_empty() { return false }
+    let .Some(app) = st.t3() else { return false }
+    let .Some(all) = st.agents.clone() else { return false }
+    app.id == t.id && (all.any { a => a.phase.waits() })
+}
+/// An event starting within the hour.
+pub fn State.next_event(st: State) -> Option<u64> { st.events.find_index { e => !e.all_day && e.start >= st.now - 300 && e.start <= st.now + 3600 } }
+
+pub struct Entry {
+    pub start: i64
+    pub end: i64
+    pub title: str
+    pub place: str = ""
+    /// Index of an own event.
+    pub own: Option<u64> = .None
+}
+/// Events of one day, own ones included, in order.
+pub fn State.agenda(st: State, day: smooth.core.date.Date) -> Vec<Entry> {
+    let a = day.at(0)
+    let b = day.add(1).at(0)
+    let v: Vec<Entry> = []
+    for e in st.events {
+        if e.start < b && std.num.max(e.end, e.start + 1) > a {
+            v.push(Entry { start: if e.all_day { a } else { e.start }, end: if e.all_day { b } else { e.end }, title: e.title.clone(), place: e.place.clone() })
+        }
+    }
+    for i in 0..st.own.len() {
+        let start = st.own[i].start
+        if start >= a && start < b { v.push(Entry { start, end: start, title: st.own[i].title.clone(), own: .Some(i) }) }
+    }
+    v.sort_by { (a: Entry, b: Entry) -> Ordering => if a.start != b.start { a.start.cmp(b.start) } else { a.title.cmp(b.title) } }
+    v
+}
+pub fn State.unread(st: State) -> u64 { st.notes.len() }

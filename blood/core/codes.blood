@@ -1,0 +1,103 @@
+/// Finds one-time codes in notification text. Runs on this PC only.
+namespace smooth.core.codes
+
+priv const HINTS: [str; 25] = [
+    "code", "otp", "one-time", "one time", "passcode", "verification", "verify", "login", "log in",
+    "sign in", "sign-in", "2fa", "kod", "kodu", "kodem", "hasło jednorazowe", "weryfik", "logowani",
+    "autoryz", "uwierzyteln", "código", "codigo", "codice", "bestätigung", "bestatigung",
+]
+
+priv struct Token {
+    at: u64
+    text: str
+    /// Part of a price, a time, an address: not a code.
+    bad: bool
+}
+
+priv fn is_digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
+priv fn is_alnum(c: std.text.Char) -> bool { is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// How many digits an ASCII text has.
+priv fn digits(t: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..t.len() {
+        if std.text.is_ascii_digit(t.byte(i)) { n += 1 }
+    }
+    n
+}
+
+priv fn plausible(t: str) -> bool {
+    let n = t.len()
+    let d = digits(t)
+    if d == n { return n >= 4 && n <= 8 && !(n == 4 && (t.starts_with("19") || t.starts_with("20"))) }
+    // Mixed codes: 6-8 characters, upper case only, at least one digit.
+    if n < 6 || n > 8 || d < 1 { return false }
+    for i in 0..n {
+        if std.text.is_ascii_lower(t.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn tokens(text: str) -> Vec<Token> {
+    let c: Vec<std.text.Char> = []
+    for x in text.chars() { c.push(x) }
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < c.len() {
+        if !is_alnum(c[i]) {
+            i += 1
+            continue
+        }
+        let s = i
+        let word = ""
+        while i < c.len() && is_alnum(c[i]) {
+            word.push_scalar(c[i])
+            i += 1
+        }
+        let before: std.text.Char = if s > 0 { c[s - 1] } else { ' ' }
+        let after: std.text.Char = if i < c.len() { c[i] } else { ' ' }
+        let money = match before {
+            '$' | 0x20ac | 0xa3 | '#' | '.' | ',' | ':' | '/' | '+' | '@' => true,
+            _ => false,
+        }
+        let more = after == ':' || after == '/' || after == '%' || after == '@'
+        let decimals = (after == '.' || after == ',') && i + 1 < c.len() && is_digit(c[i + 1])
+        let named = before == ':' && (s < 2 || !is_digit(c[s - 2]))
+        out.push(Token { at: s, text: word, bad: (money || more || decimals) && !named })
+    }
+    out
+}
+
+pub fn find(text: str) -> Option<str> {
+    let low = text.lower()
+    let hint: Option<u64> = .None
+    for h in HINTS {
+        let at = low.find(h) catch { _ => continue }
+        if hint is .Some(b) && b <= at { continue }
+        hint = .Some(at)
+    }
+    let .Some(near) = hint else { return .None }
+    let toks = tokens(text)
+    let best: Option<str> = .None
+    let rank: (bool, u64) = (true, std.u64.MAX)
+    // "482 913" and "482-913" are one code.
+    for i in 1..std.num.max(toks.len(), 1) {
+        let three = toks[i - 1].text.len() == 3 && toks[i].text.len() == 3 && digits(toks[i - 1].text) + digits(toks[i].text) == 6
+        if !three || toks[i].at != toks[i - 1].at + 4 || toks[i - 1].bad || toks[i].bad { continue }
+        offer("${toks[i - 1].text}${toks[i].text}", toks[i - 1].at, near, mut best, mut rank)
+    }
+    for t in toks {
+        if !t.bad && plausible(t.text) { offer(t.text, t.at, near, mut best, mut rank) }
+    }
+    best
+}
+
+/// Codes of six come first, then the ones closest to the word that gave them away.
+priv fn offer(code: str, at: u64, near: u64, mut best: Option<str>, mut rank: (bool, u64)) {
+    let odd = code.len() != 6
+    let far = if at > near { at - near } else { near - at }
+    let better = best is .None || (!odd && rank.0) || (odd == rank.0 && far < rank.1)
+    if !better { return }
+    best = .Some(code.clone())
+    rank = (odd, far)
+}

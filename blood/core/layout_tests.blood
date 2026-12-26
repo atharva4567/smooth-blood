@@ -1,0 +1,70 @@
+namespace smooth.core.layout
+
+priv fn it(kind: u8, w: f32) -> Item<u8> { Item { kind, w } }
+
+priv fn even(p: [Placed<u8>]) -> bool {
+    for i in 1..p.len() {
+        if (p[i].x - p[i - 1].x - p[i - 1].w - 8.0).abs() >= 0.001 { return false }
+    }
+    true
+}
+
+test "a dropped window stays on its screen" {
+    let work = smooth.shapes.rect(-1920.0, 360.0, 1920.0, 1040.0)
+    assert land((800.0, 600.0), (-960.0, 880.0), work) == smooth.shapes.rect(-1360.0, 580.0, 800.0, 600.0)
+    assert land((800.0, 600.0), (-1919.0, 361.0), work) == smooth.shapes.rect(-1920.0, 360.0, 800.0, 600.0)
+    assert land((800.0, 600.0), (-1.0, 1399.0), work) == smooth.shapes.rect(-800.0, 800.0, 800.0, 600.0)
+    assert land((2560.0, 1400.0), (-5.0, 900.0), work) == work
+}
+
+test "the row is centred whatever is in it" {
+    let rows: Vec<Vec<Item<u8>>> = [
+        [it('p', 230.0)],
+        [it('s', 232.0), it('p', 230.0), it('a', 346.0), it('i', 96.0)],
+        [it('p', 200.0), it('a', 300.0)],
+    ]
+    for items in rows {
+        let p = row(items, 1920.0, 8.0)
+        let last = p[p.len() - 1]
+        assert even(p) && p.len() == items.len()
+        assert (p[0].x - (1920.0 - last.x - last.w)).abs() <= 1.0
+    }
+}
+
+test "neighbours step back from the one that grows" {
+    let r = row([it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1200.0, 8.0)
+    let p = grow(r, 'p', 400.0, 0.5, 1200.0, 8.0, 8.0)
+    assert even(p) && p.len() == 3
+    assert p[1].x + 200.0 == r[1].x + 100.0
+    // The one at the end grows outwards and nobody has to move.
+    let q = grow(r, 's', 300.0, 1.0, 1200.0, 8.0, 8.0)
+    assert q[0].x + q[0].w == r[0].x + r[0].w
+    assert q[1] == r[1] && q[2] == r[2]
+}
+
+test "what grows stays on the screen" {
+    let r = row([it('w', 100.0), it('s', 200.0), it('p', 200.0), it('a', 300.0)], 1000.0, 8.0)
+    let p = grow(r, 's', 400.0, 1.0, 1000.0, 8.0, 8.0)
+    assert p[0].kind == 's' && p[0].x == 8.0 && p[0].w == 400.0
+    let last = p[p.len() - 1]
+    assert even(p) && last.x + last.w <= 992.0
+    // The outermost gives way.
+    assert p.len() == 3 && p[1].kind == 'p' && p[2].kind == 'a'
+}
+
+test "overflow keeps room for more" {
+    assert fit_apps(5, 40.0, 10.0, 210.0) == 5
+    assert fit_apps(6, 40.0, 10.0, 210.0) == 4
+    assert fit_apps(3, 40.0, 10.0, 0.0) == 0
+}
+
+test "neighbours wait for the pointer" {
+    let c: [f32; 4] = [20.0, 60.0, 100.0, 140.0]
+    assert drop_index(c, 1, 95.0) == 1
+    assert drop_index(c, 1, 101.0) == 2
+    assert drop_index(c, 1, 500.0) == 3
+    assert drop_index(c, 3, 19.0) == 0
+    let v: Vec<u64> = [1, 2, 3, 4]
+    move_item(mut v, 0, 2)
+    assert v == [2, 3, 1, 4]
+}

@@ -1,0 +1,14 @@
+namespace smooth.platform.privacy_tests
+
+test "who is listening" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let now = smooth.platform.privacy.in_use()
+            let back: smooth.platform.privacy.InUse = std.json.decode(std.json.encode(now))?
+            assert back == now
+            for p in now.microphone { assert !p.lower().contains("\\windows\\system32\\") }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

@@ -1,0 +1,54 @@
+/// What the tests of the views share: a state to begin with, and a place to paint that nobody sees.
+/// With SMOOTH_PICTURES set to a folder, what was painted is put there to be looked at.
+namespace smooth.shell.views.look_tests
+
+pub fn gfx() -> smooth.compose.Gfx needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.ro_initialize(smooth.win.RO_INIT_SINGLETHREADED) catch { _ => () }
+    // The compositor wants a queue on its thread; a second one for the same thread is refused.
+    let _ = smooth.win.create_dispatcher_queue_controller_raw(smooth.win.DispatcherQueueOptions { dw_size: 12, thread_type: 2, apartment_type: 0 }, smooth.win.scratch(8))
+    smooth.compose.Gfx.new()?
+}
+/// Friday, September 25, 2026, 14:13.
+pub const NOW: i64 = 1_790_345_600
+pub fn state() -> smooth.shell.state.State {
+    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
+    smooth.shell.state.State.new(smooth.core.config.Config.default(), look, NOW)
+}
+pub fn screen() -> smooth.shell.ui.Ctx { smooth.shell.ui.Ctx { apps: 4, monitor: 7, w: 1920.0, h: 1080.0 } }
+/// A picture in one colour, as large as a small icon.
+pub fn picture(w: u32, h: u32) -> smooth.compose.Bitmap needs { smooth.win.Os } {
+    let px: Vec<u8> = []
+    for i in 0..w * h { for v in [200u8, (i % 160).to_u8(), 60, 255] { px.push(v) } }
+    smooth.compose.Bitmap.new(w, h, px)
+}
+
+/// Paints a view and answers what it declared.
+pub fn paint(g: smooth.compose.Gfx, st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, size: (f32, f32), name: str, draw: (mut smooth.shell.ui.Ui) -> ()) -> smooth.shell.ui.Out needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let (w, h) = ((size.0 * 1.5).ceil().to_u32(), (size.1 * 1.5).ceil().to_u32())
+    let out = smooth.shell.ui.Out {}
+    let bgra = g.offscreen(w, h, 1.5, { mut p =>
+        p.fill(p.area(), 0.0, st.pal.solid)
+        let ui = smooth.shell.ui.Ui.new(p.sub(p.area()), st, ctx)
+        draw(mut ui)
+        p.end_sub(mut ui.p)
+        out = std.mem.replace(mut ui.out, smooth.shell.ui.Out {})
+    })?
+    if smooth.platform.util.env("SMOOTH_PICTURES") is .Some(dir) {
+        smooth.platform.image.save_png("$dir/$name.png", smooth.platform.image.Pixels { w, h, bgra })?
+    }
+    out
+}
+/// Everything that was declared lies where it can be seen.
+pub fn check_inside(out: smooth.shell.ui.Out, size: (f32, f32)) {
+    let all = smooth.shapes.rect(-0.5, -0.5, size.0 + 1.0, size.1 + 1.0)
+    for s in out.spots { assert within(all, s.r) && !(s.label.is_empty() && s.detail.is_empty()) }
+    if out.body is .Some(b) { assert within(all, b.r) && b.h >= 0.0 }
+    if out.ring is .Some(r) { assert within(all, r.r) }
+    for t in out.thumbs { assert within(all, t.r) }
+}
+priv fn within(a: smooth.shapes.Rect, r: smooth.shapes.Rect) -> bool {
+    r.w > 0.0 && r.h > 0.0 && r.x >= a.x && r.y >= a.y && r.right() <= a.right() && r.bottom() <= a.bottom()
+}
+/// The number of the first spot with this label.
+pub fn spot(out: smooth.shell.ui.Out, label: str) -> Option<u64> { out.spots.find_index { s => s.label == label } }
+pub fn has(out: smooth.shell.ui.Out, label: str) -> bool { spot(out, label) is .Some(_) }

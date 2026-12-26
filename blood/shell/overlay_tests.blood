@@ -1,0 +1,13 @@
+namespace smooth.shell.overlay
+
+test "the bar leaves only when nobody needs it" {
+    let away = Scene { away: true }
+    assert Side.of(Scene { news: true, middle: true }) == .Here
+    assert Side.of(away) == .Gone
+    assert Side.of(Scene { revealed: true, ..away }) == .Here
+    assert Side.of(Scene { used: true, news: true, ..away }) == .Here
+    assert Side.of(Scene { news: true, middle: true, ..away }) == .Pill
+    assert Side.of(Scene { middle: true, ..away }) == .Panel
+    let pill: Side = .Pill
+    assert pill.shows(.Pill) && !pill.shows(.Apps)
+}

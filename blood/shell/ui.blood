@@ -1,0 +1,339 @@
+/// The controls. A view is a function that draws itself and says what can be clicked;
+/// anything that has to move is declared here and carried out by the compositor.
+namespace smooth.shell.ui
+
+@derive(Copy, Eq)
+pub enum Role {
+    Button,
+    Toggle(bool),
+    Radio(bool),
+    Slider,
+    Field,
+}
+
+pub struct Spot {
+    pub r: smooth.shapes.Rect
+    pub act: smooth.shell.state.Act
+    /// Right click.
+    pub alt: smooth.shell.state.Act = .None
+    /// For screen readers.
+    pub label: str
+    /// What it shows at the moment, also for them; may change while the button is held.
+    pub detail: str = ""
+    pub role: Role = .Button
+    /// Corner radius of the hover highlight; `None`: no highlight.
+    pub glow: Option<f32> = .None
+    /// A slider's value.
+    pub value: f32 = 0.0
+    /// Shown in a bubble while hovering.
+    pub tip: Option<str> = .None
+    /// Can be dragged along the bar.
+    pub drag: Option<str> = .None
+    /// Something of the stash that can be dragged into other programs.
+    pub take: Option<u64> = .None
+    /// The sprite that gives way when this is pressed.
+    pub pic: Option<str> = .None
+}
+
+/// A picture that keeps its identity between redraws, so it can glide to its new place.
+pub struct Sprite {
+    pub key: str
+    pub r: smooth.shapes.Rect
+    pub draw: Drawn
+    /// Grows when the pointer comes near.
+    pub magnify: bool = false
+}
+pub enum Drawn {
+    Icon(smooth.compose.Bitmap, f32),
+    /// Name to take a letter from while there is no icon.
+    Letter(str),
+    Dot(smooth.shapes.Color),
+    /// The mark of Start.
+    Mark,
+}
+pub fn Drawn.same(a: Drawn, b: Drawn) -> bool {
+    match (a, b) {
+        (.Icon(p, x), .Icon(q, y)) => p.raw() == q.raw() && x == y
+        (.Letter(p), .Letter(q)) => p == q
+        (.Dot(p), .Dot(q)) => p == q
+        (.Mark, .Mark) => true
+        _ => false
+    }
+}
+
+pub struct Body {
+    pub r: smooth.shapes.Rect
+    pub h: f32
+}
+pub struct Ring {
+    pub r: smooth.shapes.Rect
+    pub radius: f32
+}
+pub struct Bars {
+    pub r: smooth.shapes.Rect
+    pub color: smooth.shapes.Color
+}
+pub struct Thumb {
+    pub window: u64
+    pub r: smooth.shapes.Rect
+}
+pub struct Long {
+    pub r: smooth.shapes.Rect
+    pub text: str
+    pub style: smooth.compose.TextStyle
+}
+pub struct Edit {
+    pub field: smooth.shell.state.Field
+    pub r: smooth.shapes.Rect
+    pub size: f32
+}
+
+/// Everything a view declares besides what it paints.
+pub struct Out {
+    pub spots: Vec<Spot> = Vec.new()
+    /// Where the scrolled part goes and how tall it is.
+    pub body: Option<Body> = .None
+    pub caret: Option<smooth.shapes.Rect> = .None
+    /// The selection frame; it glides between places.
+    pub ring: Option<Ring> = .None
+    pub sprites: Vec<Sprite> = Vec.new()
+    pub wave: Option<Bars> = .None
+    pub thumbs: Vec<Thumb> = Vec.new()
+    /// Text too long for its place: it scrolls by.
+    pub marquee: Option<Long> = .None
+    /// Text fields: where the text starts, how wide it is, its size.
+    pub edits: Vec<Edit> = Vec.new()
+    /// Pictures that were not there yet.
+    pub wanted: Vec<str> = Vec.new()
+}
+
+/// What depends on the screen the view is on.
+@derive(Copy, Eq)
+pub struct Ctx {
+    /// How many app buttons fit in the bar.
+    pub apps: u64 = 0
+    pub monitor: u64 = 0
+    pub w: f32
+    pub h: f32
+}
+
+@derive(Copy, Eq)
+pub enum Kind { Primary, Normal, Quiet }
+
+/// The painter, the colours and what the view declares. The state goes beside it, because it is
+/// only read.
+pub struct Ui {
+    pub p: smooth.compose.Painter
+    pub c: smooth.shapes.Palette
+    pub out: Out = Out {}
+    pub ctx: Ctx
+}
+pub fn Ui.new(move p: smooth.compose.Painter, st: smooth.shell.state.State, ctx: Ctx) -> Ui { Ui { p, c: st.pal, ctx } }
+
+pub fn style(size: f32, weight: u16, color: smooth.shapes.Color, align: smooth.compose.Align) -> smooth.compose.TextStyle {
+    smooth.compose.TextStyle { size, weight, align, color }
+}
+pub fn Ui.text(ui: Ui, s: str, r: smooth.shapes.Rect, size: f32, weight: u16, color: smooth.shapes.Color) needs { smooth.win.Os } {
+    ui.p.text(s, r, style(size, weight, color, .Left))
+}
+pub fn Ui.center(ui: Ui, s: str, r: smooth.shapes.Rect, size: f32, weight: u16, color: smooth.shapes.Color) needs { smooth.win.Os } {
+    ui.p.text(s, r, style(size, weight, color, .Center))
+}
+pub fn Ui.right(ui: Ui, s: str, r: smooth.shapes.Rect, size: f32, weight: u16, color: smooth.shapes.Color) needs { smooth.win.Os } {
+    ui.p.text(s, r, style(size, weight, color, .Right))
+}
+/// Wrapped text. Returns its height.
+pub fn Ui.para(ui: Ui, s: str, r: smooth.shapes.Rect, size: f32, color: smooth.shapes.Color) -> f32 needs { smooth.win.Os } {
+    let h = ui.p.height(s, size, 400, r.w)
+    ui.p.text(s, smooth.shapes.rect(r.x, r.y, r.w, h.min(r.h) + 1.0), smooth.compose.TextStyle { size, weight: 400, color, wrap: true })
+    h
+}
+pub fn Ui.card(ui: Ui, r: smooth.shapes.Rect) needs { smooth.win.Os } { ui.p.fill(r, 16.0, ui.c.card) }
+
+/// Make an area clickable. What else is to be known about it goes into `last`.
+pub fn Ui.spot(mut ui: Ui, r: smooth.shapes.Rect, label: str, glow: f32, move act: smooth.shell.state.Act) {
+    ui.out.spots.push(Spot { r, act, label: label.clone(), glow: .Some(glow) })
+}
+/// Number of the spot made last: `ui.out.spots[ui.last()].tip = …`.
+pub fn Ui.last(ui: Ui) -> u64 { ui.out.spots.len() - 1 }
+
+pub fn Ui.icon_button(mut ui: Ui, r: smooth.shapes.Rect, glyph: u16, label: str, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    ui.p.icon(glyph, r, 15.0, ui.c.dim)
+    ui.spot(r, label, r.h / 2.0, act)
+}
+pub fn Ui.button(mut ui: Ui, r: smooth.shapes.Rect, glyph: Option<u16>, label: str, kind: Kind, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    let (bg, fg) = match kind {
+        .Primary => (ui.c.accent, ui.c.on_accent)
+        .Normal => (ui.c.track, ui.c.text)
+        .Quiet => (smooth.shapes.BLACK.alpha(0.0), ui.c.dim)
+    }
+    let q = (r.h / 2.0).min(14.0)
+    ui.p.fill(r, q, bg)
+    if glyph is .Some(gl) {
+        if label.is_empty() {
+            ui.p.icon(gl, r, 14.0, fg)
+        } else {
+            let w = ui.p.measure(label, 13.0, 600) + 22.0
+            let row = r.center(w.min(r.w - 12.0), r.h)
+            ui.p.icon(gl, row.cut_left(16.0), 14.0, fg)
+            let _ = row.cut_left(6.0)
+            ui.text(label, row, 13.0, 600, fg)
+        }
+    } else {
+        ui.center(label, r.inset(8.0, 0.0), 13.0, 600, fg)
+    }
+    ui.spot(r, label, q, act)
+}
+pub fn Ui.toggle(mut ui: Ui, r: smooth.shapes.Rect, on: bool, label: str, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    let t = smooth.shapes.rect(r.right() - 42.0, r.cy() - 12.0, 42.0, 24.0)
+    ui.p.fill(t, 12.0, if on { ui.c.accent } else { ui.c.track })
+    let x = if on { t.right() - 12.0 } else { t.x + 12.0 }
+    ui.p.circle(x, t.cy(), 8.5, if on { ui.c.on_accent } else { ui.c.dim })
+    ui.out.spots.push(Spot { r, act, label: label.clone(), glow: .Some(12.0), role: .Toggle(on) })
+}
+/// A thick slider with an icon inside.
+pub fn Ui.slider(mut ui: Ui, r: smooth.shapes.Rect, value: f32, glyph: Option<u16>, label: str, move slide: smooth.shell.state.Slide) needs { smooth.win.Os } {
+    let v = value.clamp(0.0, 1.0)
+    let q = r.h / 2.0
+    ui.p.fill(r, q, ui.c.track)
+    ui.p.fill(smooth.shapes.rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h), q, ui.c.accent)
+    if glyph is .Some(gl) { ui.p.icon(gl, smooth.shapes.rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), ui.c.on_accent) }
+    ui.out.spots.push(Spot { r, act: .Slide(slide), label: label.clone(), role: .Slider, value: v })
+}
+
+/// One of several choices.
+pub struct Choice {
+    pub label: str
+    pub on: bool
+    pub act: smooth.shell.state.Act
+}
+pub fn Ui.segments(mut ui: Ui, r: smooth.shapes.Rect, move items: Vec<Choice>) needs { smooth.win.Os } {
+    ui.p.fill(r, 12.0, ui.c.well)
+    let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0)
+    for i in 0..items.len() {
+        let on = items[i].on
+        let label = items[i].label.clone()
+        if on { ui.p.fill(cells[i], 9.5, ui.c.raised) }
+        ui.center(label, cells[i].inset(4.0, 0.0), 12.5, if on { 600 } else { 400 }, if on { ui.c.text } else { ui.c.dim })
+        ui.out.spots.push(Spot { r: cells[i], act: items[i].act.clone(), label, glow: .Some(9.5), role: .Radio(on) })
+    }
+}
+pub fn Ui.field(mut ui: Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect, f: smooth.shell.state.Field, placeholder: str, glyph: Option<u16>, size: f32) needs { smooth.win.Os } {
+    let on = st.field == .Some(f)
+    ui.p.fill(r, (r.h / 2.0).min(14.0), if on { ui.c.raised } else { ui.c.well })
+    let a = r.inset(14.0, 0.0)
+    if glyph is .Some(gl) {
+        ui.p.icon(gl, a.cut_left(18.0), 15.0, ui.c.dim)
+        let _ = a.cut_left(8.0)
+    }
+    ui.out.spots.push(Spot { r, act: .Field(f), label: placeholder.clone(), role: .Field })
+    ui.edit(st, a, f, placeholder, size)
+}
+/// The text of a field, its selection and caret.
+pub fn Ui.edit(mut ui: Ui, st: smooth.shell.state.State, a: smooth.shapes.Rect, f: smooth.shell.state.Field, placeholder: str, size: f32) needs { smooth.win.Os } {
+    let t = st.box_of(f)
+    let on = st.field == .Some(f)
+    let secret = f == .WifiPassword
+    let shown = masked(t.text, secret)
+    if shown.is_empty() { ui.text(placeholder, a, size, 400, ui.c.faint) }
+    let caret = ui.p.measure(masked(t.before(t.caret), secret), size, 400)
+    // Keep the caret in view.
+    let shift = (caret - a.w + 4.0).max(0.0)
+    ui.out.edits.push(Edit { field: f, r: smooth.shapes.rect(a.x - shift, a.y, a.w + shift, a.h), size })
+    ui.p.clip(a.inset(-1.0, 0.0))
+    let (from, to) = t.selection()
+    if on && from != to {
+        let l = ui.p.measure(masked(t.before(from), secret), size, 400)
+        let r = ui.p.measure(masked(t.before(to), secret), size, 400)
+        ui.p.fill(smooth.shapes.rect(a.x + l - shift, a.cy() - size * 0.75, r - l, size * 1.5), 4.0, ui.c.accent.alpha(0.35))
+    }
+    if !shown.is_empty() { ui.text(shown, smooth.shapes.rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, ui.c.text) }
+    ui.p.unclip()
+    if on { ui.out.caret = .Some(smooth.shapes.rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4)) }
+}
+priv fn masked(s: str, secret: bool) -> str { if secret { "•".repeat(s.char_count()) } else { s.clone() } }
+
+/// The picture for an app or file, or nothing yet; a missing one is asked for.
+pub fn Ui.picture_of(mut ui: Ui, st: smooth.shell.state.State, key: str) -> Option<smooth.compose.Bitmap> {
+    if st.icons.lookup_str(key) is .Some(found) { return found }
+    if !ui.out.wanted.contains(key) { ui.out.wanted.push(key.clone()) }
+    .None
+}
+/// Draw an app or file picture, or its first letter until it arrives.
+pub fn Ui.picture(mut ui: Ui, st: smooth.shell.state.State, i: smooth.shell.state.IconRef, r: smooth.shapes.Rect) needs { smooth.win.Os } {
+    // Out of sight there is no need to load anything either.
+    if !ui.p.sees(r) { return }
+    match i {
+        .Glyph(gl) => ui.p.icon(gl, r, r.h * 0.56, ui.c.text)
+        .App(k) | .File(k) => {
+            if ui.picture_of(st, k) is .Some(b) { ui.p.image_fit(b, r, 1.0) } else { letter(ui.p, ui.c, st.app_name(k), r) }
+        }
+    }
+}
+/// Who a notification is from: their picture with the app in the corner, or just the app.
+pub fn Ui.sender(mut ui: Ui, st: smooth.shell.state.State, n: smooth.platform.notify.Note, r: smooth.shapes.Rect) needs { smooth.win.Os } {
+    let known = !n.aumid.is_empty()
+    let app: smooth.shell.state.IconRef = if known { .App(st.sender(n)) } else { .Glyph(smooth.shell.g.BELL) }
+    if ui.p.sees(r) && n.face is .Some(face) && ui.picture_of(st, "${smooth.shell.icons.FACE}${face.path}") is .Some(b) {
+        ui.p.image(b, r, if face.round { r.h / 2.0 } else { r.h * 0.26 }, 1.0)
+        if known {
+            let s = (r.h * 0.5).round()
+            ui.picture(st, app, smooth.shapes.rect(r.right() - s + 3.0, r.bottom() - s + 3.0, s, s))
+        }
+    } else {
+        ui.picture(st, app, r)
+    }
+}
+pub fn Ui.empty(ui: Ui, r: smooth.shapes.Rect, glyph: u16, title: str, sub: str) needs { smooth.win.Os } {
+    let a = r.center(r.w - 40.0, 78.0)
+    ui.p.icon(glyph, smooth.shapes.rect(a.x, a.y, a.w, 26.0), 22.0, ui.c.faint)
+    ui.center(title, smooth.shapes.rect(a.x, a.y + 32.0, a.w, 20.0), 13.0, 600, ui.c.dim)
+    ui.center(sub, smooth.shapes.rect(a.x, a.y + 52.0, a.w, 18.0), 12.0, 400, ui.c.faint)
+}
+
+/// The mark of the program: four drops around a point.
+pub fn Ui.mark(ui: Ui, r: smooth.shapes.Rect) needs { smooth.win.Os } {
+    let (s, gap) = (r.w * 0.46, r.w * 0.08)
+    let soft = ui.c.accent.mix(ui.c.text, 0.55)
+    ui.p.fill(smooth.shapes.rect(r.x, r.y, s, s), s * 0.38, ui.c.accent)
+    ui.p.fill(smooth.shapes.rect(r.x + s + gap, r.y, s, s), s * 0.38, soft)
+    ui.p.fill(smooth.shapes.rect(r.x, r.y + s + gap, s, s), s * 0.38, soft)
+    ui.p.fill(smooth.shapes.rect(r.x + s + gap, r.y + s + gap, s, s), s * 0.38, ui.c.accent)
+}
+pub fn letter(p: smooth.compose.Painter, c: smooth.shapes.Palette, name: str, r: smooth.shapes.Rect) needs { smooth.win.Os } {
+    p.fill(r, r.h * 0.26, c.track)
+    let l = if name.is_empty() { "?" } else { smooth.core.i18n.capital(smooth.core.edit.part(name, 0, 1)) }
+    p.text(l, r, style(r.h * 0.5, 600, c.dim, .Center))
+}
+pub fn draw_sprite(p: smooth.compose.Painter, c: smooth.shapes.Palette, d: Drawn, r: smooth.shapes.Rect) needs { smooth.win.Os } {
+    match d {
+        .Icon(b, o) => p.image_fit(b, r, o)
+        .Letter(n) => letter(p, c, n, r)
+        .Dot(col) => p.fill(r, r.h / 2.0, col)
+        // Four drops around a point.
+        .Mark => {
+            for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let s = r.h * 0.285
+                let q = smooth.shapes.rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s)
+                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) })
+            }
+        }
+    }
+}
+
+/// `1,5 GB` style, short.
+pub fn bytes(n: u64) -> str needs { smooth.core.i18n.Lang } {
+    let v = n.to_f64()
+    let (v, unit) = if v >= 1e12 { (v / 1099511627776.0, "TB") } else if v >= 1e9 { (v / 1073741824.0, "GB") } else if v >= 1e6 { (v / 1048576.0, "MB") } else { (v / 1024.0, "KB") }
+    let s = std.text.fmt_f64_fixed(v, if v >= 100.0 || unit == "KB" { 0 } else { 1 })
+    "${if smooth.core.i18n.Lang.polish() { s.replace(".", ",") } else { s }} $unit"
+}
+
+/// One of the clickable places of a page: its number among the spots of the page, or of the part
+/// of it that scrolls.
+@derive(Copy, Eq)
+pub enum Place { Chrome(u64), Body(u64) }
+
+/// The layers of a screen, from the top.
+@derive(Copy, Eq)
+pub enum Slot { Menu, Sheet, Pop, Bar(smooth.core.config.Island) }

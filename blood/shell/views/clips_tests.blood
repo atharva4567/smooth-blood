@@ -1,0 +1,137 @@
+namespace smooth.shell.views.clips_tests
+
+priv fn item(kind: smooth.core.stash.Kind, picture: Option<smooth.core.stash.Picture>) -> smooth.core.stash.Item {
+    smooth.core.stash.Item { id: 1, at: 0, pinned: false, kind: kind.clone(), picture }
+}
+priv fn called(kind: smooth.core.stash.Kind) -> (str, str) needs { smooth.core.i18n.Lang } {
+    let i = item(kind, .None)
+    (smooth.shell.views.clips.title(i), smooth.shell.views.clips.about(i))
+}
+test "names of copied things" {
+    provide { smooth.core.i18n.Chosen(false) } {
+        assert called(.Text("  two\n lines ")) == ("two lines", "")
+        assert called(.Text("https://www.example.org/a/b/")) == ("example.org/a/b", "")
+        assert called(.Text("http://www.www.example.org/")).0 == "example.org"
+        assert called(.Text("https://///////")).0 == ""
+        assert called(.Text("ż ".repeat(61))).1 == "61 characters"
+        assert called(.Text("ż ".repeat(60))).1 == ""
+        assert called(.Files(["C:\\Users\\x\\Notes.txt"])) == ("Notes.txt", "x")
+        assert called(.Files(["C:\\Users\\x\\Folder\\", "D:/b"])).0 == "Folder +1"
+        assert called(.Files(["alone.txt"])) == ("alone.txt", "")
+        assert called(.Files([])) == ("", "")
+        assert called(.Code { code: "482913", from: "Bank" }) == ("482 913", "Code from Bank")
+        let p = smooth.core.stash.Picture { w: 640, h: 480, bytes: 5, shot: true }
+        let i = item(.Image("a.png"), .Some(p))
+        assert smooth.shell.views.clips.title(i) == "Screenshot" && smooth.shell.views.clips.about(i) == "640 × 480"
+        assert called(.Image("a.png")) == ("Picture", "")
+    }
+}
+
+priv fn full() -> smooth.shell.state.State needs { smooth.win.Os, smooth.core.i18n.Lang } {
+    let st = smooth.shell.views.look_tests.state()
+    let now = smooth.platform.util.now()
+    let v: Vec<smooth.core.stash.Kind> = [
+        .Text("A sentence that was copied somewhere"), .Text("https://www.example.org/some/long/address?with=things"), .Text("#4ade80"),
+        .Text("fn main() {\n\tlet x = 1\n}\n".repeat(12)), .Files(["C:\\x\\Report.docx"]), .Files(["C:\\x\\One.txt", "C:\\x\\Two.txt", "C:\\x\\Three.txt"]),
+        .Code { code: "482913", from: "Bank" }, .Image("C:/s/wide.png"), .Image("C:/s/tall.png"),
+    ]
+    for i in 0..v.len() {
+        let picture: Option<smooth.core.stash.Picture> = if v[i] is .Image(_) { .Some(smooth.core.stash.Picture { w: 640, h: 360, bytes: 90_000, shot: i == 7 }) } else { .None }
+        let _ = st.stash.push(v[i], now - 40_000 * (v.len() - i).to_i64() + 39_990, picture)
+    }
+    // Two of them are kept.
+    st.stash.items[2].pinned = true
+    st.stash.items[8].pinned = true
+    st.icons.insert("preview:C:/s/wide.png", .Some(smooth.shell.views.look_tests.picture(64, 36)))
+    st.icons.insert("big:C:/s/wide.png", .Some(smooth.shell.views.look_tests.picture(320, 180)))
+    st.clips = st.stash.find("", .All)
+    st
+}
+
+test "copied things in a list, and each of them closer" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = smooth.shell.views.look_tests.gfx()?
+            let ctx = smooth.shell.views.look_tests.screen()
+            let size = smooth.shell.views.clips.size(ctx)
+            let st = full()
+            assert size == (800.0, 564.0) && st.clips.len() == 9
+            for n in 0..st.clips.len() {
+                st.selected = n
+                let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "clips-$n", { mut ui => smooth.shell.views.clips.draw(mut ui, st) })?
+                smooth.shell.views.look_tests.check_inside(out, size)
+                assert smooth.shell.views.look_tests.has(out, "Paste") && smooth.shell.views.look_tests.has(out, "Only copy")
+                assert smooth.shell.views.look_tests.has(out, if n < 2 { "Unpin" } else { "Keep" })
+                let i = st.stash.items.find { x => x.id == st.clips[n] }
+                assert i is .Some(x) && smooth.shell.views.look_tests.has(out, "Draw on it") == (x.kind is .Image(_))
+                assert out.body is .Some(b) && b.h == 9.0 * 56.0 + 2.0 * 28.0
+            }
+            st.selected = 3
+            let list = (440.0f32, 560.0f32)
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, list, "clips-list", { mut ui => smooth.shell.views.clips.body(mut ui, st) })?
+            smooth.shell.views.look_tests.check_inside(out, list)
+            assert out.spots.len() == 9 && out.spots[3].role == .Radio(true) && out.spots[2].role == .Radio(false)
+            assert out.spots[3].take == .Some(st.clips[3]) && out.spots[3].act is .Paste(id) && id == st.clips[3]
+            assert out.ring is .Some(r) && r.r == out.spots[3].r
+            assert out.wanted.contains("preview:C:/s/tall.png") && !out.wanted.contains("preview:C:/s/wide.png")
+
+            // Pictures alone stand next to each other.
+            st.sort = .Pictures
+            st.clips = st.stash.find("", .Pictures)
+            st.selected = 1
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "clips-pictures", { mut ui => smooth.shell.views.clips.draw(mut ui, st) })?
+            assert out.body is .Some(b) && b.h == 138.0
+            let grid = (764.0f32, 138.0f32)
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, grid, "clips-grid", { mut ui => smooth.shell.views.clips.body(mut ui, st) })?
+            smooth.shell.views.look_tests.check_inside(out, grid)
+            assert out.spots.len() == 2 && out.spots[0].r.y == out.spots[1].r.y
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "nothing copied, nothing found, nothing remembered" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(true) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = smooth.shell.views.look_tests.gfx()?
+            let ctx = smooth.shell.ui.Ctx { w: 700.0, h: 500.0 }
+            let size = smooth.shell.views.clips.size(ctx)
+            assert size == (676.0, 476.0)
+            for n in 0..3u64 {
+                let st = smooth.shell.views.look_tests.state()
+                if n == 1 { st.set_draft(.Clips, "lamp") }
+                if n == 2 { st.cfg.feeds.clipboard = false }
+                let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "clips-none-$n", { mut ui => smooth.shell.views.clips.draw(mut ui, st) })?
+                smooth.shell.views.look_tests.check_inside(out, size)
+                assert out.body is .None && out.edits.len() == 1
+                assert smooth.shell.views.look_tests.has(out, smooth.core.i18n.tr("Open settings")) == (n == 2)
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "the card of a screenshot" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = smooth.shell.views.look_tests.gfx()?
+            let ctx = smooth.shell.views.look_tests.screen()
+            let st = full()
+            // Without one there is nothing to show, but still a size.
+            assert smooth.shell.views.clips.shot_size(st).0 == 380.0
+            for i in st.stash.items {
+                if !i.shot() { continue }
+                st.shot = .Some(smooth.shell.state.Shot { id: i.id, until: std.u64.MAX, away: false })
+                let size = smooth.shell.views.clips.shot_size(st)
+                assert size.1 == 10.0 + 203.0 + 8.0 + 40.0 + 10.0
+                let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "clips-shot", { mut ui => smooth.shell.views.clips.shot(mut ui, st) })?
+                smooth.shell.views.look_tests.check_inside(out, size)
+                assert out.spots.len() == 5 && out.spots[0].take == .Some(i.id) && out.spots[0].glow is .None
+                assert out.spots[0].act is .Edit(p) && p == "C:/s/wide.png"
+            }
+            assert st.shot is .Some(_)
+        }
+        smooth.win.pool_free(at)
+    } }
+}

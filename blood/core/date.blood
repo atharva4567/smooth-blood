@@ -1,0 +1,141 @@
+/// Civil dates. Times are "local seconds": seconds since 1970-01-01 on the user's own clock.
+namespace smooth.core.date
+
+pub const DAY: i64 = 86_400
+
+@derive(Copy, Eq, Ord, Show, Default, std.Json)
+pub struct Date {
+    pub y: i64
+    pub m: u8
+    pub d: u8
+}
+
+pub fn Date.new(y: i64, m: u8, d: u8) -> Date { Date { y, m, d } }
+
+/// Days since 1970-01-01.
+pub fn Date.days(a: Date) -> i64 {
+    let y = if a.m <= 2 { a.y - 1 } else { a.y }
+    let era = y.div_floor(400)
+    let yoe = y - era * 400
+    let mp = (a.m.to_i64() + 9) % 12
+    let doy = (153 * mp + 2) / 5 + a.d.to_i64() - 1
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+pub fn Date.from_days(days: i64) -> Date {
+    let z = days + 719_468
+    let era = z.div_floor(146_097)
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400
+    Date { y: if m <= 2 { y + 1 } else { y }, m: m.to_u8(), d: d.to_u8() }
+}
+
+pub fn Date.add(a: Date, days: i64) -> Date { Date.from_days(a.days() + days) }
+
+/// 0 = Monday … 6 = Sunday.
+pub fn Date.weekday(a: Date) -> u64 { (a.days() + 3).rem_floor(7).to_u64() }
+
+pub fn Date.month_len(a: Date) -> u8 {
+    match a.m {
+        2 => if (a.y % 4 == 0 && a.y % 100 != 0) || a.y % 400 == 0 { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+pub fn Date.add_months(a: Date, n: i64) -> Date {
+    let t = a.y * 12 + a.m.to_i64() - 1 + n
+    let r = Date { y: t.div_floor(12), m: (t.rem_floor(12) + 1).to_u8(), d: 1 }
+    r.d = std.num.min(a.d, r.month_len())
+    r
+}
+
+pub fn Date.week_start(a: Date, monday: bool) -> Date {
+    let back = if monday { a.weekday() } else { (a.weekday() + 1) % 7 }
+    a.add(-back.to_i64())
+}
+
+pub fn Date.at(a: Date, minutes: i64) -> i64 { a.days() * DAY + minutes * 60 }
+pub fn Date.of(secs: i64) -> Date { Date.from_days(secs.div_floor(DAY)) }
+
+/// `2026-12-25`; sorts the way days do.
+pub fn Date.key(a: Date) -> str {
+    let out = pad(a.y, 4)
+    out.push("-")
+    out.push(pad(a.m.to_i64(), 2))
+    out.push("-")
+    out.push(pad(a.d.to_i64(), 2))
+    out
+}
+
+/// Reads `2026-12-25`, with anything after it.
+pub fn Date.parse(s: str) -> Option<Date> {
+    let p = s.splitn("-", 3)
+    if p.len() != 3 { return .None }
+    let .Some(day) = p[2].get_view(0, 2) else { return .None }
+    let y = std.num.parse_i32(p[0]) catch { _ => return .None }
+    let m = std.num.parse_u8(p[1]) catch { _ => return .None }
+    let d = std.num.parse_u8(day) catch { _ => return .None }
+    let out = Date { y: y.to_i64(), m, d }
+    if m < 1 || m > 12 || d < 1 || d > out.month_len() { return .None }
+    .Some(out)
+}
+
+/// A number with zeros in front.
+pub fn pad(n: i64, width: u64) -> str {
+    let out = if n < 0 { "-" } else { "" }
+    let digits = "${n.unsigned_abs()}"
+    for _ in (digits.len() + out.len())..std.num.max(width, digits.len() + out.len()) { out.push("0") }
+    out.push(digits)
+    out
+}
+
+/// Minutes after midnight.
+pub fn minutes(secs: i64) -> i64 { secs.rem_floor(DAY) / 60 }
+
+/// `2026-12-25 140322`, for the names of files.
+pub fn stamp(secs: i64) -> str {
+    let s = secs.rem_floor(DAY)
+    "${Date.of(secs).key()} ${pad(s / 3600, 2)}${pad(s / 60 % 60, 2)}${pad(s % 60, 2)}"
+}
+
+pub fn clock(minutes: i64, h24: bool) -> str {
+    let h = minutes / 60 % 24
+    let m = pad(minutes % 60, 2)
+    if h24 { return "$h:$m" }
+    let h12 = if h % 12 == 0 { 12 } else { h % 12 }
+    if h < 12 { "$h12:$m AM" } else { "$h12:$m PM" }
+}
+
+/// `1:05`, `1:02:03`.
+pub fn countdown(secs: i64) -> str {
+    let s = std.num.max(secs, 0)
+    if s >= 3600 {
+        "${s / 3600}:${pad(s / 60 % 60, 2)}:${pad(s % 60, 2)}"
+    } else {
+        "${s / 60}:${pad(s % 60, 2)}"
+    }
+}
+
+/// `4h 13m`, `8m`, `20s`.
+pub fn span(secs: i64) -> str {
+    if secs >= 1 && secs < 60 { return "${secs}s" }
+    let m = std.num.max(secs, 0) / 60 + (if std.num.max(secs, 0) % 60 >= 30 { 1 } else { 0 })
+    if m >= 1440 {
+        "${m / 1440}d ${m / 60 % 24}h"
+    } else if m >= 60 {
+        "${m / 60}h ${m % 60}m"
+    } else {
+        "${m}m"
+    }
+}
+
+/// The same without rounding, for what somebody has asked for: `1m 30s`.
+pub fn exact(secs: i64) -> str {
+    if secs > 60 && secs < 3600 && secs % 60 != 0 { "${secs / 60}m ${secs % 60}s" } else { span(secs) }
+}

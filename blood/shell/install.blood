@@ -1,0 +1,273 @@
+/// Everything written outside the data folder: starting with Windows, the installed copy, and
+/// the connection to Claude Code. All of it belongs to the current user and can be undone.
+namespace smooth.shell.install
+
+priv const APP: str = "Smooth"
+priv const RUN: str = r"Software\Microsoft\Windows\CurrentVersion\Run"
+/// Task Manager's switch for it.
+priv const APPROVED: str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+priv const REMOVE: str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth"
+priv const USER: u64 = smooth.win.HKEY_CURRENT_USER
+
+priv fn exe() -> str needs { smooth.win.Os } { smooth.shell.process.exe() }
+priv fn trouble(text: str) -> smooth.shell.place.Trouble { smooth.shell.place.Trouble { text: text.clone() } }
+priv fn windows(e: smooth.win.Hr) -> smooth.shell.place.Trouble needs { smooth.win.Os } { trouble(smooth.platform.util.message(e)) }
+priv fn files(e: std.sys.IoError) -> smooth.shell.place.Trouble { trouble(smooth.shell.place.io(e)) }
+
+pub fn autostart() -> bool needs { smooth.win.Os } {
+    let off = if smooth.platform.util.reg_bytes(USER, APPROVED, APP) is .Some(b) { !b.is_empty() && b[0] & 1 != 0 } else { false }
+    !off && smooth.platform.util.reg_text(USER, RUN, APP) is .Some(_)
+}
+pub fn set_autostart(on: bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.platform.util.reg_delete(USER, APPROVED, APP)
+    if on {
+        smooth.platform.util.reg_set_text(USER, RUN, APP, "\"${exe()}\"")?
+    } else {
+        smooth.platform.util.reg_delete(USER, RUN, APP)
+    }
+}
+
+priv fn folder(name: str, rest: str) -> str needs { smooth.win.Os } { "${smooth.platform.util.env(name) ?? ""}\\$rest" }
+priv fn home() -> str needs { smooth.win.Os } { folder("LOCALAPPDATA", r"Programs\Smooth") }
+priv fn installed() -> str needs { smooth.win.Os } { "${home()}\\smooth.exe" }
+priv fn shortcut() -> str needs { smooth.win.Os } { folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk") }
+priv fn same(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) }
+
+/// Nobody has this file open, or there is none.
+pub fn unused(file: str) -> bool needs { smooth.win.Os } {
+    if !smooth.platform.util.is_file(file) { return true }
+    // To write into it, whoever else may read it, if it is there.
+    let h = smooth.win.create_file_w_raw(smooth.win.wide_at(file), 0x4000_0000, 7, 0, 3, 0, 0)
+    if h == std.u64.MAX { return false }
+    let _ = smooth.win.close_handle(h)
+    true
+}
+/// Ask the running copy to leave, and wait until its file is free.
+priv fn stop(file: str) needs { smooth.win.Os, smooth.core.i18n.Lang } fails { smooth.shell.place.Trouble } {
+    let _ = smooth.shell.win.call(.Quit)
+    for _ in 0..60 {
+        if unused(file) { return }
+        smooth.win.Base.pause(100)
+    }
+    fail trouble(smooth.core.i18n.tr("Smooth is still running"))
+}
+priv fn kilobytes(file: str) -> u32 needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(file) catch { _ => return 0 }
+    (s.len / 1024).to_u32()
+}
+
+/// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
+pub fn install() needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fails { smooth.shell.place.Trouble } {
+    // Shortcuts are written by a COM object.
+    let _ = smooth.win.co_initialize_ex_raw(0, smooth.win.COINIT_APARTMENTTHREADED.to_u32())
+    let (from, to) = (exe(), installed())
+    if !same(from, to) {
+        stop(to)?
+        std.sys.Fs.make_dir_all(smooth.platform.util.forward(home())) catch { e => fail files(e) }
+        let _ = std.sys.Fs.copy_file(from, to) catch { e => fail files(e) }
+    }
+    entry(from, to) catch { e => fail windows(e) }
+    if !same(from, to) && !smooth.shell.process.launch(smooth.shell.process.quoted(to), 0) { fail windows(smooth.win.last()) }
+}
+priv fn entry(from: str, to: str) needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fails { smooth.win.Hr } {
+    smooth.platform.apps.write_link(shortcut(), to, "", smooth.core.i18n.tr("A shell for Windows 11"))?
+    let texts: Vec<(str, str)> = [
+        ("DisplayName", APP),
+        ("DisplayVersion", "${smooth.core.release.OWN}"),
+        ("Publisher", "Smooth contributors"),
+        ("DisplayIcon", to.clone()),
+        ("InstallLocation", home()),
+        ("UninstallString", "\"$to\" --uninstall"),
+    ]
+    for (k, v) in texts { smooth.platform.util.reg_set_text(USER, REMOVE, k, v)? }
+    smooth.platform.util.reg_set_u32(USER, REMOVE, "EstimatedSize", kilobytes(to))?
+    smooth.platform.util.reg_set_u32(USER, REMOVE, "NoModify", 1)?
+    smooth.platform.util.reg_set_u32(USER, REMOVE, "NoRepair", 1)?
+    // From now on Windows starts the installed copy, not the downloaded one.
+    if !same(from, to) && smooth.platform.util.reg_text(USER, RUN, APP) is .Some(_) { smooth.platform.util.reg_set_text(USER, RUN, APP, "\"$to\"")? }
+}
+
+/// After an update: *Installed apps* in Windows should show the version that is there now.
+pub fn refresh() needs { smooth.win.Os, std.sys.Fs } {
+    let to = installed()
+    if !same(exe(), to) || smooth.platform.util.reg_text(USER, REMOVE, "DisplayVersion") is .None { return }
+    smooth.platform.util.reg_set_text(USER, REMOVE, "DisplayVersion", "${smooth.core.release.OWN}") catch { _ => () }
+    smooth.platform.util.reg_set_u32(USER, REMOVE, "EstimatedSize", kilobytes(to)) catch { _ => () }
+}
+
+priv fn ask(text: str, kind: u32) -> i32 needs { smooth.win.Os } {
+    smooth.win.message_box_w_raw(0, smooth.win.wide_at(text), smooth.win.wide_at(APP), kind | smooth.win.MB_SETFOREGROUND)
+}
+/// Undo all of it. Settings and lists are deleted only when the user says so.
+pub fn uninstall() needs { smooth.win.Os, std.sys.Fs, std.sys.Clock, smooth.core.i18n.Lang } fails { smooth.shell.place.Trouble } {
+    if ask(smooth.core.i18n.tr("Remove Smooth from this computer?"), smooth.win.MB_YESNO | smooth.win.MB_ICONQUESTION) != smooth.win.IDYES { return }
+    let to = installed()
+    let _ = smooth.shell.win.call(.Quit)
+    smooth.win.Base.pause(1500)
+    smooth.platform.taskbar.restore()
+    undo(claude_settings(), earlier()) catch { _ => () }
+    set_autostart(false) catch { e => fail windows(e) }
+    std.sys.Fs.remove(shortcut()) catch { _ => () }
+    let me = same(exe(), to)
+    if me { smooth.shell.update.clean() }
+    smooth.platform.util.reg_delete_tree(USER, REMOVE)
+    // A folder chosen by a variable may hold more than our files.
+    let data = smooth.platform.util.data_dir()
+    let ours = smooth.platform.util.env("SMOOTH_HOME") is .None && smooth.platform.util.is_dir(data)
+    if ours && ask(smooth.core.i18n.tr("Delete your settings, notes and lists too?"), smooth.win.MB_YESNO | smooth.win.MB_ICONQUESTION | smooth.win.MB_DEFBUTTON2) == smooth.win.IDYES {
+        std.sys.Fs.remove_tree(data) catch { _ => () }
+    }
+    let _ = ask(smooth.core.i18n.tr("Smooth has been removed."), smooth.win.MB_OK | smooth.win.MB_ICONINFORMATION)
+    if me {
+        // A running program cannot delete itself, so a command does it a moment later:
+        // this one file, and its folder if nothing else is in it.
+        let line = "cmd.exe /C ping -n 4 127.0.0.1 >nul & del /q \"$to\" & rmdir \"${home()}\""
+        let .Some(c) = smooth.shell.process.start(line, smooth.platform.util.env("TEMP"), smooth.shell.process.HIDDEN, .None, false) else { fail windows(smooth.win.last()) }
+        c.close()
+    } else {
+        std.sys.Fs.remove(to) catch { _ => () }
+        let _ = smooth.win.remove_directory_w(.Some(smooth.win.wide(home())))
+    }
+}
+
+pub fn failed(text: str) needs { smooth.win.Os } {
+    if smooth.platform.util.env("SMOOTH_TEST") is .Some(_) { return smooth.shell.process.complain("$text\n") }
+    let _ = ask(text, smooth.win.MB_OK | smooth.win.MB_ICONERROR)
+}
+
+// Claude Code tells its status line command how much of the limits is used. Being that command
+// is the documented way to know, and needs no access to the user's account.
+
+priv const FLAG: str = "--claude-statusline"
+
+priv fn claude_settings() -> str needs { smooth.win.Os } {
+    "${smooth.platform.util.forward(smooth.platform.util.env("CLAUDE_CONFIG_DIR") ?? folder("USERPROFILE", ".claude"))}/settings.json"
+}
+/// The status line the user had before, which keeps working.
+priv fn earlier() -> str needs { smooth.win.Os } { smooth.shell.place.file("claude-line.txt") }
+
+priv fn read_settings(p: str) -> std.json.Value needs { std.sys.Fs } fails { smooth.shell.place.Trouble } {
+    let b = std.sys.Fs.read(p) catch { e => {
+        if e.kind is .NotFound { return std.json.object().finish() }
+        fail files(e)
+    } }
+    let t = std.text.from_utf8_slice(b) catch { _ => fail trouble(UNREADABLE) }
+    let t = std.text.strip_prefix(t, "\u{feff}") ?? t
+    if t.trim().is_empty() { return std.json.object().finish() }
+    // Better not to touch a file we do not understand.
+    let v = std.json.Value.parse(t) catch { _ => fail trouble(UNREADABLE) }
+    if !v.is_object() { fail trouble(UNREADABLE) }
+    v
+}
+priv const UNREADABLE: str = "This file cannot be read"
+priv const MISSING: str = "Claude Code was not found on this computer"
+priv fn write_settings(p: str, v: std.json.Value) needs { std.sys.Fs } fails { smooth.shell.place.Trouble } {
+    smooth.core.store.write_atomic(p, "${std.json.encode_pretty(v)}\n") catch { e => fail files(e) }
+}
+/// The same object with something else under that key, or without the key.
+priv fn with(v: std.json.Value, key: str, value: Option<std.json.Value>) -> std.json.Value {
+    let o = std.json.object()
+    let done = false
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != key { o.push(keys[i], values[i].clone()) } else if value is .Some(x) {
+                o.push(key, x.clone())
+                done = true
+            }
+        }
+    }
+    if !done && value is .Some(x) { o.push(key, x.clone()) }
+    o.finish()
+}
+priv fn line_of(v: std.json.Value) -> Option<str> {
+    let .Some(l) = v.get_view("statusLine") else { return .None }
+    let .Some(c) = l.get_view("command") else { return .None }
+    c.as_str()
+}
+priv fn is_ours(v: std.json.Value) -> bool { if line_of(v) is .Some(c) { c.contains(FLAG) } else { false } }
+
+pub fn claude_ready() -> bool needs { smooth.win.Os, std.sys.Fs } {
+    let v = read_settings(claude_settings()) catch { _ => return false }
+    is_ours(v)
+}
+/// Called only when the user asks for it.
+pub fn claude_setup() needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fails { smooth.shell.place.Trouble } {
+    // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
+    let path = smooth.platform.util.forward(smooth.platform.util.short_path(exe()))
+    let command = if path.contains(" ") { "\"$path\" $FLAG" } else { "$path $FLAG" }
+    let p = claude_settings()
+    setup(p, earlier(), command) catch { e => {
+        if e.text == UNREADABLE { fail trouble("${smooth.core.i18n.tr(UNREADABLE)}: ${smooth.platform.util.backward(p)}") }
+        fail if e.text == MISSING { trouble(smooth.core.i18n.tr(MISSING)) } else { e }
+    } }
+}
+/// `p`: the settings of Claude Code; `before`: where the line the user has now is kept.
+pub fn setup(p: str, before: str, command: str) needs { smooth.win.Os, std.sys.Fs } fails { smooth.shell.place.Trouble } {
+    let v = read_settings(p)?
+    if !smooth.platform.util.is_dir(std.path.parent(p) ?? "") { fail trouble(MISSING) }
+    if line_of(v) is .Some(c) {
+        if !c.contains(FLAG) { smooth.core.store.write_atomic(before, c) catch { e => fail files(e) } }
+    } else {
+        std.sys.Fs.remove(before) catch { _ => () }
+    }
+    let copy = "$p.before-smooth"
+    if smooth.platform.util.is_file(p) && !smooth.platform.util.is_file(copy) { let _ = std.sys.Fs.copy_file(p, copy) catch { e => fail files(e) } }
+    let line = v.get("statusLine") ?? std.json.object().finish()
+    let line = with(with(line, "type", .Some(.Str { value: "command" })), "command", .Some(.Str { value: command.clone() }))
+    write_settings(p, with(v, "statusLine", .Some(line)))?
+}
+pub fn undo(p: str, before: str) needs { std.sys.Fs } fails { smooth.shell.place.Trouble } {
+    let v = read_settings(p)?
+    if !is_ours(v) { return }
+    let c = std.sys.Fs.read_text(before) catch { _ => return write_settings(p, with(v, "statusLine", .None))? }
+    let .Some(l) = v.get_view("statusLine") else { return }
+    write_settings(p, with(v, "statusLine", .Some(with(l, "command", .Some(.Str { value: c })))))?
+}
+
+/// Windows would look in its own folder first and find the `bash` of its Linux subsystem there.
+priv fn git_bash() -> Option<str> needs { smooth.win.Os } {
+    let windows = (smooth.platform.util.env("SystemRoot") ?? "C:\\Windows").lower()
+    if smooth.platform.util.env("CLAUDE_CODE_GIT_BASH_PATH") is .Some(told) { if smooth.platform.util.is_file(told) { return .Some(told) } }
+    for d in (smooth.platform.util.env("PATH") ?? "").split(";") {
+        let small = d.lower()
+        if small.is_empty() || small.starts_with(windows) || small.contains("windowsapps") { continue }
+        let p = "$d\\bash.exe"
+        if smooth.platform.util.is_file(p) { return .Some(p) }
+    }
+    .None
+}
+
+/// The status line itself: remember the limits, then print what the user's own line prints.
+pub fn claude_line() needs { smooth.win.Os, std.sys.Fs, std.sys.Clock } {
+    let json = smooth.shell.process.heard()
+    let plan = smooth.core.usage.claude(json, smooth.platform.util.now())
+    if plan is .Some(_) { smooth.core.store.write_atomic(smooth.shell.place.claude(), json) catch { _ => () } }
+    if smooth.core.store.read(earlier()) is .Some(line) {
+        let unix = smooth.platform.util.env("MSYSTEM") is .Some(_) || smooth.platform.util.env("SHELL") is .Some(_)
+        let bash: Option<str> = if unix { git_bash() } else { .None }
+        let command = if bash is .Some(b) { smooth.shell.process.line(b, ["-c", line]) } else { smooth.shell.process.line("powershell.exe", ["-NoProfile", "-Command", line]) }
+        if smooth.shell.process.start(command, .None, smooth.shell.process.HIDDEN, .Some(json.clone()), false) is .Some(p) {
+            let _ = p.wait(smooth.win.FOREVER)
+            return p.close()
+        }
+    }
+    smooth.shell.process.say("${own_line(json, plan, smooth.core.config.Config.load(smooth.shell.place.file("config.toml")).ai)}\n")
+}
+/// What is printed for somebody who had no line.
+pub fn own_line(json: str, plan: Option<smooth.core.usage.Plan>, ai: smooth.core.config.Ai) -> str {
+    let out = "Claude"
+    if smooth.core.json.parse(json) is .Some(v) {
+        if v.get_view("model") is .Some(m) {
+            let name = smooth.core.json.text(m, "display_name")
+            if !name.is_empty() { out = name }
+        }
+    }
+    let left = if ai.count == .Left { " left" } else { "" }
+    if plan is .Some(p) {
+        for w in p.windows {
+            let span = if w.length < 86400 { "5h" } else { "7d" }
+            out.push(" · $span ${std.text.fmt_f64_fixed((ai.shown(w.used / 100.0) * 100.0).to_f64(), 0)}%$left")
+        }
+    }
+    out
+}

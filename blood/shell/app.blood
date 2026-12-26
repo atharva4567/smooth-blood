@@ -1,0 +1,1220 @@
+/// The program: one thread that waits, hears what happened, changes the state and repaints
+/// what the change touched. Between events it sleeps.
+///
+/// `App` has a file for each of its sides: this one, `messages`, `acts`, `input` and `clips`.
+namespace smooth.shell.app
+
+/// What the program as a whole may use.
+pub bundle World = {
+    smooth.shell.overlay.Stage, std.sys.Fs, std.sys.Clock,
+    smooth.shell.win.Calls, smooth.shell.drop.Calls, smooth.shell.jobs.Calls, smooth.shell.update.Calls,
+    smooth.shell.take.Calls, smooth.shell.pick.Calls, smooth.shell.uia.Calls,
+    smooth.platform.util.Calls, smooth.platform.audio.Calls, smooth.platform.media.Calls, smooth.platform.net.Calls,
+    smooth.platform.power.Calls, smooth.platform.privacy.Calls, smooth.platform.notify.Calls, smooth.platform.keys.Calls,
+    smooth.platform.tray.Calls, smooth.platform.wins.Calls
+}
+
+/// Things that happen at a time.
+@derive(Copy, Eq)
+pub enum Tick {
+    Minute
+    Second
+    Stats
+    /// Something the pill shows has run out.
+    Pill
+    Windows
+    /// Is anything covering a screen?
+    Look
+    Cover
+    Tip
+    /// The pointer left a preview.
+    Unhover
+    /// Nothing has come of what was started.
+    Passing
+    /// Put what was chosen where the user was writing.
+    Paste
+    /// The picture of a screenshot reaches the pill.
+    Land
+    /// What is being dragged hangs straight again.
+    Level
+    Reveal
+    /// Is the window on the pointer still wanted there?
+    Haul
+    /// Icons of what is being started hop again.
+    Hop
+    Switcher
+    Files
+    Towns
+    Rescan
+    Weather
+    Calendars
+    Github
+    Limits
+    Agents
+    /// Is there a new version?
+    Update
+    /// What an update has left behind can go.
+    Clean
+    Save
+    Restyle
+    Display
+    Trim
+    /// The second click of a double click on a tray icon did not come.
+    TrayClick
+}
+priv struct Appointment {
+    tick: Tick
+    when: u64
+}
+
+/// Moments are nanoseconds of `smooth.win.now`.
+pub const MS: u64 = 1_000_000
+pub const SECOND: u64 = 1_000_000_000
+/// After this many failures the taskbar comes back while we keep trying.
+const GIVE_BACK: u32 = 3
+/// How long a login code is offered.
+const CODE: u64 = 45_000_000_000
+/// How often to look for a new version, in milliseconds.
+const LOOK: u64 = 21_600_000
+
+/// What must be written to disk.
+@derive(Copy)
+pub struct Unsaved {
+    pub config: bool = false
+    pub todos: bool = false
+    pub own: bool = false
+    pub stash: bool = false
+    pub screen: bool = false
+}
+
+/// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
+/// with us. Windows lets the new window have it only sometimes: not after the next key, and that is
+/// already the release of Enter; and not if a program hands the work to a copy that is running, as browsers do.
+priv struct Passing {
+    /// Who had the keyboard at the start, and who gets it back if nothing comes.
+    holder: u64
+    before: u64
+    /// The windows that were open then.
+    known: Vec<u64>
+}
+
+/// The threads that do the work.
+@derive(Copy)
+pub struct Services {
+    pub audio: smooth.platform.audio.Sender
+    pub media: smooth.platform.media.Sender
+    pub net: smooth.platform.net.Sender
+    pub light: smooth.platform.power.Sender
+    pub notes: smooth.win.Queue
+    pub stats: smooth.win.Queue
+    pub clips: smooth.win.Queue
+    pub loader: smooth.win.Queue
+    pub limits: smooth.win.Queue
+}
+
+/// How it was started.
+@derive(Copy)
+pub struct Run {
+    /// Beside the Windows taskbar: no keys taken, nothing hidden.
+    pub trial: bool = false
+    /// Never take the keyboard; for automatic checks.
+    pub hands_off: bool = false
+    /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
+    pub screens: u32 = 0
+}
+
+/// A place on a screen, given by its input window.
+@derive(Copy, Eq)
+pub struct Spotted {
+    pub win: u64
+    pub slot: smooth.shell.ui.Slot
+    pub place: Option<smooth.shell.ui.Place>
+}
+@derive(Copy, Eq)
+pub struct Focused {
+    pub win: u64
+    pub slot: smooth.shell.ui.Slot
+    pub place: smooth.shell.ui.Place
+}
+@derive(Copy, Eq)
+pub struct Pointed {
+    pub win: u64
+    pub x: f32
+    pub y: f32
+}
+/// An app being started, how many windows it had before, and how many hops are left.
+priv struct Starting {
+    id: str
+    had: u64
+    left: u32
+}
+
+pub struct App {
+    pub gfx: smooth.compose.Gfx
+    pub st: smooth.shell.state.State
+    pub motion: smooth.motion.Motion = smooth.motion.Motion {}
+    pub run: Run
+    host: u64
+    pub to: Services
+    pub screens: Vec<smooth.shell.overlay.Overlay> = Vec.new()
+    pub shown: smooth.shell.overlay.Shown = smooth.shell.overlay.Shown {}
+    pub dirty: u32 = 0xffffffff
+    timers: Vec<Appointment> = Vec.new()
+    unsaved: Unsaved = Unsaved {}
+    lister: smooth.platform.wins.Lister
+    player: smooth.platform.media.Player
+    album: smooth.platform.tray.Album
+    walls: Map<u64, smooth.compose.Bitmap> = Map.new()
+    /// Pictures that are no longer needed once everything was painted again.
+    old: Vec<smooth.compose.Bitmap> = Vec.new()
+    /// How full each limit was at the last look: account, limit, length.
+    used_up: Map<str, f32> = Map.new()
+    /// When T3 Code last wrote something.
+    agents_at: Option<(u64, i64)> = .None
+    /// What a screen reader was told is chosen in a list.
+    chosen: str = ""
+    /// Does it know where the focus is?
+    told: bool = true
+    // The pointer and the keyboard.
+    pub hover: Option<Spotted> = .None
+    /// Where it is, on which input window.
+    pub pointer: Option<Pointed> = .None
+    /// Where the last event had it, on the desktop.
+    pub last: (i32, i32)
+    /// Parts of a wheel step not used yet.
+    turned: i32 = 0
+    pub grab: Grab = .None
+    pub focus: Option<Focused> = .None
+    /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
+    pub soft: bool = false
+    /// Whose keyboard it was before a panel took it.
+    before: u64 = 0
+    passing: Option<Passing> = .None
+    // The world outside.
+    /// Screens covered by something that is full screen, and those where a window reaches the bar.
+    covered: Vec<u64> = Vec.new()
+    reached: Vec<u64> = Vec.new()
+    /// The screen where the pointer called the bar back.
+    revealed: Option<u64> = .None
+    pub game: bool = false
+    visible: bool = true
+    listening: bool = false
+    /// The app in front, and since when it has been counted, in seconds.
+    used: str = ""
+    used_at: i64
+    /// The last notification shown, and when.
+    said: str = ""
+    said_at: u64 = 0
+    /// How many times in a row the screens could not be set up.
+    failed: u32 = 0
+    tray_click: Option<(u64, u64)> = .None
+    starting: Vec<Starting> = Vec.new()
+    switch_all: Vec<u64> = Vec.new()
+    // What was copied; see `clips`.
+    pasting: Option<Pasting> = .None
+    flight: Option<smooth.shell.overlay.Flight> = .None
+    /// When the last screenshot was offered.
+    shot_at: Option<u64> = .None
+    /// The last version of a screenshot that is being drawn on.
+    sketch: Option<u64> = .None
+    /// What is being dragged into another program.
+    taking: Option<Taking> = .None
+    /// Bring what is selected into view after the next painting.
+    reveal: bool = false
+    apps_at: Option<u64> = .None
+    /// About updates, from one run to the next.
+    memory: smooth.core.release.Memory
+    over: bool = false
+}
+
+priv fn file(name: str) -> str needs { smooth.win.Os } { smooth.shell.place.file(name) }
+
+/// Is the interface to speak Polish?
+pub fn polish(cfg: smooth.core.config.Config, sys: smooth.platform.util.SystemLook) -> bool {
+    match cfg.general.language {
+        .Auto => sys.polish
+        .En => false
+        .Pl => true
+    }
+}
+pub fn settings() -> smooth.core.config.Config needs { smooth.win.Os, std.sys.Fs, std.sys.Clock } { smooth.core.config.Config.load(file("config.toml")) }
+
+pub fn App.new(run: Run, cfg: smooth.core.config.Config) -> App needs { World } fails { smooth.win.Hr } {
+    std.sys.Fs.make_dir_all(smooth.platform.util.data_dir()) catch { _ => () }
+    let look = smooth.platform.util.system_look()
+    smooth.shell.win.register()?
+    let host = smooth.shell.win.host()?
+    smooth.win.set_shared(smooth.shell.words.HOST, host)
+    smooth.win.main_queue().wakes(host, smooth.shell.win.WAKE)
+    let gfx = smooth.compose.Gfx.new()?
+    gfx.fonts.set_family(cfg.look.font)
+    let st = smooth.shell.state.State.new(cfg, look, smooth.platform.util.local_now())
+    st.user = smooth.platform.util.user_name()
+    st.todos = smooth.core.store.load(file("todos.json"))
+    st.own = smooth.core.store.load(file("events.json"))
+    st.stash = smooth.core.store.load(file("stash.json"))
+    st.screen = smooth.core.store.load(file("screen.json"))
+    st.battery = smooth.platform.power.battery()
+    st.claude_ready = smooth.shell.install.claude_ready()
+    st.autostart = smooth.shell.install.autostart()
+    let to = Services {
+        audio: smooth.platform.audio.start()
+        media: smooth.platform.media.start()
+        net: smooth.platform.net.start()
+        light: smooth.platform.power.brightness()
+        notes: smooth.platform.notify.start()
+        stats: smooth.shell.jobs.stats()
+        clips: smooth.shell.jobs.clips()
+        loader: smooth.shell.jobs.loader()
+        limits: smooth.shell.jobs.limits()
+    }
+    let a = App {
+        gfx, st, run, host, to, last: (0, 0)
+        lister: smooth.platform.wins.Lister.new()
+        player: smooth.platform.media.Player.new()
+        album: smooth.platform.tray.Album.new()
+        used_at: smooth.platform.util.now()
+        memory: smooth.core.store.load(smooth.shell.place.memory())
+    }
+    a.tidy()
+    a.look()
+    a.windows()
+    a.build()?
+    a.take_over()
+    // Everything else arrives while the bar is already there.
+    smooth.platform.wins.watch()
+    smooth.platform.privacy.watch()
+    a.refresh_apps()
+    a.wallpaper()
+    a.battery()
+    let now = smooth.win.now()
+    let first: Vec<Tick> = [.Minute, .Weather, .Calendars, .Github, .Limits, .Agents, .Look]
+    for t in first { a.at(t, now) }
+    a.arrived()
+    if !a.st.cfg.general.welcomed && !run.hands_off { a.open(.Welcome(0), .None, .None) }
+    a
+}
+
+// Time.
+
+/// Do this at `when`; an earlier appointment is kept.
+pub fn App.at(mut a: App, t: Tick, when: u64) {
+    for x in mut a.timers {
+        if x.tick == t {
+            if when < x.when { x.when = when }
+            return
+        }
+    }
+    a.timers.push(Appointment { tick: t, when })
+}
+pub fn App.after(mut a: App, t: Tick, ms: u64) needs { smooth.win.Mem } { a.at(t, smooth.win.now() + ms * MS) }
+/// Do this `ms` from now, however often it was asked for before.
+pub fn App.later(mut a: App, t: Tick, ms: u64) needs { smooth.win.Mem } {
+    a.cancel(t)
+    a.after(t, ms)
+}
+pub fn App.cancel(mut a: App, t: Tick) { a.timers.retain { x => x.tick != t } }
+pub fn App.waiting(a: App, t: Tick) -> bool { a.timers.any { x => x.tick == t } }
+
+/// Paint what changed, wait for something to happen, and deal with it. Says whether to go on.
+pub fn App.turn(mut a: App) -> bool needs { World } {
+    let mark = smooth.win.Pool.mark()
+    let next = a.settle()
+    smooth.win.Pool.drain(mark)
+    // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
+    // other way, however similar, leaves its changes lying around until something else happens.
+    let m = smooth.win.MSG {}
+    let now = smooth.win.now()
+    let wait: u64 = if next is .Some(t) { t.saturating_sub(now) } else { 60 * SECOND }
+    if wait != 0 {
+        let _ = smooth.win.set_timer(a.host, 1, std.num.min(wait / MS, 60_000).to_u32() + 1, 0)
+        if !smooth.win.get_message_w(mut m, 0, 0, 0) { a.over = true }
+        // Without this the key that wakes us up types nothing.
+        let _ = smooth.win.translate_message(m)
+        let _ = smooth.win.dispatch_message_w(m)
+    }
+    while smooth.win.peek_message_w(mut m, 0, 0, 0, smooth.win.PM_REMOVE) {
+        if m.message == smooth.win.WM_QUIT { a.over = true }
+        let _ = smooth.win.translate_message(m)
+        let _ = smooth.win.dispatch_message_w(m)
+    }
+    while smooth.shell.win.next() is .Some(e) {
+        a.event(e)
+        smooth.win.Pool.drain(mark)
+    }
+    while smooth.win.main_queue().next() is .Some((kind, text)) {
+        a.message(kind, text)
+        smooth.win.Pool.drain(mark)
+    }
+    let later = smooth.win.now()
+    let due: Vec<Tick> = []
+    for x in a.timers { if x.when <= later { due.push(x.tick) } }
+    for t in due {
+        a.cancel(t)
+        a.tick(t)
+        smooth.win.Pool.drain(mark)
+    }
+    !a.over
+}
+
+/// Repaint what changed and find out when something happens next.
+pub fn App.settle(mut a: App) -> Option<u64> needs { World } {
+    if a.dirty != 0 {
+        a.aside()
+        let dirty = a.dirty
+        a.dirty = 0
+        a.refresh(dirty)
+    }
+    let now = smooth.win.now()
+    let next: Option<u64> = .None
+    for s in mut a.screens { next = smooth.shell.surface.sooner(next, s.tick(now)) }
+    for x in a.timers { next = smooth.shell.surface.sooner(next, .Some(x.when)) }
+    next
+}
+
+pub fn App.refresh(mut a: App, dirty: u32) needs { World } {
+    let old = std.mem.replace(mut a.old, Vec.new())
+    let failed = false
+    for s in mut a.screens { s.refresh(a.st, a.motion, a.shown, dirty) catch { _ => { failed = true } } }
+    // The graphics device can be taken away at any time: a driver update, a crash, sleep.
+    if failed && a.gfx.recover() {
+        a.restyle()
+        for s in mut a.screens { s.refresh(a.st, a.motion, a.shown, smooth.shell.views.ALL) catch { _ => () } }
+    }
+    for b in old { b.drop() }
+    let wanted: Vec<str> = []
+    for s in mut a.screens { s.wanted(mut wanted) }
+    a.take_off()
+    if a.reveal {
+        a.reveal = false
+        if a.front() is .Some((n, slot)) {
+            let _ = a.on(n, slot, { st, cx, mut s => s.page.reveal(cx, st, s.what.clone()) catch { _ => () } })
+        }
+    }
+    if !wanted.is_empty() { a.thin_out() }
+    for k in wanted {
+        // Remember that it is on its way, or it would be asked for with every repaint.
+        if !a.st.icons.contains(k) {
+            a.st.icons.insert(k.clone(), .None)
+            a.to.loader.send(0, k)
+        }
+    }
+    a.check_focus()
+    a.demand()
+    a.publish()
+}
+
+/// Do something to a surface of one screen. Says whether there was one.
+pub fn App.on(mut a: App, n: u64, slot: smooth.shell.ui.Slot, f: (smooth.shell.state.State, smooth.shell.surface.Cx, mut smooth.shell.surface.Surface) -> ()) -> bool {
+    // The screens step out of the program for a moment, so that both can be handed on.
+    let screens = std.mem.replace(mut a.screens, Vec.new())
+    let there = screens[n].with(a.motion, slot, { cx, mut s => f(a.st, cx, mut s) })
+    a.screens = screens
+    there
+}
+
+priv fn measured(i: smooth.core.config.Island) -> bool { i is .Memory | .Cpu | .Disk | .Network }
+priv fn some_later(t: Option<u64>, now: u64, best: Option<u64>) -> Option<u64> {
+    if t is .Some(x) && x > now { smooth.shell.surface.sooner(best, t) } else { best }
+}
+
+/// Start and stop whatever costs something, depending on what is on show.
+pub fn App.demand(mut a: App) needs { World } {
+    let bar = a.visible && !a.game && (a.screens.any { s => s.side is .Here })
+    let panel = a.panel()
+    let widget: Option<smooth.core.config.Island> = if panel is .Some(w) && w is .Widget(i) { .Some(i) } else { .None }
+    let watched = if widget is .Some(i) { measured(i) } else { false }
+    let stats = watched || bar && (a.st.cfg.bar.order.any { i => measured(i) })
+    if stats && !a.waiting(.Stats) {
+        // Real numbers as soon as possible: the processor's load needs two looks.
+        a.after(.Stats, if a.st.cpu.len() < 2 { 250 } else if widget is .Some(_) { 1000 } else { 2000 })
+    } else if !stats { a.cancel(.Stats) }
+    // The second hand: a running timer, or a song that is being looked at.
+    let playing = if a.st.track is .Some(t) { t.playing } else { false }
+    let running: Option<u64> = if a.st.timer is .Some(t) && t.paused is .None { .Some(t.left()) } else { .None }
+    if running is .Some(left) {
+        let ms = left % SECOND / MS + 2
+        a.after(.Second, if ms > 990 || left == 0 { 1 } else { ms })
+    } else if a.shows(.Home) && playing { a.after(.Second, 1000) }
+    // When does what the pill shows run out?
+    let now = smooth.win.now()
+    let end = some_later(a.st.volume_until, now, .None)
+    if a.st.toast is .Some(t) { end = some_later(.Some(t.until), now, end) }
+    if a.st.code is .Some(c) { end = some_later(.Some(c.until), now, end) }
+    if a.st.shot is .Some(s) { end = some_later(.Some(s.until), now, end) }
+    if end is .Some(t) {
+        a.cancel(.Pill)
+        a.at(.Pill, t)
+    }
+    let dance = a.visible && !a.game && playing && !a.motion.reduced && (a.screens.any { s => s.has_wave() })
+    if dance != a.listening {
+        a.listening = dance
+        if dance { smooth.platform.audio.listen() } else {
+            smooth.platform.audio.stop_listening()
+            for s in a.screens { s.levels([0.0, 0.0, 0.0, 0.0, 0.0], 250 * MS) }
+        }
+    }
+}
+
+pub fn App.tick(mut a: App, t: Tick) needs { World } {
+    match t {
+        .Minute => {
+            a.st.now = smooth.platform.util.local_now()
+            a.dirty |= smooth.shell.views.CLOCK | smooth.shell.views.AGENDA
+            a.battery()
+            a.screen_time()
+            a.after(.Minute, (60 - a.st.now.rem_floor(60)).to_u64() * 1000 + 20)
+        }
+        .Second => {
+            let done = if a.st.timer is .Some(t) { t.paused is .None && t.left() == 0 } else { false }
+            if done { a.timer_done() }
+            a.dirty |= smooth.shell.views.TIMER | (if a.shows(.Home) { smooth.shell.views.MEDIA } else { 0 })
+        }
+        .Stats => {
+            let top: smooth.shell.jobs.Top = if a.shows(.Widget(.Memory)) { .Memory } else if a.shows(.Widget(.Cpu)) { .Processor } else { .None }
+            smooth.shell.jobs.measure(a.to.stats, top)
+        }
+        .Pill => {
+            let now = smooth.win.now()
+            if a.st.toast is .Some(t) && t.until <= now { a.st.toast = .None }
+            if a.st.code is .Some(c) && c.until <= now {
+                a.st.code = .None
+                if a.soft && a.shows(.Code) { a.close(false) }
+            }
+            a.shot_expires()
+            a.dirty |= smooth.shell.views.PILL | smooth.shell.views.NOTES
+        }
+        .Paste => a.go_on_pasting()
+        .Land => a.land()
+        .Level => a.level()
+        .Windows => {
+            a.windows()
+            a.look_around()
+        }
+        .Passing => {
+            if a.passing.clone() is .Some(p) {
+                a.passing = .None
+                if a.ours(p.holder) && smooth.platform.wins.foreground() == p.holder && a.shown.panel is .None && smooth.platform.wins.exists(p.before) { smooth.platform.wins.activate(p.before) }
+            }
+        }
+        .Haul => a.haul()
+        .Look => {
+            a.look_around()
+            a.after(.Look, 2000)
+        }
+        .Cover => smooth.platform.taskbar.cover()
+        .Tip => a.show_tip()
+        .Unhover => { if a.soft { a.close(false) } }
+        .Reveal => {
+            let called: Option<u64> = .None
+            for s in a.screens {
+                if called is .None && s.side != .Here && !a.covered.contains(s.m.id) && at_edge(a.depth(s)) { called = .Some(s.m.id) }
+            }
+            if called is .Some(_) {
+                a.revealed = called
+                a.look_around()
+            }
+        }
+        .Hop => a.hop()
+        .Switcher => a.open_switcher()
+        .Files => {
+            let q = a.st.draft(.Search).trim()
+            if a.st.cfg.search.files && q.char_count() >= 2 { smooth.shell.jobs.files(q) }
+        }
+        .Towns => {
+            let q = a.st.draft(.Town).trim()
+            if q.char_count() >= 2 { smooth.shell.jobs.towns(q) }
+        }
+        .Rescan => {
+            if a.shows(.Quick(.Wifi)) || a.shows(.Quick(.Bluetooth)) {
+                a.to.net.send(.Scan)
+                a.after(.Rescan, 10_000)
+            }
+        }
+        .Weather => {
+            if a.st.cfg.weather.town is .Some(t) {
+                smooth.shell.jobs.weather(t)
+                a.after(.Weather, 30 * 60_000)
+            }
+        }
+        .Calendars => {
+            if !a.st.cfg.feeds.calendars.is_empty() {
+                smooth.shell.jobs.calendars(a.st.cfg.feeds.calendars)
+                a.after(.Calendars, 30 * 60_000)
+            }
+        }
+        .Github => {
+            if !a.st.cfg.feeds.github.is_empty() {
+                smooth.shell.jobs.github(a.st.cfg.feeds.github)
+                a.after(.Github, 60 * 60_000)
+            }
+        }
+        .Limits => {
+            smooth.shell.jobs.read_limits(a.to.limits, a.st.cfg.ai)
+            a.after(.Limits, if a.st.cfg.bar.order.contains(.Ai) { 60_000 } else { 600_000 })
+        }
+        .Agents => {
+            if a.st.cfg.alerts.agents is .Off {
+                a.agents_at = .None
+                a.st.agents = .None
+                a.dirty |= smooth.shell.views.APPS | smooth.shell.views.PILL
+            } else {
+                let now: Option<(u64, i64)> = if smooth.platform.agents.root() is .Some(r) { smooth.platform.agents.stamp(r) } else { .None }
+                if now != a.agents_at {
+                    a.agents_at = now
+                    smooth.shell.jobs.agents()
+                }
+                a.after(.Agents, 2000)
+            }
+        }
+        .Update => {
+            if a.st.cfg.general.updates && !a.st.update.busy() {
+                smooth.shell.update.look()
+                a.after(.Update, LOOK)
+            }
+        }
+        .Clean => { if !a.st.update.busy() { smooth.shell.update.clean() } }
+        .Save => a.save()
+        .Restyle => a.restyle()
+        .Display => a.rebuild()
+        .Trim => {
+            if a.shown.panel is .None {
+                a.thin_out()
+                a.gfx.trim()
+                smooth.platform.util.give_back()
+            }
+        }
+        .TrayClick => { a.tray_click = .None }
+    }
+}
+
+// Pictures.
+
+/// Puts a picture where the views look for it; the one before it goes after the next painting.
+pub fn App.put_icon(mut a: App, key: str, b: Option<smooth.compose.Bitmap>) needs { smooth.win.Os } {
+    a.drop_icon(key)
+    if b is .Some(x) { a.st.icons.insert(key.clone(), .Some(x.keep())) } else { a.st.icons.insert(key.clone(), .None) }
+}
+pub fn App.drop_icon(mut a: App, key: str) {
+    let was = a.st.icons.remove(key) ?? .None
+    if was is .Some(b) { a.old.push(b) }
+}
+/// Keeps only the pictures with these keys.
+pub fn App.keep_icons(mut a: App, keep: (str) -> bool) {
+    let gone: Vec<str> = []
+    for k in a.st.icons.keys_view() { if !keep(k) { gone.push(k.clone()) } }
+    for k in gone { a.drop_icon(k) }
+}
+priv fn bitmap(p: smooth.platform.image.Pixels) -> smooth.compose.Bitmap needs { smooth.win.Os } { smooth.compose.Bitmap.new(p.w, p.h, p.bgra) }
+
+// The desktop around.
+
+/// Everything about how it looks: language, colours, motion.
+pub fn App.look(mut a: App) needs { smooth.win.Os } {
+    let sys = a.st.look
+    let look = a.st.cfg.look.clone()
+    smooth.win.set_shared(smooth.shell.words.POLISH, if polish(a.st.cfg, sys) { 1 } else { 0 })
+    let dark = match look.theme {
+        .Dark => true
+        .Light => false
+        .Auto => sys.dark
+    }
+    let accent = smooth.shapes.Color.parse(look.accent) ?? a.st.accent
+    let speed: smooth.motion.Speed = match look.speed {
+        .Relaxed => .Relaxed
+        .Normal => .Normal
+        .Snappy => .Snappy
+    }
+    let style: smooth.motion.Style = if look.style is .Calm { .Calm } else { .Springy }
+    a.motion = smooth.motion.Motion { style, speed, reduced: !sys.animations }
+    a.st.pal = smooth.shapes.Palette.new(dark, accent, look.tint)
+}
+/// Without transparency in Windows there is nothing to blur.
+pub fn App.solid(a: App) -> bool { !a.st.look.transparency || a.st.cfg.look.glass is .Solid }
+pub fn App.restyle(mut a: App) needs { World } {
+    let solid = a.solid()
+    let walls = a.st.cfg.look.glass is .Wallpaper
+    for s in mut a.screens {
+        let wall: Option<smooth.compose.Bitmap> = if walls { a.walls.lookup(s.m.id) } else { .None }
+        s.restyle(a.st, a.motion, solid, wall) catch { _ => () }
+    }
+    a.dirty = smooth.shell.views.ALL
+}
+pub fn App.wallpaper(a: App) needs { World } {
+    let v: Vec<smooth.shell.jobs.Screen> = []
+    if a.st.cfg.look.glass is .Wallpaper {
+        for s in a.screens { v.push(smooth.shell.jobs.Screen { id: s.m.id, x: s.m.x, y: s.m.y, w: s.m.w, h: s.m.h }) }
+    }
+    let (x, y) = if a.screens.is_empty() { (0i32, 0i32) } else { (a.screens[0].m.x + a.screens[0].m.w / 2, a.screens[0].m.y + a.screens[0].m.h / 2) }
+    smooth.shell.jobs.wallpaper(x, y, v)
+}
+
+pub fn App.monitors(a: App) -> Vec<smooth.platform.util.Monitor> needs { World } {
+    let all = smooth.platform.util.monitors()
+    let v: Vec<smooth.platform.util.Monitor> = []
+    for n in 0..all.len() {
+        let on = if a.run.screens != 0 { n < 32 && a.run.screens >> n.to_u32() & 1 == 1 } else { n == 0 || a.st.cfg.bar.all_screens }
+        if on { v.push(all[n].clone()) }
+    }
+    v
+}
+pub fn App.no_screens(mut a: App) needs { World } {
+    for s in mut a.screens { s.drop() }
+    a.screens.clear()
+}
+pub fn App.build(mut a: App) needs { World } fails { smooth.win.Hr } {
+    a.no_screens()
+    for m in a.monitors() { a.screens.push(smooth.shell.overlay.Overlay.new(a.gfx, a.st, m)?) }
+    for s in a.screens { smooth.shell.drop.accept(s.input) }
+    a.st.monitor = if a.screens.is_empty() { 0 } else { a.screens[0].m.id }
+    let px: u64 = if (a.screens.any { s => s.scale > 1.55 }) { 96 } else { 64 }
+    if smooth.win.shared(smooth.shell.words.ICON) != px {
+        smooth.win.set_shared(smooth.shell.words.ICON, px)
+        a.keep_icons({ k => k.starts_with("tray:") })
+    }
+    a.restyle()
+    a.reserve()
+}
+/// Screens came, went or changed size.
+pub fn App.rebuild(mut a: App) needs { World } {
+    let now = a.monitors()
+    let same = now.len() == a.screens.len()
+    if same { for n in 0..now.len() { if now[n] != a.screens[n].m { same = false } } }
+    if same {
+        if a.gfx.recover() { a.restyle() }
+        return
+    }
+    a.start_over()
+    a.to.light.send(.Refresh)
+}
+pub fn App.start_over(mut a: App) needs { World } {
+    a.shown = smooth.shell.overlay.Shown {}
+    a.hover = .None
+    a.pointer = .None
+    a.focus = .None
+    a.grab = .None
+    let _ = a.gfx.recover()
+    let ok = true
+    a.build() catch { _ => { ok = false } }
+    if ok {
+        if a.failed >= GIVE_BACK { a.take_over() }
+        a.failed = 0
+    } else {
+        a.after(.Display, 2000)
+        a.failed += 1
+        if a.failed == GIVE_BACK && !a.run.trial {
+            // Nothing to show, so nobody should have to do without the real one.
+            smooth.platform.keys.stop()
+            smooth.platform.tray.stop()
+            smooth.platform.taskbar.restore()
+        }
+    }
+    a.wallpaper()
+    a.look_around()
+}
+
+/// Hide the taskbar, take the keys: whatever the settings say.
+pub fn App.take_over(mut a: App) needs { World } {
+    let g = a.st.cfg.general.clone()
+    let on = !a.run.trial
+    // The list of Windows does the job when ours has nothing to show.
+    let clips = g.clips_key && a.st.cfg.feeds.clipboard
+    smooth.platform.keys.set(smooth.platform.keys.WIN, on && g.win_key)
+    smooth.platform.keys.set(smooth.platform.keys.ALT_TAB, on && g.alt_tab)
+    smooth.platform.keys.set(smooth.platform.keys.VOLUME, on && g.media_keys)
+    smooth.platform.keys.set(smooth.platform.keys.CLIPS, on && clips)
+    if on && !a.game && (g.win_key || g.alt_tab || g.media_keys || clips) { smooth.platform.keys.start() } else { smooth.platform.keys.stop() }
+    if on && g.replace_taskbar {
+        let hidden = true
+        smooth.platform.taskbar.hide() catch { _ => { hidden = false } }
+        if hidden { a.after(.Cover, 500) }
+        smooth.platform.tray.start()
+    } else if on {
+        smooth.platform.tray.stop()
+        smooth.platform.taskbar.restore()
+        a.st.tray.clear()
+    }
+    a.reserve()
+}
+/// Keep maximised windows off the bar, or keep an eye on whether they reach it.
+pub fn App.reserve(mut a: App) needs { World } {
+    let bar = a.st.cfg.bar.clone()
+    smooth.platform.wins.follow(bar.hide is .Covered)
+    let on = bar.reserve_space && bar.hide is .Never && a.st.cfg.general.replace_taskbar && !a.run.trial
+    for s in mut a.screens { s.reserve(a.st, on) }
+}
+
+pub fn App.refresh_apps(mut a: App) needs { World } {
+    let now = smooth.win.now()
+    let fresh = if a.apps_at is .Some(t) { now.saturating_sub(t) <= 600 * SECOND } else { false }
+    if !fresh {
+        a.apps_at = .Some(now)
+        smooth.shell.jobs.apps()
+    }
+}
+
+/// Read the list of windows and match them with apps.
+pub fn App.windows(mut a: App) needs { World } {
+    let list = a.lister.list()
+    let apps: Vec<smooth.core.tasks.Installed> = []
+    for x in a.st.apps { apps.push(smooth.core.tasks.Installed { id: x.id.clone(), exe: x.target.clone() }) }
+    let owner: Map<u64, str> = Map.new()
+    let pairs: Vec<smooth.core.tasks.Open> = []
+    for w in list {
+        // A pinned program that is not in the app list goes by its path.
+        let id = if smooth.core.tasks.match_app(w.aumid, w.exe, apps) is .Some(i) { apps[i].id.clone() } else if !w.exe.is_empty() { w.exe.clone() } else { w.aumid.clone() }
+        owner.insert(w.hwnd, id.clone())
+        pairs.push(smooth.core.tasks.Open { window: w.hwnd, id })
+    }
+    let pins = a.st.pins()
+    let hidden = a.st.cfg.bar.hidden_apps.clone()
+    let tasks = smooth.core.tasks.arrange(mut a.st.order, pins, pairs, hidden)
+    for p in pairs {
+        if p.id.contains(":\\") && !(apps.any { x => x.id == p.id }) && !a.st.names.contains(p.id) {
+            a.st.names.insert(p.id.clone(), smooth.platform.util.file_stem(p.id))
+            smooth.shell.jobs.describe(p.id)
+        }
+    }
+    if tasks != a.st.tasks || list != a.st.wins { a.dirty |= smooth.shell.views.APPS }
+    a.st.attention.retain { h => owner.contains(h) }
+    a.st.wins = list
+    a.st.owner = owner
+    a.st.tasks = tasks
+    a.activated()
+    if a.passing is .Some(p) {
+        if (a.st.wins.find { w => !w.minimized && !p.known.contains(w.hwnd) }) is .Some(w) { let _ = a.pass_to(w.hwnd) }
+    }
+}
+pub fn App.ours(a: App, h: u64) -> bool { a.screens.any { s => s.input == h } }
+
+/// Step aside on screens where something covers everything; let go of the keys during games.
+pub fn App.look_around(mut a: App) needs { World } {
+    let front = smooth.platform.wins.foreground()
+    let covered: Vec<u64> = []
+    let reached: Vec<u64> = []
+    for s in a.screens {
+        if a.st.cfg.bar.hide is .Covered {
+            let part = s.area(a.st)
+            if (a.st.wins.any { w => !w.minimized && smooth.platform.wins.reaches(w.hwnd, s.m.id, part) }) { reached.push(s.m.id) }
+        }
+        // What is in front on that screen decides, not only what has the keyboard.
+        let full = covers(front, s.m.id)
+        if !full && (a.st.wins.find { w => w.monitor == s.m.id && !w.minimized }) is .Some(top) { full = covers(top.hwnd, s.m.id) }
+        if full { covered.push(s.m.id) }
+    }
+    a.reached = reached
+    let game = false
+    if a.st.cfg.games.step_aside && !covered.is_empty() {
+        let exe = if (a.st.wins.find { w => w.hwnd == front }) is .Some(w) { w.exe.lower() } else { "" }
+        let known = exe.contains("\\steamapps\\common\\") || (a.st.cfg.games.exes.any { e => exe.ends_with(e.lower()) })
+        game = smooth.platform.wins.fullscreen(front) is .Some(_) && known || smooth.platform.wins.game_running()
+    }
+    if game != a.game {
+        a.game = game
+        if game {
+            a.close(false)
+            smooth.platform.keys.stop()
+        } else { a.take_over() }
+        for s in a.screens { s.vanish(game) }
+        a.dirty |= smooth.shell.views.CLOCK
+    }
+    if a.revealed is .Some(m) {
+        // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
+        let near = !covered.contains(m) && (a.screens.any { s => s.m.id == m && a.near(s) })
+        let busy = a.shown.panel is .Some(_) || a.shown.menu is .Some(_) || !(a.grab is .None)
+        if !near && !busy { a.revealed = .None } else { a.after(.Look, 400) }
+    }
+    a.covered = covered
+    a.aside()
+}
+priv fn covers(h: u64, monitor: u64) -> bool needs { smooth.win.Os } { smooth.platform.wins.fullscreen(h) == .Some(monitor) }
+
+/// Show as much of the bar on each screen as is wanted there.
+pub fn App.aside(mut a: App) needs { World } {
+    for n in 0..a.screens.len() {
+        let id = a.screens[n].m.id
+        let full = a.covered.contains(id)
+        a.screens[n].keep_off(a.st, full)
+        let away = full || a.st.cfg.bar.hide is .Always || a.reached.contains(id)
+        // It does not leave from under the pointer, except for something that is full screen.
+        if away && !full && a.screens[n].side is .Here && a.revealed is .None && a.near(a.screens[n]) {
+            a.revealed = .Some(id)
+            a.after(.Look, 400)
+        }
+        let panel: Option<bool> = if a.shown.panel is .Some(p) && p.monitor == id { .Some(smooth.shell.overlay.in_the_middle(p.what)) } else { .None }
+        let cargo = if a.shown.cargo is .Some(c) { a.screens[n].concerns(c) } else { false }
+        if a.taking is .Some(t) && a.screens[n].touches(t.size, t.at) { cargo = true }
+        let menu = if a.shown.menu is .Some(p) { p.monitor == id } else { false }
+        // The card of a screenshot is the pill still, and the rest of the bar stays away.
+        let shot = panel is .Some(_) && a.shows(.Shot)
+        // Nor does the pill, while it is pointed at.
+        let pointed = a.screens[n].side is .Pill && a.hover is .Some(h) && h.win == a.screens[n].input && h.slot == .Bar(.Pill)
+        let side = smooth.shell.overlay.Side.of(smooth.shell.overlay.Scene {
+            away
+            revealed: a.revealed == .Some(id)
+            used: panel == .Some(false) && !shot || panel is .None && menu
+            middle: panel == .Some(true) || cargo
+            news: pointed || shot || a.news(full)
+        })
+        if a.screens[n].side != side {
+            let from = a.along(a.screens[n])
+            a.screens[n].step_aside(a.st, a.motion, side, from)
+            a.dirty |= smooth.shell.views.CLOCK
+        }
+        if pointed { a.after(.Look, 400) }
+    }
+}
+/// Has the pill something to say that is worth coming out for? Over a video only the volume is.
+pub fn App.news(a: App, full: bool) -> bool needs { smooth.win.Mem } {
+    let now = smooth.win.now()
+    if (a.st.volume_until ?? 0) > now { return true }
+    if full { return false }
+    if a.st.shot is .Some(s) && s.until > now { return true }
+    if a.st.toast is .Some(t) && t.until > now { return true }
+    // A code is offered for longer than anyone wants the pill in the way.
+    if a.st.code is .Some(c) { c.until > now && (c.copied || c.until - now + a.st.cfg.alerts.seconds.to_u64() * SECOND > CODE) } else { false }
+}
+/// Where the pointer is on the desktop. Automatic checks only pretend to have one.
+pub fn App.pointer_at(a: App) -> (i32, i32) needs { smooth.win.Os } { if a.run.hands_off { a.last } else { smooth.platform.util.cursor() } }
+/// How far the pointer is from the edge the bar is at, if it is on that screen.
+pub fn App.depth(a: App, s: smooth.shell.overlay.Overlay) -> Option<i32> needs { smooth.win.Os } {
+    let (x, y) = a.pointer_at()
+    if smooth.platform.util.monitor_at(x, y) != s.m.id { return .None }
+    .Some(if a.st.cfg.bar.edge is .Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+}
+priv fn at_edge(depth: Option<i32>) -> bool { if depth is .Some(d) { d <= 3 } else { false } }
+/// Where along the bar the pointer is, if it is on that screen.
+pub fn App.along(a: App, s: smooth.shell.overlay.Overlay) -> Option<f32> needs { smooth.win.Os } {
+    let (x, y) = a.pointer_at()
+    if smooth.platform.util.monitor_at(x, y) != s.m.id { return .None }
+    .Some(s.point(x - s.m.x, 0).0)
+}
+pub fn App.near(a: App, s: smooth.shell.overlay.Overlay) -> bool needs { smooth.win.Os } { if a.depth(s) is .Some(d) { d.to_f32() < 80.0 * s.scale } else { false } }
+
+pub fn App.battery(mut a: App) needs { World } {
+    let b = smooth.platform.power.battery()
+    if b != a.st.battery {
+        a.st.battery = b
+        a.dirty |= smooth.shell.views.POWER
+    }
+}
+/// Give the time since the last look to the app that was in front, unless nobody was there.
+pub fn App.screen_time(mut a: App) needs { World } {
+    let now = smooth.platform.util.now()
+    let secs = now - a.used_at
+    a.used_at = now
+    if a.visible && secs >= 1 && secs <= 300 && smooth.platform.util.idle_seconds() < 180 && !a.used.is_empty() {
+        let day = a.st.today()
+        a.st.screen.add(day, a.used, secs)
+        a.unsaved.screen = true
+        a.after(.Save, 60_000)
+        a.dirty |= smooth.shell.views.SCREEN
+    }
+}
+
+// Panels.
+
+pub fn App.panel(a: App) -> Option<smooth.shell.state.What> { if a.shown.panel is .Some(p) { .Some(p.what.clone()) } else { .None } }
+/// Is exactly this open?
+pub fn App.shows(a: App, w: smooth.shell.state.What) -> bool { if a.shown.panel is .Some(p) { p.what == w } else { false } }
+/// The screen to open something on when nobody said which.
+pub fn App.here(a: App) -> u64 needs { smooth.win.Os } {
+    let (x, y) = smooth.platform.util.cursor()
+    let m = smooth.platform.util.monitor_at(x, y)
+    if (a.screens.any { s => s.m.id == m }) { m } else { a.st.monitor }
+}
+pub fn App.screen_of(a: App, monitor: u64) -> Option<u64> { a.screens.find_index { s => s.m.id == monitor } }
+
+/// Open a panel. `from`: what it belongs to; found out when not given.
+pub fn App.open(mut a: App, what: smooth.shell.state.What, monitor: Option<u64>, from: Option<smooth.shapes.Rect>) needs { World } {
+    a.close_menu()
+    a.cancel(.Unhover)
+    let mon = if monitor is .Some(m) { m } else if a.shown.panel is .Some(p) { p.monitor } else { a.here() }
+    let island: smooth.core.config.Island = match what {
+        .Widget(i) => i
+        .Weather | .Quick(_) => .Status
+        .Windows(_) => .Apps
+        _ => .Pill
+    }
+    let n = a.screen_of(mon)
+    let place = from
+    if place is .None && n is .Some(k) {
+        place = a.screens[k].island(island)
+        if place is .None { place = a.screens[k].island(.Pill) }
+    }
+    let fresh = !a.shows(what)
+    let was = a.soft
+    a.soft = false
+    a.shown.panel = .Some(smooth.shell.overlay.Panel { what: what.clone(), monitor: mon, from: place ?? smooth.shapes.Rect {} })
+    a.passing = .None
+    a.shown.tip = .None
+    a.st.monitor = mon
+    a.focus = .None
+    a.set_field(.None)
+    if fresh || was { a.prepare(what) }
+    a.dirty |= smooth.shell.views.VIEW
+    if !(what is .Switcher) && !a.run.hands_off && n is .Some(k) {
+        let h = a.screens[k].input
+        let front = smooth.platform.wins.foreground()
+        if front != h {
+            if !a.ours(front) { a.before = front }
+            smooth.shell.win.focus(h)
+        }
+    }
+}
+/// Open by pointing: no keyboard, and it leaves with the pointer.
+pub fn App.open_soft(mut a: App, what: smooth.shell.state.What, monitor: u64, from: smooth.shapes.Rect) {
+    a.shown.panel = .Some(smooth.shell.overlay.Panel { what: what.clone(), monitor, from })
+    a.shown.tip = .None
+    a.soft = true
+    a.dirty |= smooth.shell.views.VIEW
+}
+/// Have ready what a panel is going to show.
+pub fn App.prepare(mut a: App, w: smooth.shell.state.What) needs { World } {
+    a.to.audio.send(.Watch(w == .Quick(.Sound)))
+    match w {
+        .Start => {
+            a.st.set_draft(.Search, "")
+            a.st.results.clear()
+            a.st.selected = 0
+            a.set_field(.Some(.Search))
+            a.refresh_apps()
+            if a.st.cfg.search.recent { smooth.shell.jobs.recent() }
+        }
+        .Clips => a.open_clips()
+        .Home => {
+            a.st.day = a.st.today()
+            a.st.now = smooth.platform.util.local_now()
+        }
+        .Quick(q) => {
+            a.st.mode = smooth.platform.power.mode()
+            a.st.plans = smooth.platform.power.plans()
+            a.to.light.send(.Refresh)
+            match q {
+                .Wifi | .Bluetooth => {
+                    a.forget_password()
+                    a.after(.Rescan, 0)
+                }
+                .Main => a.to.net.send(.Refresh)
+                _ => ()
+            }
+        }
+        .Update => { if a.st.update.release is .None { a.look_for_update() } }
+        .Widget(i) => match i {
+            .Wallpaper => smooth.shell.jobs.wallpapers()
+            .Ai => a.after(.Limits, 0)
+            .ScreenTime => {
+                a.st.screen_day = 0
+                a.screen_time()
+            }
+            .Memory | .Cpu | .Disk | .Network => {
+                a.st.top.clear()
+                a.later(.Stats, 0)
+            }
+            _ => ()
+        }
+        .Settings(_) => {
+            let (name, font, github) = (a.st.cfg.general.name.clone(), a.st.cfg.look.font.clone(), a.st.cfg.feeds.github.clone())
+            a.st.set_draft(.Name, name)
+            a.st.set_draft(.Font, font)
+            a.st.set_draft(.Github, github)
+            a.st.autostart = smooth.shell.install.autostart()
+            a.st.claude_ready = smooth.shell.install.claude_ready()
+        }
+        _ => ()
+    }
+}
+/// Close what is open. `back`: return the keyboard to whoever had it.
+pub fn App.close(mut a: App, back: bool) needs { World } {
+    a.close_menu()
+    a.shown.tip = .None
+    let .Some(p) = a.shown.panel.clone() else { return }
+    a.shown.panel = .None
+    a.commit_field()
+    a.set_field(.None)
+    a.forget_password()
+    if p.what is .Welcome(_) && !a.st.cfg.general.welcomed { a.set({ mut c => { c.general.welcomed = true } }) }
+    a.to.audio.send(.Watch(false))
+    a.focus = .None
+    a.soft = false
+    a.dirty |= smooth.shell.views.VIEW
+    a.later(.Trim, 5000)
+    if back && a.before != 0 && a.ours(smooth.platform.wins.foreground()) && smooth.platform.wins.exists(a.before) { smooth.platform.wins.activate(a.before) }
+    a.before = 0
+}
+pub fn App.forget_password(mut a: App) {
+    a.st.wifi_ask = .None
+    a.st.no_draft(.WifiPassword)
+}
+pub fn App.close_menu(mut a: App) {
+    if a.shown.menu is .Some(_) {
+        a.shown.menu = .None
+        a.focus = .None
+        a.dirty |= smooth.shell.views.VIEW
+    }
+}
+pub fn App.open_menu(mut a: App, m: smooth.shell.state.Menu, monitor: u64, x: f32, y: f32) needs { World } {
+    a.shown.tip = .None
+    a.cancel(.Tip)
+    a.focus = .None
+    a.shown.menu = .Some(smooth.shell.overlay.Panel { what: .Menu(m.clone()), monitor, from: smooth.shapes.rect(x, y, 0.0, 0.0) })
+    a.dirty |= smooth.shell.views.VIEW
+    if !a.run.hands_off && a.screen_of(monitor) is .Some(k) {
+        let h = a.screens[k].input
+        let front = smooth.platform.wins.foreground()
+        if front != h {
+            a.before = front
+            smooth.shell.win.focus(h)
+        }
+    }
+}
+/// Whether this is already open, in any of its variants.
+pub fn App.is_open(a: App, w: smooth.shell.state.What, monitor: u64) -> bool {
+    let .Some(p) = a.shown.panel.clone() else { return false }
+    p.monitor == monitor && (p.what == w || p.what is .Quick(_) && w is .Quick(_))
+}
+
+// Settings and files.
+
+priv fn differ<T: std.Json>(a: T, b: T) -> bool { std.json.encode(a) != std.json.encode(b) }
+
+/// Change the settings and do whatever follows from the change.
+pub fn App.set(mut a: App, change: (mut smooth.core.config.Config) -> ()) needs { World } {
+    let was = a.st.cfg.clone()
+    change(mut a.st.cfg)
+    a.st.cfg.repair()
+    a.changed(was)
+}
+pub fn App.changed(mut a: App, was: smooth.core.config.Config) needs { World } {
+    let now = a.st.cfg.clone()
+    if !differ(was, now) { return }
+    a.unsaved.config = true
+    a.after(.Save, 400)
+    if differ(was.look, now.look) || was.general.language != now.general.language {
+        if was.look.font != now.look.font { a.gfx.fonts.set_family(now.look.font) }
+        a.look()
+        if was.look.glass != now.look.glass { a.wallpaper() }
+        a.after(.Restyle, 25)
+    }
+    if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        let open = a.shown.panel.clone()
+        a.start_over()
+        // Stay in the settings while trying things out.
+        if open is .Some(p) { a.open(p.what, .Some(p.monitor), .None) }
+    }
+    let clips = (was.general.clips_key && was.feeds.clipboard) != (now.general.clips_key && now.feeds.clipboard)
+    if clips || was.general.replace_taskbar != now.general.replace_taskbar || was.general.win_key != now.general.win_key || was.general.alt_tab != now.general.alt_tab
+        || was.general.media_keys != now.general.media_keys || was.bar.reserve_space != now.bar.reserve_space || was.bar.hide != now.bar.hide {
+        a.take_over()
+        a.look_around()
+    }
+    if differ(was.weather.town, now.weather.town) {
+        a.st.weather = .None
+        a.st.towns.clear()
+        a.later(.Weather, 0)
+    }
+    if was.feeds.calendars != now.feeds.calendars {
+        a.st.events.clear()
+        a.later(.Calendars, 0)
+    }
+    if was.alerts.agents != now.alerts.agents { a.after(.Agents, 0) }
+    if differ(was.ai, now.ai) { a.after(.Limits, 0) }
+    if now.general.updates && !was.general.updates { a.look_for_update() }
+    if was.feeds.github != now.feeds.github {
+        a.st.github.clear()
+        a.later(.Github, 0)
+    }
+    if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps { a.windows() }
+    if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins { smooth.shell.search.pins_changed(mut a.st) }
+    if differ(was.bar.icons, now.bar.icons) || was.bar.magnify != now.bar.magnify { a.after(.Restyle, 0) }
+    a.dirty = smooth.shell.views.ALL
+}
+
+pub fn App.save(mut a: App) needs { World } {
+    let u = a.unsaved
+    a.unsaved = Unsaved {}
+    let ok = true
+    if u.config { a.st.cfg.save(file("config.toml")) catch { _ => { ok = false } } }
+    if u.todos { smooth.core.store.save(file("todos.json"), a.st.todos) catch { _ => { ok = false } } }
+    if u.own { smooth.core.store.save(file("events.json"), a.st.own) catch { _ => { ok = false } } }
+    if u.stash { smooth.core.store.save(file("stash.json"), a.st.stash) catch { _ => { ok = false } } }
+    if u.screen { smooth.core.store.save(file("screen.json"), a.st.screen) catch { _ => { ok = false } } }
+    if !ok {
+        // The disk may be full or busy; what is not written yet is not forgotten.
+        a.unsaved = u
+        a.later(.Save, 30_000)
+    }
+}
+
+pub fn App.quit(mut a: App) { a.over = true }
+/// The last thing it does.
+pub fn App.leave(mut a: App) needs { World } {
+    a.screen_time()
+    a.save()
+    smooth.platform.audio.stop_listening()
+    smooth.platform.keys.stop()
+    smooth.platform.tray.stop()
+    a.no_screens()
+    if !a.run.trial { smooth.platform.taskbar.restore() }
+}
+
+/// Copy what is shown now for screen readers.
+pub fn App.publish(mut a: App) needs { World } {
+    for s in a.screens {
+        let nodes: Vec<smooth.shell.uia.Node> = []
+        let focus: u64 = 0
+        let slots: Vec<smooth.shell.ui.Slot> = [.Menu, .Sheet, .Pop]
+        for b in s.bar { if s.side.shows(b.island) { slots.push(.Bar(b.island)) } }
+        for slot in slots {
+            let _ = s.look(slot, { f => {
+                let group = smooth.shell.uia.group(slot)
+                nodes.push(smooth.shell.uia.Node { id: group, name: smooth.shell.views.title(a.st, f.what), r: smooth.shell.surface.px(f.rect, s.scale) })
+                for p in f.page.order() {
+                    let (spot, at) = (f.page.spot(p), f.page.place(p))
+                    if spot is .Some(x) && at is .Some(r) {
+                        let id = smooth.shell.uia.encode(slot, p)
+                        let node = smooth.shell.uia.Node {
+                            id
+                            parent: group
+                            name: if x.detail.is_empty() { x.label.clone() } else { "${x.label}, ${x.detail}" }
+                            role: .Some(x.role)
+                            r: smooth.shell.surface.px(r.offset(f.rect.x, f.rect.y), s.scale)
+                            value: x.value
+                            hidden: p is .Body(_) && !f.page.in_view(r)
+                        }
+                        if x.act is .Field(field) {
+                            node.secret = field is .WifiPassword
+                            node.text = .Some(if node.secret { "" } else { a.st.draft(field) })
+                            if a.st.field == .Some(field) { focus = id }
+                        }
+                        nodes.push(node)
+                    }
+                }
+            } })
+        }
+        if a.focus is .Some(f) && f.win == s.input { focus = smooth.shell.uia.encode(f.slot, f.place) }
+        smooth.shell.uia.publish(s.input, nodes, focus)
+    }
+    if !a.told {
+        a.told = true
+        if a.focus is .Some(f) && smooth.shell.uia.listening() { smooth.shell.uia.focused(f.win, smooth.shell.uia.encode(f.slot, f.place)) }
+    }
+    // The keyboard stays in the field while the arrows move through a list: say what is chosen.
+    let chosen = a.chosen_now()
+    if chosen != a.chosen {
+        a.announce(chosen)
+        a.chosen = chosen
+    }
+}
+pub fn App.chosen_now(a: App) -> str needs { World } {
+    let i = a.st.selected
+    if a.shows(.Start) && i < a.st.results.len() { return "${a.st.results[i].title}, ${a.st.results[i].kind}" }
+    if a.shows(.Clips) && i < a.st.clips.len() && a.st.stash.get(a.st.clips[i]) is .Some(c) { return smooth.shell.views.clips.title(c) }
+    if a.shows(.Switcher) && i < a.st.switch.len() && a.st.win(a.st.switch[i]) is .Some(w) { return w.title.clone() }
+    ""
+}
+/// Say something that has no place of its own, such as a notification.
+pub fn App.announce(a: App, text: str) needs { World } {
+    if text.is_empty() || !smooth.shell.uia.listening() { return }
+    if a.screen_of(a.st.monitor) is .Some(k) { smooth.shell.uia.announce(a.screens[k].input, text) }
+}

@@ -1,0 +1,14 @@
+/// The shell's part of the memory that threads and callbacks share: which word is what.
+/// 64 is the list of events in `smooth.shell.win`, 65 to 67 belong to `take` and `pick`, 80 to 95 to `uia`.
+namespace smooth.shell.words
+
+/// The interface speaks Polish.
+pub const POLISH: u64 = 68
+/// Number of the newest search for files.
+pub const QUERY: u64 = 69
+/// The hidden window that stands for the program.
+pub const HOST: u64 = 70
+/// Pixels of an app icon; depends on how fine the screens are.
+pub const ICON: u64 = 71
+
+pub fn polish() -> bool needs { smooth.win.Mem } { smooth.win.shared(POLISH) != 0 }

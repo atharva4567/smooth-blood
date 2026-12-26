@@ -1,0 +1,182 @@
+/// New versions: what GitHub says about the newest one, and what is remembered from one run to the next.
+namespace smooth.core.release
+
+/// Where releases come from.
+pub const REPO: str = "atharva4567/smooth-blood"
+/// The version that is running.
+pub const OWN: Version = Version { major: 0, minor: 4, patch: 0 }
+/// The file of a release that is the program.
+const FILE: str = "smooth.exe"
+/// Nothing this program has a reason to be bigger than.
+pub const LARGEST: u64 = 67_108_864
+
+@derive(Copy, Eq, Ord, Default)
+pub struct Version {
+    pub major: u32
+    pub minor: u32
+    pub patch: u32
+}
+impl std.Show for Version {
+    fn show(v: Version, mut out: str) { out.push("${v.major}.${v.minor}.${v.patch}") }
+}
+
+pub fn Version.new(major: u32, minor: u32, patch: u32) -> Version { Version { major, minor, patch } }
+
+priv fn part(s: str) -> Option<u32> {
+    if s.is_empty() || s.skip_bytes(0, std.text.is_ascii_digit) != s.len() { return .None }
+    let n = std.num.parse_u32(s) catch { _ => return .None }
+    .Some(n)
+}
+
+/// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+pub fn Version.parse(s: str) -> Option<Version> {
+    let t = s.trim()
+    let from = t.skip_bytes(0, { b => b == 'v' })
+    let p = t[from..].clone().split(".")
+    if p.len() != 3 { return .None }
+    match (part(p[0]), part(p[1]), part(p[2])) {
+        (.Some(major), .Some(minor), .Some(patch)) => .Some(Version { major, minor, patch }),
+        _ => .None,
+    }
+}
+
+@derive(Eq, Show)
+pub enum Note {
+    Head(str)
+    Item(str)
+    Text(str)
+}
+
+@derive(Eq, Show)
+pub struct Release {
+    pub version: Version
+    pub notes: Vec<Note>
+    /// Where the program can be fetched, and the same for somebody who has signed in.
+    pub url: str
+    pub api: str
+    pub size: u64
+    /// SHA-256 in small hexadecimal letters.
+    pub sum: str
+    pub page: str
+}
+
+/// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
+pub fn read(json: str) -> Option<Release> {
+    let .Some(v) = smooth.core.json.parse(json) else { return .None }
+    if smooth.core.json.is_true(v, "draft") || smooth.core.json.is_true(v, "prerelease") { return .None }
+    let .Some(version) = Version.parse(smooth.core.json.text(v, "tag_name")) else { return .None }
+    let .Some(assets) = v.get_view("assets") else { return .None }
+    for i in 0..smooth.core.json.count(v, "assets") {
+        let .Some(file) = assets.at_view(i) else { continue }
+        if smooth.core.json.text(file, "name") != FILE { continue }
+        let .Some(size) = smooth.core.json.whole(file, "size") else { return .None }
+        let sum = smooth.core.json.text(file, "digest").lower().strip_prefix("sha256:") catch { _ => return .None }
+        let url = smooth.core.json.text(file, "browser_download_url")
+        let api = smooth.core.json.text(file, "url")
+        let page = smooth.core.json.text(v, "html_url")
+        let ours = url.starts_with("https://github.com/$REPO/releases/download/")
+            && api.starts_with("https://api.github.com/repos/$REPO/releases/assets/")
+            && page.starts_with("https://github.com/$REPO/releases/")
+        let whole = sum.len() == 64 && sum.skip_bytes(0, std.text.is_ascii_hexdigit) == 64 && size >= 1 && size <= LARGEST.to_i64()
+        if !ours || !whole { return .None }
+        return .Some(Release { version, notes: notes(smooth.core.json.text(v, "body")), url, api, size: size.to_u64(), sum, page })
+    }
+    .None
+}
+
+/// The Markdown of a release as plain lines.
+priv fn notes(md: str) -> Vec<Note> {
+    let v: Vec<Note> = []
+    // Whether the next line still belongs to the last one.
+    let on = false
+    for raw in md.lines() {
+        let l = raw.trim()
+        if l.is_empty() || l.starts_with("<!--") {
+            on = false
+        } else if l.starts_with("#") {
+            let from = l.skip_bytes(0, { b => b == '#' })
+            v.push(.Head(plain(l[from..].clone())))
+            on = false
+        } else if l.starts_with("- ") || l.starts_with("* ") {
+            v.push(.Item(plain(l[2..].clone())))
+            on = true
+        } else {
+            let more = plain(l)
+            let last: Option<Note> = if on { v.try_pop() } else { .None }
+            match last {
+                .Some(.Item(t)) => v.push(.Item("$t $more")),
+                .Some(.Text(t)) => v.push(.Text("$t $more")),
+                .Some(.Head(t)) => {
+                    v.push(.Head(t.clone()))
+                    v.push(.Text(more))
+                },
+                .None => v.push(.Text(more)),
+            }
+            on = true
+        }
+    }
+    v.retain { n => match n { .Head(t) | .Item(t) | .Text(t) => !t.is_empty() } }
+    v.truncate(60)
+    v
+}
+
+/// Without the signs that make words bold, and with links reduced to their words.
+priv fn plain(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while true {
+        let a = s.find_from("[", at) catch { _ => break }
+        let b = s.find_from("](", a) catch { _ => break }
+        let c = s.find_from(")", b) catch { _ => break }
+        out.push(s[at..a])
+        out.push(s[a + 1..b])
+        at = c + 1
+    }
+    out.push(s[at..])
+    smooth.core.release.first(out.replace("**", "").replace("`", "").trim(), 400)
+}
+
+/// The first `n` letters.
+pub fn first(s: str, n: u64) -> str {
+    let out = ""
+    let seen: u64 = 0
+    for c in s.chars() {
+        if seen == n { break }
+        out.push_scalar(c)
+        seen += 1
+    }
+    out
+}
+
+/// Kept in `update.json`.
+@derive(Eq, Show, Default, std.Json)
+pub struct Memory {
+    /// The version that ran last.
+    pub ran: str = ""
+    /// The newest one the user was told about.
+    pub told: str = ""
+    /// One that did not start and was taken back.
+    pub failed: str = ""
+}
+@derive(Eq, Show)
+pub enum News {
+    Updated
+    Failed(str)
+}
+
+/// Called once at every start: is there something to say about the version now running?
+pub fn Memory.begin(mut m: Memory, own: Version) -> Option<News> {
+    let was = Version.parse(m.ran)
+    m.ran = "$own"
+    let failed = m.failed.clone()
+    m.failed = ""
+    if !failed.is_empty() { return .Some(.Failed(failed)) }
+    if was is .Some(w) && w < own { .Some(.Updated) } else { .None }
+}
+
+/// Whether this version is still news. It is only once.
+pub fn Memory.tell(mut m: Memory, v: Version) -> bool {
+    if Version.parse(m.told) is .Some(t) && t >= v { return false }
+    m.told = "$v"
+    true
+}

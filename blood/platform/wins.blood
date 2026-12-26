@@ -1,0 +1,380 @@
+/// Open windows: which there are, whose they are, and what can be done with them.
+namespace smooth.platform.wins
+
+// Words of `smooth.win.shared`.
+priv const FOLLOW: u64 = 40
+/// The hook for changes of place.
+priv const FOLLOWED: u64 = 41
+/// When the last one was told, in nanoseconds.
+priv const MOVED: u64 = 42
+
+/// What the main loop is told: a `Change` as JSON.
+pub const CHANGE: u32 = 301
+
+@derive(Eq, Show)
+pub struct Win {
+    pub hwnd: u64
+    pub title: str
+    /// The app's own id if it has one.
+    pub aumid: str
+    pub exe: str
+    pub pid: u32
+    pub minimized: bool
+    pub monitor: u64
+}
+
+priv struct Owner {
+    aumid: str
+    exe: str
+    pid: u32
+}
+
+/// Remembers who owns which window, so listing them is cheap.
+pub struct Lister { priv owners: Map<u64, Owner> }
+pub fn Lister.new() -> Lister { Lister { owners: Map.new() } }
+
+// These two are for callbacks as well, which have no pool.
+priv fn class(h: u64) -> str needs { std.Unsafe, smooth.win.Win } {
+    let b: Vec<u16> = std.Vec.filled(128, 0)
+    let _ = smooth.win.Win.get_class_name_w(h, mut b, 128)
+    smooth.win.text(b)
+}
+priv fn is_taskbar(class: str) -> bool { class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd" }
+
+priv fn cloaked(h: u64) -> bool needs { smooth.win.Os } {
+    let v = smooth.win.scratch(8)
+    smooth.win.dwm_get_window_attribute(h, smooth.win.DWMWA_CLOAKED.to_u32(), v, 4) catch { _ => () }
+    smooth.win.read<u32>(v) != 0
+}
+pub fn title(h: u64) -> str needs { smooth.win.Os } {
+    let b: Vec<u16> = std.Vec.filled(512, 0)
+    let _ = smooth.win.get_window_text_w(h, mut b, 512)
+    smooth.win.text(b)
+}
+
+/// Would the taskbar show it?
+priv fn on_taskbar(h: u64) -> bool needs { smooth.win.Os } {
+    if !smooth.win.is_window_visible(h) { return false }
+    let ex = smooth.win.get_window_long_w(h, smooth.win.GWL_EXSTYLE).to_u32()
+    let forced = ex & smooth.win.WS_EX_APPWINDOW != 0
+    if !forced && (ex & (smooth.win.WS_EX_TOOLWINDOW | smooth.win.WS_EX_NOACTIVATE) != 0 || smooth.win.get_window(h, smooth.win.GW_OWNER) != 0) { return false }
+    // Apps may ask the taskbar to leave a window out.
+    if smooth.win.get_prop_w(h, .Some(smooth.win.wide("ITaskList_Deleted"))) != 0 || cloaked(h) { return false }
+    let c = class(h)
+    !is_taskbar(c) && c != "Progman" && c != "WorkerW"
+}
+
+priv fn window_aumid(h: u64) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let store = smooth.win.IPropertyStore { p: smooth.win.sh_get_property_store_for_window(h, smooth.win.IID_IPropertyStore)? }
+    let v = store.get_value(smooth.win.PKEY_AppUserModel_ID)?
+    let s = smooth.win.prop_variant_to_string_alloc(v) catch { _ => 0 }
+    smooth.win.prop_variant_clear(mut v) catch { _ => () }
+    smooth.platform.util.take(s)
+}
+priv fn process_aumid(pid: u32) -> str needs { smooth.win.Os } {
+    let p = smooth.win.open_process(smooth.win.PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    if p == 0 { return "" }
+    let b = smooth.win.scratch(512)
+    let n: u32 = 256
+    let r = smooth.win.get_application_user_model_id(p, mut n, b)
+    let _ = smooth.win.close_handle(p)
+    if r == 0 { smooth.win.text_at(b) } else { "" }
+}
+priv fn owner_of(h: u64) -> Owner needs { smooth.win.Os } {
+    let who = pid(h)
+    // Store apps live inside a frame that belongs to someone else.
+    if class(h) == "ApplicationFrameWindow" {
+        let c = smooth.win.find_window_ex_w(h, 0, .Some(smooth.win.wide("Windows.UI.Core.CoreWindow")), .None)
+        if c != 0 { who = pid(c) }
+    }
+    let aumid = window_aumid(h) catch { _ => "" }
+    if aumid.is_empty() { aumid = process_aumid(who) }
+    Owner { aumid, exe: smooth.platform.util.process_path(who) ?? "", pid: who }
+}
+
+/// Front to back.
+pub fn Lister.list(mut l: Lister) -> Vec<Win> needs { smooth.win.Os, smooth.platform.util.Calls } {
+    let out: Vec<Win> = []
+    // Only who is still there is remembered.
+    let live: Map<u64, Owner> = Map.new()
+    for h in smooth.platform.util.top_windows() {
+        if !on_taskbar(h) { continue }
+        let t = title(h)
+        if t.is_empty() { continue }
+        let o = l.owners.remove(h) ?? owner_of(h)
+        let monitor = smooth.win.monitor_from_window(h, smooth.win.MONITOR_DEFAULTTONEAREST)
+        out.push(Win { hwnd: h, title: t, aumid: o.aumid.clone(), exe: o.exe.clone(), pid: o.pid, minimized: smooth.win.is_iconic(h), monitor })
+        live.insert(h, o)
+    }
+    l.owners = live
+    out
+}
+
+pub fn foreground() -> u64 needs { smooth.win.Os } { smooth.win.get_foreground_window() }
+/// The window itself, or the main one if it is a dialog of it.
+pub fn root_owner(h: u64) -> u64 needs { smooth.win.Os } { smooth.win.get_ancestor(h, smooth.win.GA_ROOTOWNER) }
+pub fn pid(h: u64) -> u32 needs { smooth.win.Os } {
+    let p = smooth.win.scratch(8)
+    let _ = smooth.win.get_window_thread_process_id(h, p)
+    smooth.win.read<u32>(p)
+}
+pub fn exists(h: u64) -> bool needs { smooth.win.Os } { smooth.win.is_window(h) }
+pub fn activate(h: u64) needs { smooth.win.Os } {
+    if smooth.win.is_iconic(h) { let _ = smooth.win.show_window_async(h, smooth.win.SW_RESTORE) }
+    front(h)
+}
+/// Give it the keyboard, whatever state it is in.
+pub fn front(h: u64) needs { smooth.win.Os } {
+    smooth.platform.util.earn_foreground()
+    // Bring its open dialog, if there is one.
+    let _ = smooth.win.set_foreground_window(smooth.win.get_last_active_popup(h))
+}
+
+/// Let whoever wants to come to the front, as far as this is ours to give.
+pub fn let_forward() needs { smooth.win.Os } { let _ = smooth.win.allow_set_foreground_window(smooth.win.ASFW_ANY) }
+
+/// Where a window ends up when it is dropped somewhere.
+@derive(Copy, Eq, Show)
+pub struct Landing {
+    pub monitor: u64
+    /// What will be seen of it, on the desktop.
+    pub seen: smooth.shapes.Rect
+    /// Its real place, which includes the invisible edges that are there to be grabbed.
+    priv place: smooth.shapes.Rect
+    priv maximized: bool
+}
+priv fn from(r: smooth.win.RECT) -> smooth.shapes.Rect {
+    let (l, t) = (r.left.to_f32(), r.top.to_f32())
+    smooth.shapes.rect(l, t, r.right.to_f32() - l, r.bottom.to_f32() - t)
+}
+pub fn monitor_info(m: u64) -> Option<smooth.win.MONITORINFO> needs { smooth.win.Os } {
+    let i = smooth.win.MONITORINFO { cb_size: smooth.win.SIZEOF_MONITORINFO }
+    if smooth.win.get_monitor_info_w(m, mut i) { .Some(i) } else { .None }
+}
+priv fn dpi(m: u64) -> f32 needs { smooth.win.Os } {
+    let x: u32 = 96
+    let y: u32 = 96
+    smooth.win.get_dpi_for_monitor(m, smooth.win.MDT_EFFECTIVE_DPI, mut x, mut y) catch { _ => () }
+    std.num.max(x, 1).to_f32()
+}
+/// What is seen of a window, without the invisible edges that are there to be grabbed.
+priv fn frame(h: u64) -> Option<smooth.win.RECT> needs { smooth.win.Os } {
+    let at = smooth.win.scratch(16)
+    smooth.win.dwm_get_window_attribute(h, smooth.win.DWMWA_EXTENDED_FRAME_BOUNDS.to_u32(), at, 16) catch { _ => return .None }
+    .Some(smooth.win.read<smooth.win.RECT>(at))
+}
+/// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
+/// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
+/// Others keep their size.
+pub fn landing(h: u64, x: i32, y: i32) -> Option<Landing> needs { smooth.win.Os } {
+    let p = smooth.win.WINDOWPLACEMENT { length: smooth.win.SIZEOF_WINDOWPLACEMENT }
+    if !smooth.win.get_window_placement(h, mut p) { return .None }
+    let was = smooth.win.monitor_from_window(h, smooth.win.MONITOR_DEFAULTTONEAREST)
+    let to = smooth.platform.util.monitor_at(x, y)
+    let .Some(old) = monitor_info(was) else { return .None }
+    let .Some(new) = monitor_info(to) else { return .None }
+    let hidden = smooth.win.is_iconic(h)
+    let maximized = smooth.win.is_zoomed(h) || (hidden && p.flags & smooth.win.WPF_RESTORETOMAXIMIZED != 0)
+    if maximized && !hidden && was == to { return .None }
+    let place = from(p.rc_normal_position)
+    let seen = place
+    if !hidden && !maximized {
+        let r = smooth.win.RECT {}
+        if !smooth.win.get_window_rect(h, mut r) { return .None }
+        place = from(r)
+        if place == from(old.rc_monitor) {
+            let all = from(new.rc_monitor)
+            return if was == to { .None } else { .Some(Landing { monitor: to, seen: all, place: all, maximized }) }
+        }
+        seen = if frame(h) is .Some(q) { from(q) } else { place }
+    }
+    let work = from(new.rc_work)
+    let (seen, place) = drop_at(place, seen, dpi(to) / dpi(was), (x.to_f32(), y.to_f32()), work)
+    .Some(Landing { monitor: to, seen: if maximized { work } else { seen }, place, maximized })
+}
+/// The same window around another point, `k` times as large: what is seen of it, and its real place.
+pub fn drop_at(place: smooth.shapes.Rect, seen: smooth.shapes.Rect, k: f32, at: (f32, f32), work: smooth.shapes.Rect) -> (smooth.shapes.Rect, smooth.shapes.Rect) {
+    let l = (seen.x - place.x).max(0.0)
+    let t = (seen.y - place.y).max(0.0)
+    let r = (place.right() - seen.right()).max(0.0)
+    let b = (place.bottom() - seen.bottom()).max(0.0)
+    let s = smooth.core.layout.land(((place.w - l - r) * k, (place.h - t - b) * k), at, work)
+    (s, smooth.shapes.rect(s.x - l * k, s.y - t * k, s.w + (l + r) * k, s.h + (t + b) * k))
+}
+/// Move it there. `false` when Windows does not allow it, because the program
+/// runs as administrator. A program that hangs moves when it is back.
+pub fn move_to(h: u64, l: Landing) -> bool needs { smooth.win.Os } {
+    let r = l.place
+    if smooth.win.is_iconic(h) || smooth.win.is_zoomed(h) {
+        let p = smooth.win.WINDOWPLACEMENT {
+            length: smooth.win.SIZEOF_WINDOWPLACEMENT
+            flags: smooth.win.WPF_ASYNCWINDOWPLACEMENT
+            show_cmd: smooth.win.SW_SHOWNOACTIVATE.to_u32()
+            rc_normal_position: smooth.win.RECT { left: r.x.to_i32(), top: r.y.to_i32(), right: r.right().to_i32(), bottom: r.bottom().to_i32() }
+        }
+        if !smooth.win.set_window_placement(h, p) { return false }
+    }
+    let how = smooth.win.SWP_NOZORDER | smooth.win.SWP_NOACTIVATE | smooth.win.SWP_ASYNCWINDOWPOS
+    // On a screen with another scale it changes its size by itself, so it is told twice.
+    for _ in 0..2 {
+        if !smooth.win.set_window_pos(h, 0, r.x.to_i32(), r.y.to_i32(), r.w.to_i32(), r.h.to_i32(), how) { return false }
+    }
+    if l.maximized { let _ = smooth.win.show_window_async(h, smooth.win.SW_MAXIMIZE) }
+    true
+}
+pub fn minimize(h: u64) needs { smooth.win.Os } { let _ = smooth.win.show_window_async(h, smooth.win.SW_MINIMIZE) }
+pub fn close(h: u64) needs { smooth.win.Os } { let _ = smooth.win.post_message_w(h, smooth.win.WM_SYSCOMMAND, smooth.win.SC_CLOSE.to_u64(), 0) }
+pub fn hung(h: u64) -> bool needs { smooth.win.Os } { smooth.win.is_hung_app_window(h) }
+/// The process that draws the desktop.
+pub fn is_shell(process: u32) -> bool needs { smooth.win.Os } { process == 0 || process == pid(smooth.win.get_shell_window()) }
+/// End a program, but never the desktop.
+pub fn end_task(process: u32) -> bool needs { smooth.win.Os } { !is_shell(process) && end(process) }
+pub fn end(process: u32) -> bool needs { smooth.win.Os } {
+    let p = smooth.win.open_process(smooth.win.PROCESS_TERMINATE, 0, process)
+    if p == 0 { return false }
+    let r = smooth.win.terminate_process(p, 1)
+    let _ = smooth.win.close_handle(p)
+    r
+}
+/// Whether it runs as administrator. One we may not even ask counts as that.
+pub fn elevated(process: u32) -> bool needs { smooth.win.Os } {
+    let p = smooth.win.open_process(smooth.win.PROCESS_QUERY_LIMITED_INFORMATION, 0, process)
+    if p == 0 { return true }
+    let t: u64 = 0
+    let e = smooth.win.scratch(8)
+    let n: u32 = 0
+    let ok = smooth.win.open_process_token(p, smooth.win.TOKEN_QUERY, mut t) && smooth.win.get_token_information(t, smooth.win.TokenElevation, e, 4, mut n)
+    if t != 0 { let _ = smooth.win.close_handle(t) }
+    let _ = smooth.win.close_handle(p)
+    !ok || smooth.win.read<u32>(e) != 0
+}
+
+/// The monitor a window covers completely, taskbar area included.
+pub fn fullscreen(h: u64) -> Option<u64> needs { smooth.win.Os } {
+    if h == 0 || !smooth.win.is_window_visible(h) || cloaked(h) { return .None }
+    let c = class(h)
+    for not in ["Progman", "WorkerW", "Shell_TrayWnd", "XamlExplorerHostIslandWindow", "ForegroundStaging", "MultitaskingViewFrame"] {
+        if c == not { return .None }
+    }
+    if pid(h) == smooth.win.get_current_process_id() { return .None }
+    let r = smooth.win.RECT {}
+    if !smooth.win.get_window_rect(h, mut r) { return .None }
+    let m = smooth.win.monitor_from_window(h, smooth.win.MONITOR_DEFAULTTONULL)
+    let .Some(i) = monitor_info(m) else { return .None }
+    // A maximised window with a caption is not full screen even when it overlaps the edges.
+    let style = smooth.win.get_window_long_w(h, smooth.win.GWL_STYLE).to_u32()
+    let both = smooth.win.WS_CAPTION | smooth.win.WS_MAXIMIZE
+    if style & both == both { return .None }
+    let q = i.rc_monitor
+    if r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom { .Some(m) } else { .None }
+}
+/// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
+pub fn reaches(h: u64, monitor: u64, part: (i32, i32, i32, i32)) -> bool needs { smooth.win.Os } {
+    // A maximised window hangs a little over the edges, into the next monitor.
+    if smooth.win.is_zoomed(h) && smooth.win.monitor_from_window(h, smooth.win.MONITOR_DEFAULTTONEAREST) != monitor { return false }
+    let q = smooth.win.RECT {}
+    if frame(h) is .Some(f) { q = f } else if !smooth.win.get_window_rect(h, mut q) { return false }
+    let (l, t, r, b) = part
+    q.left < r && q.right > l && q.top < b && q.bottom > t
+}
+/// Windows itself says a full-screen game is running.
+pub fn game_running() -> bool needs { smooth.win.Os } {
+    let s = smooth.win.sh_query_user_notification_state() catch { _ => return false }
+    s == smooth.win.QUNS_RUNNING_D3D_FULL_SCREEN
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Change {
+    /// Something appeared, disappeared, moved between desktops or was minimised.
+    List
+    /// The window in front moved or changed size; only with `follow`.
+    Moved
+    /// A taskbar window of Explorer was shown.
+    Taskbar
+}
+
+/// Report `Change.Moved` as well, from the next change of the window in front on.
+pub fn follow(on: bool) needs { smooth.win.Mem } { smooth.win.set_shared(FOLLOW, if on { 1 } else { 0 }) }
+/// While a window is dragged it moves with every step of the mouse; this often is enough.
+priv const MOVES: u64 = 50_000_000
+
+pub extern service Calls {
+    @c_symbol("smooth_win_event") fn event_p() -> std.ffi.CFn<fn(u64, u32, u64, i32, i32, u32, u32) -> ()>;
+    @c_symbol("smooth_wins") fn wins_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+/// What a callback of this module takes.
+priv bundle Few = { smooth.win.Mem, smooth.win.Win, Calls }
+
+priv fn listen(from: u32, to: u32, thread: u32) -> u64 needs { Few } {
+    smooth.win.Win.set_win_event_hook(from, to, 0, Calls.event_p().raw(), 0, thread, smooth.win.WINEVENT_OUTOFCONTEXT | smooth.win.WINEVENT_SKIPOWNPROCESS)
+}
+/// Places are reported for everything that moves, the pointer included, so listen to one thread only.
+priv fn follow_window(h: u64) needs { Few } {
+    let old = smooth.win.shared(FOLLOWED)
+    if old != 0 { let _ = smooth.win.Win.unhook_win_event(old) }
+    smooth.win.set_shared(FOLLOWED, 0)
+    if smooth.win.shared(FOLLOW) == 0 { return }
+    let thread = smooth.win.Win.get_window_thread_process_id(h, 0)
+    let e = smooth.win.EVENT_OBJECT_LOCATIONCHANGE
+    if thread != 0 { smooth.win.set_shared(FOLLOWED, listen(e, e, thread)) }
+}
+/// What an event means for the shell, if anything.
+pub fn meaning(ev: u32, h: u64) -> Option<Change> needs { smooth.win.Mem, smooth.win.Win } {
+    match ev {
+        smooth.win.EVENT_SYSTEM_MOVESIZEEND => if smooth.win.shared(FOLLOW) == 0 { .None } else { .Some(.Moved) },
+        smooth.win.EVENT_OBJECT_LOCATIONCHANGE => {
+            let now = smooth.win.now()
+            let last = smooth.win.shared(MOVED)
+            if last != 0 && now < last + MOVES || smooth.win.Win.get_ancestor(h, smooth.win.GA_ROOT) != h { return .None }
+            smooth.win.set_shared(MOVED, now)
+            .Some(.Moved)
+        }
+        smooth.win.EVENT_OBJECT_SHOW => if is_taskbar(class(h)) { .Some(.Taskbar) } else { .None },
+        _ => .Some(.List),
+    }
+}
+@c_fn("smooth_win_event")
+pub fn on_event(_hook: u64, ev: u32, h: u64, obj: i32, child: i32, _thread: u32, _time: u32) {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base, Calls } {
+        if obj != smooth.win.OBJID_WINDOW || child != 0 || h == 0 { return }
+        if ev == smooth.win.EVENT_SYSTEM_FOREGROUND { return follow_window(h) }
+        if meaning(ev, h) is .Some(c) { smooth.win.tell(CHANGE, std.json.encode(c)) }
+    } }
+}
+@c_fn("smooth_wins")
+pub fn on_wins(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base, Calls } {
+        let _ = listen(smooth.win.EVENT_OBJECT_CLOAKED, smooth.win.EVENT_OBJECT_UNCLOAKED, 0)
+        let _ = listen(smooth.win.EVENT_SYSTEM_MINIMIZESTART, smooth.win.EVENT_SYSTEM_MINIMIZEEND, 0)
+        let _ = listen(smooth.win.EVENT_SYSTEM_MOVESIZEEND, smooth.win.EVENT_SYSTEM_MOVESIZEEND, 0)
+        let _ = listen(smooth.win.EVENT_SYSTEM_FOREGROUND, smooth.win.EVENT_SYSTEM_FOREGROUND, 0)
+        let _ = listen(smooth.win.EVENT_OBJECT_SHOW, smooth.win.EVENT_OBJECT_SHOW, 0)
+        follow_window(smooth.win.Win.get_foreground_window())
+        let m = smooth.win.MSG {}
+        while smooth.win.Win.get_message_w(mut m, 0, 0, 0) != 0 { let _ = smooth.win.Win.dispatch_message_w(m) }
+    } }
+    0
+}
+/// Watch for what the shell hook does not report, and tell the main loop `CHANGE`. Runs on its own
+/// thread; costs nothing while nothing happens.
+pub fn watch() needs { smooth.win.Os, Calls } { smooth.win.spawn(Calls.wins_p().raw(), 0) }
+
+/// A readable name for a program without one: its file description, else the file name.
+pub fn describe(exe: str) -> str needs { smooth.win.Os } { description(exe) ?? smooth.platform.util.file_stem(exe) }
+priv fn description(exe: str) -> Option<str> needs { smooth.win.Os } {
+    let path = smooth.win.wide(exe)
+    let n = smooth.win.get_file_version_info_size_w(.Some(path), 0)
+    if n == 0 { return .None }
+    let b = smooth.win.scratch(n.to_u64())
+    if !smooth.win.get_file_version_info_w(.Some(path), 0, n, b) { return .None }
+    let at: u64 = 0
+    let len: u32 = 0
+    if !smooth.win.ver_query_value_w(b, .Some(smooth.win.wide(r"\VarFileInfo\Translation")), mut at, mut len) || len < 4 { return .None }
+    let lang = smooth.win.bytes_at(at, 4)
+    let key = std.enc.hex_str([lang[1], lang[0], lang[3], lang[2]])
+    if !smooth.win.ver_query_value_w(b, .Some(smooth.win.wide("\\StringFileInfo\\$key\\FileDescription")), mut at, mut len) || len < 2 { return .None }
+    let units: Vec<u16> = std.Vec.filled(len.to_u64(), 0)
+    smooth.win.Base.copy_out16(mut units, at, len.to_u64() * 2)
+    let s = smooth.win.text(units).trim()
+    if s.is_empty() { .None } else { .Some(s) }
+}

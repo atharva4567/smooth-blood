@@ -1,0 +1,188 @@
+/// How an app is taken off the computer. Windows keeps a list of uninstallers and a list of apps, and
+/// nothing that ties them together. A wrong guess removes the wrong program, so in doubt there is none.
+namespace smooth.core.removal
+
+/// One line of the list behind "Installed apps".
+@derive(Eq, Show, Default, std.Json)
+pub struct Entry {
+    /// Its place in the registry, to see later whether it is still there.
+    pub key: str = ""
+    pub name: str = ""
+    /// The folder it was installed to, if it says so.
+    pub place: str = ""
+    pub icon: str = ""
+    pub command: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Remove {
+    /// A part of Windows, or not a program at all.
+    No
+    /// The full name of a package.
+    Package(str)
+    /// The number Steam knows a game by.
+    Steam(str)
+    /// Its own uninstaller.
+    Entry(Entry)
+    /// It has none that is known for sure. The list of Windows has to do.
+    List
+}
+
+priv fn trim_end_of(s: str, b: u8) -> str {
+    let to = s.rskip_bytes(s.len(), { x => x == b })
+    let out = s[0..to].clone()
+    out
+}
+priv fn path(s: str) -> str {
+    let bare = s.trim().trim_matches("\"").replace("/", "\\")
+    trim_end_of(bare, '\\').lower()
+}
+/// `C:\Apps\Mail\mail.exe,0` → the path without the number of the icon.
+priv fn icon(s: str) -> str {
+    let p = s.rsplit_once(",") catch { _ => return path(s) }
+    let _n = std.num.parse_i32(p.after.trim()) catch { _ => return path(s) }
+    path(p.before)
+}
+priv fn inside(file: str, folder: str) -> bool {
+    file.starts_with(folder) && file.len() > folder.len() && file.byte(folder.len()) == '\\'
+}
+/// A folder many programs share says nothing about one of them.
+priv fn shared(folder: str) -> bool {
+    let all: Vec<str> = ["program files", "program files (x86)", "programs", "programdata", "common files", "windows", "users", "appdata", "local", "roaming", "games", "package cache"]
+    let v = folder.split("\\")
+    v.len() < 2 || (v.len() == 3 && v[1] == "users") || all.contains(v[v.len() - 1]) || v[1] == "windows"
+}
+/// Words that say which build it is, not what it is.
+priv fn extra(w: str) -> bool {
+    let from = w.skip_bytes(0, { b => b == 'v' })
+    let v = w[from..].clone()
+    let number = v.contains(".") && v.skip_bytes(0, { b => b == '.' || std.text.is_ascii_digit(b) }) == v.len()
+    let other: Vec<str> = ["x64", "x86", "64-bit", "32-bit", "version", "wersja", "-"]
+    number || other.contains(w)
+}
+/// The name without what changes from version to version: `7-Zip 24.08 (x64)` → `7-zip`.
+priv fn plain(name: str) -> str {
+    let s = ""
+    let depth: u64 = 0
+    for c in name.chars() {
+        if c == '(' {
+            depth += 1
+        } else if c == ')' && depth > 0 {
+            depth -= 1
+        } else if depth == 0 {
+            s.push_scalar(smooth.core.search.fold(c))
+        }
+    }
+    let words = s.split_whitespace()
+    words.retain { w => !extra(w) }
+    let out = std.text.join(words, " ")
+    out.strip_prefix("microsoft ") catch { _ => out.clone() }
+}
+
+priv struct Known {
+    entry: Entry
+    name: str
+    place: str
+    icon: str
+    /// The folder of the uninstaller.
+    home: str
+    /// Other programs live in its folder too, or everybody does.
+    vague: bool
+}
+/// All entries, prepared for being asked about many apps.
+pub struct Entries { priv all: Vec<Known> }
+
+pub fn Entries.new(move list: Vec<Entry>) -> Entries {
+    let v: Vec<Known> = []
+    for e in list {
+        let tool = path(split(e.command, { _p => true }).program)
+        let cut = tool.rsplit_once("\\") catch { _ => std.text.Pair { before: "", after: "" } }
+        v.push(Known { entry: e.clone(), name: plain(e.name), place: path(e.place), icon: icon(e.icon), home: cut.before, vague: false })
+    }
+    for i in 0..v.len() {
+        let place = v[i].place.clone()
+        let vague = shared(place) || v.any { o => inside(o.place, place) }
+        v[i].vague = vague
+    }
+    Entries { all: v }
+}
+
+/// The entry that belongs to an app. `file` is its program, or nothing if it only borrows somebody else's.
+pub fn Entries.find(l: Entries, app: str, program: str) -> Option<Entry> {
+    let file = path(program)
+    let name = plain(app)
+    // The best score, where it is, and whether another entry with another command has the same.
+    let best: u64 = 0
+    let at: u64 = 0
+    let twice = false
+    for i in 0..l.all.len() {
+        let s = score(l.all[i], name, file)
+        if s > best {
+            best = s
+            at = i
+            twice = false
+        } else if s == best && s > 0 && l.all[i].entry.command != l.all[at].entry.command {
+            twice = true
+        }
+    }
+    if best == 0 || twice { .None } else { .Some(l.all[at].entry.clone()) }
+}
+priv fn score(k: Known, name: str, file: str) -> u64 {
+    let s: u64 = if !name.is_empty() && k.name == name { 1000 } else { 0 }
+    if file.is_empty() { return s }
+    if k.icon == file { s += 500 }
+    // The deepest folder is the closest one.
+    if !k.place.is_empty() {
+        if !k.vague && inside(file, k.place) { s += 200 + std.num.min(k.place.len(), 250) }
+    } else if inside(file, k.home) && !shared(k.home) {
+        s += 200
+    }
+    s
+}
+
+/// What to ask about: the app, or what goes with it if that is known by another name.
+pub fn title(app: str, e: Entry) -> str {
+    if plain(app) == plain(e.name) { app.clone() } else { e.name.trim() }
+}
+
+@derive(Eq, Show)
+pub struct Command {
+    pub program: str
+    pub rest: str
+}
+priv fn cut(line: str, at: u64, skip: u64) -> Command {
+    let program = line[0..at].clone()
+    let rest = line[at + skip..].clone()
+    Command { program: program.trim_matches("\""), rest: rest.trim() }
+}
+/// A command line as a program and the rest. `exists` settles where an unquoted path with spaces ends.
+pub fn split(raw: str, exists: str -> bool) -> Command {
+    let line = raw.trim()
+    if line.starts_with("\"") {
+        let end = line.find_from("\"", 1) catch { _ => line.len() }
+        if end < line.len() { return cut(line, end, 1) }
+    }
+    // Only what is a program by its name: `C:\Program` must never be tried.
+    let first = line.len()
+    let named = line.len() + 1
+    for i in 0..line.len() + 1 {
+        if i < line.len() && line.byte(i) != ' ' { continue }
+        if i < first { first = i }
+        let head = line[0..i].clone()
+        let low = head.lower()
+        if !(low.ends_with(".exe") || low.ends_with(".cmd") || low.ends_with(".bat") || low.ends_with(".com")) { continue }
+        if exists(head) { return cut(line, i, 0) }
+        if named > line.len() { named = i }
+    }
+    cut(line, if named <= line.len() { named } else { first }, 0)
+}
+/// Windows Installer writes down how to change a program. This is how to remove it.
+pub fn msi(line: str) -> str {
+    let low = line.ascii_lower_str()
+    if !low.contains("msiexec") { return line.clone() }
+    let i = low.find("/i{") catch { _ => return line.clone() }
+    let out = line[0..i].clone()
+    out.push("/X")
+    out.push(line[i + 2..])
+    out
+}

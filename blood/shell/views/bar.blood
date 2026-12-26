@@ -1,0 +1,660 @@
+/// The bar: the islands and the pill at rest.
+namespace smooth.shell.views.bar
+
+pub const H: f32 = 40.0
+pub const PILL_H: f32 = 46.0
+pub const SLOT: f32 = 42.0
+priv const ICON: f32 = 26.0
+/// The sprite of the mark, among those of the apps.
+priv const START: str = "start:"
+/// The picture of a screenshot in the pill.
+priv const SHOT_H: f32 = 34.0
+priv const SHOT_GAP: f32 = 6.0
+pub const SHOT_ROUND: f32 = 10.0
+pub const CODE_SIZE: (f32, f32) = (400.0, 196.0)
+
+/// Lays things out from left to right. When it does not draw, it only measures.
+priv struct Flow {
+    draws: bool
+    x: f32 = 0.0
+    h: f32
+}
+/// Takes so much room, and says where that is if something is to be drawn there.
+pub fn Flow.add(mut f: Flow, w: f32) -> Option<smooth.shapes.Rect> {
+    let r = smooth.shapes.rect(f.x, 0.0, w, f.h)
+    f.x += w
+    if f.draws { .Some(r) } else { .None }
+}
+pub fn Flow.gap(mut f: Flow, w: f32) { f.x += w }
+pub fn Flow.text(mut f: Flow, ui: smooth.shell.ui.Ui, s: str, size: f32, weight: u16, col: smooth.shapes.Color) needs { smooth.win.Os } { f.sized(ui, s, s, size, weight, col) }
+/// Text in the space `like` would take, so that the island does not twitch with every digit.
+pub fn Flow.sized(mut f: Flow, ui: smooth.shell.ui.Ui, s: str, like: str, size: f32, weight: u16, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    let w = ui.p.measure(s, size, weight).max(ui.p.measure(like, size, weight)).ceil() + 1.0
+    if f.add(w) is .Some(r) { ui.text(s, r, size, weight, col) }
+}
+pub fn Flow.icon(mut f: Flow, ui: smooth.shell.ui.Ui, glyph: u16, size: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    if f.add(size + 2.0) is .Some(r) { ui.p.icon(glyph, r, size, col) }
+}
+
+pub fn size(st: smooth.shell.state.State, fonts: smooth.compose.Fonts, ctx: smooth.shell.ui.Ctx, i: smooth.core.config.Island) -> (f32, f32) needs { smooth.shell.state.View } {
+    let h = if i == .Pill { pill_height(st) } else { H }
+    let f = Flow { draws: false, h }
+    let ui = smooth.shell.ui.Ui.new(smooth.compose.Painter.silent(fonts), st, ctx)
+    island(mut f, mut ui, st, i)
+    (f.x.ceil(), h)
+}
+priv fn pill_height(st: smooth.shell.state.State) -> f32 needs { smooth.win.Mem } { if st.pill() is .Toast { 62.0 } else { PILL_H } }
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, i: smooth.core.config.Island) needs { smooth.shell.state.View } {
+    let a = ui.p.area()
+    if whole(st, i) is .Some((label, act)) {
+        ui.spot(a, label, a.h / 2.0, act)
+        let n = ui.last()
+        ui.out.spots[n].alt = .Open(.Menu(.Bar))
+        let says = detail(st, i)
+        // Without words on it, it says them when pointed at.
+        if i == .Ai && st.cfg.ai.detail == .Rings { ui.out.spots[n].tip = .Some(says.clone()) }
+        ui.out.spots[n].detail = says
+        if i == .Pill && st.pill() is .Shot && st.shot is .Some(s) { ui.out.spots[n].take = .Some(s.id) }
+    }
+    let f = Flow { draws: true, h: a.h }
+    island(mut f, mut ui, st, i)
+}
+
+/// What an island says, in words.
+priv fn detail(st: smooth.shell.state.State, i: smooth.core.config.Island) -> str needs { smooth.shell.state.View } {
+    let s = st.stats.clone()
+    match i {
+        .Memory => if s.mem_total > 0 { "${percent(s.mem_used.to_f32() / s.mem_total.to_f32())}, ${smooth.shell.ui.bytes(s.mem_used)}" } else { "" }
+        .Cpu => percent(s.cpu)
+        .Disk => if s.disks.is_empty() { "" } else { "${s.disks[0].letter}: ${smooth.shell.ui.bytes(s.disks[0].free)} ${smooth.core.i18n.tr("free")}" }
+        .Network => "${smooth.core.i18n.tr("Download")} ${speed(s.down)}, ${smooth.core.i18n.tr("Upload")} ${speed(s.up)}"
+        .Ai => {
+            let all: Vec<str> = []
+            for x in on_bar(st) { all.push("${x.plan.name} ${percent(st.cfg.ai.shown(x.window.used / 100.0))}") }
+            let what = if st.cfg.ai.count == .Left && !all.is_empty() { "${smooth.core.i18n.tr("Left:")} " } else { "" }
+            "$what${std.text.join(all, ", ")}"
+        }
+        .ScreenTime => smooth.core.date.span(st.screen.total(st.today()))
+        _ => ""
+    }
+}
+
+/// Islands that are one big button: what they are called and what they open.
+priv fn whole(st: smooth.shell.state.State, i: smooth.core.config.Island) -> Option<(str, smooth.shell.state.Act)> needs { smooth.shell.state.View } {
+    let name = match i {
+        .Pill => return .Some(whole_pill(st))
+        .Memory => "Memory"
+        .Cpu => "Processor"
+        .Disk => "Disks"
+        .Network => "Network"
+        .Ai => "AI limits"
+        .Github => "GitHub"
+        .ScreenTime => "Screen time"
+        .Wallpaper => "Wallpaper"
+        .Status | .Apps => return .None
+    }
+    .Some((smooth.core.i18n.tr(name), .Toggle(.Widget(i))))
+}
+priv fn whole_pill(st: smooth.shell.state.State) -> (str, smooth.shell.state.Act) needs { smooth.shell.state.View } {
+    match st.pill() {
+        .Toast => {
+            if st.toast is .Some(t) {
+                let act: smooth.shell.state.Act = match t.to {
+                    .Sender => .NoteOpen(t.note.id)
+                    .Thread(id) => .Agent(id.clone())
+                    .Update => .Open(.Update)
+                }
+                return ("${t.note.app}: ${t.note.title}. ${t.note.body}", act)
+            }
+        }
+        .Agents => {
+            let all = st.busy_agents()
+            if all.len() == 1 { return ("${all[0].title}: ${doing(all[0].phase)}", .Agent(all[0].id.clone())) }
+            return ("T3 Code", if st.t3() is .Some(a) { .App(a.id) } else { .Toggle(.Home) })
+        }
+        .Shot => return (smooth.core.i18n.tr("Screenshot"), .Open(.Shot))
+        .Code => if st.code is .Some(k) { return ("${smooth.core.i18n.tr("Copy")}: ${k.digits}", .CopyCode) }
+        .Media => if st.track is .Some(t) { return ("${t.title} – ${t.artist}", .Toggle(.Home)) }
+        _ => ()
+    }
+    (smooth.core.i18n.tr("Home"), .Toggle(.Home))
+}
+
+/// An AI account on the bar, with the limit that stands for it.
+priv struct Shown { plan: smooth.core.usage.Plan, window: smooth.core.usage.Window }
+priv fn on_bar(st: smooth.shell.state.State) -> Vec<Shown> needs { smooth.win.Os } {
+    let seats = smooth.core.usage.seats(st.cfg.ai, st.accounts)
+    let out: Vec<Shown> = []
+    for i in 0..st.accounts.len() {
+        if seats[i] != .Bar { continue }
+        if st.accounts[i].main(st.cfg.ai.number, utc()) is .Some(window) { out.push(Shown { plan: st.accounts[i].clone(), window }) }
+    }
+    out
+}
+
+pub fn percent(v: f32) -> str { "${(v.clamp(0.0, 1.0) * 100.0).round().to_u32()}%" }
+pub fn load_color(c: smooth.shapes.Palette, v: f32) -> smooth.shapes.Color { if v > 0.92 { c.bad } else if v > 0.8 { c.warn } else { c.accent } }
+/// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
+pub fn load_track(c: smooth.shapes.Palette, v: f32) -> smooth.shapes.Color { if v > 0.8 { load_color(c, v).alpha(0.3) } else { c.track } }
+/// How far a limit is used, in words.
+pub fn limit(ai: smooth.core.config.Ai, used: f32) -> str needs { smooth.core.i18n.Lang } {
+    let p = percent(ai.shown(used / 100.0))
+    if ai.count == .Left { smooth.core.i18n.tr("{} left").replace("{}", p) } else { p }
+}
+pub fn speed(v: f64) -> str needs { smooth.core.i18n.Lang } { "${smooth.shell.ui.bytes(v.max(0.0).to_u64())}/s" }
+
+priv fn gauge(mut f: Flow, ui: smooth.shell.ui.Ui, v: f32, glyph: u16) needs { smooth.win.Os } {
+    if f.add(24.0) is .Some(r) {
+        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(ui.c, v), ui.c.track)
+        ui.p.icon(glyph, r, 10.0, ui.c.dim)
+    }
+}
+
+pub fn sky_glyph(s: smooth.core.feeds.Sky, day: bool) -> str {
+    match s {
+        .Clear => if day { "☀️" } else { "🌙" }
+        .Partly => if day { "⛅" } else { "☁️" }
+        .Cloudy => "☁️"
+        .Fog => "🌫️"
+        .Rain => "🌧️"
+        .Snow => "🌨️"
+        .Storm => "⛈️"
+    }
+}
+pub fn degrees(st: smooth.shell.state.State, t: f32) -> str {
+    let t = if st.cfg.weather.units == .Fahrenheit { t * 1.8 + 32.0 } else { t }
+    "${t.round().to_i32()}°"
+}
+pub fn net_glyph(st: smooth.shell.state.State) -> u16 {
+    if st.net.name.is_empty() { smooth.shell.g.OFFLINE } else if st.net.wireless { smooth.shell.g.WIFI[std.num.min(st.net.bars, 4).to_u64()] } else { smooth.shell.g.ETHERNET }
+}
+pub fn volume_glyph(st: smooth.shell.state.State) -> u16 {
+    if st.sound.muted { return smooth.shell.g.MUTE }
+    let v = (st.sound.volume * 100.0).to_u32()
+    let i: u64 = if v == 0 { 0 } else if v <= 33 { 1 } else if v <= 66 { 2 } else { 3 }
+    smooth.shell.g.VOLUME[i]
+}
+pub fn battery_glyph(b: smooth.platform.power.Battery) -> u16 {
+    let i = std.num.min((b.percent.to_u64() + 5) / 10, 10)
+    if b.plugged { smooth.shell.g.CHARGING[i] } else { smooth.shell.g.BATTERY[i] }
+}
+
+/// The clickable area of a part goes under what is drawn, but its size is known only afterwards.
+priv fn chunk(f: Flow, mut ui: smooth.shell.ui.Ui, from: f32, label: str, detail: str, move act: smooth.shell.state.Act) {
+    if !f.draws { return }
+    ui.spot(smooth.shapes.rect(from, 4.0, f.x - from, f.h - 8.0), label, 16.0, act)
+    let n = ui.last()
+    ui.out.spots[n].alt = .Open(.Menu(.Bar))
+    ui.out.spots[n].detail = detail.clone()
+}
+priv fn status(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let day = st.today()
+    f.gap(6.0)
+    if st.weather is .Some(w) {
+        let from = f.x
+        f.gap(9.0)
+        f.text(ui, sky_glyph(w.sky, w.day), 14.0, 400, c.text)
+        f.gap(5.0)
+        f.text(ui, degrees(st, w.temp), 13.0, 600, c.text)
+        f.gap(9.0)
+        chunk(f, mut ui, from, smooth.core.i18n.tr("Weather"), degrees(st, w.temp), .Toggle(.Weather))
+    }
+    let from = f.x
+    f.gap(9.0)
+    if !st.in_use.microphone.is_empty() {
+        f.icon(ui, smooth.shell.g.MIC, 13.0, c.warn)
+        f.gap(7.0)
+    }
+    if !st.in_use.camera.is_empty() {
+        f.icon(ui, smooth.shell.g.CAMERA, 13.0, c.good)
+        f.gap(7.0)
+    }
+    f.icon(ui, net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim })
+    f.gap(8.0)
+    f.icon(ui, volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text })
+    if st.battery is .Some(b) {
+        f.gap(8.0)
+        f.icon(ui, battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text })
+        f.gap(3.0)
+        f.sized(ui, "${b.percent}%", "88%", 12.5, 400, c.dim)
+    }
+    f.gap(9.0)
+    let net = if st.net.name.is_empty() { smooth.core.i18n.tr("Not connected") } else { st.net.name.clone() }
+    chunk(f, mut ui, from, smooth.core.i18n.tr("Quick settings"), "$net, ${percent(st.sound.volume)}", .Toggle(.Quick(.Main)))
+
+    let from = f.x
+    let now = st.clock(smooth.core.date.minutes(st.now))
+    f.gap(9.0)
+    f.text(ui, "${smooth.core.i18n.weekday_short(day.weekday())} ${day.d}", 13.0, 400, c.dim)
+    f.gap(7.0)
+    f.sized(ui, now, st.clock(20 * 60), 13.5, 600, c.text)
+    f.gap(9.0)
+    chunk(f, mut ui, from, smooth.core.i18n.tr("Home"), "${smooth.core.i18n.long_date(day)}, $now", .Toggle(.Home))
+    f.gap(6.0)
+}
+
+priv fn island(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, i: smooth.core.config.Island) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let day = st.today()
+    if i == .Pill { return pill(mut f, mut ui, st) }
+    if i == .Apps { return apps(mut f, mut ui, st) }
+    if i == .Status { return status(mut f, mut ui, st) }
+    f.gap(10.0)
+    match i {
+        .Memory => {
+            let s = st.stats.clone()
+            let v = if s.mem_total > 0 { s.mem_used.to_f32() / s.mem_total.to_f32() } else { 0.0 }
+            gauge(mut f, ui, v, smooth.shell.g.MEMORY)
+            f.gap(8.0)
+            f.sized(ui, percent(v), "88%", 13.0, 600, c.text)
+            f.gap(6.0)
+            f.sized(ui, smooth.shell.ui.bytes(s.mem_used), smooth.shell.ui.bytes(s.mem_total), 12.5, 400, c.dim)
+        }
+        .Cpu => {
+            let v = st.stats.cpu
+            f.icon(ui, smooth.shell.g.CPU, 15.0, c.dim)
+            f.gap(7.0)
+            f.sized(ui, percent(v), "88%", 13.0, 600, c.text)
+            f.gap(8.0)
+            if f.add(52.0) is .Some(r) { ui.p.chart(smooth.shapes.rect(r.x, 11.0, r.w, r.h - 22.0), last(st.cpu, 30), 1.6, load_color(c, v), true) }
+        }
+        .Disk => {
+            let (free, total) = if st.stats.disks.is_empty() { (0u64, 0u64) } else { (st.stats.disks[0].free, st.stats.disks[0].total) }
+            let v = if total > 0 { 1.0 - free.to_f32() / total.to_f32() } else { 0.0 }
+            gauge(mut f, ui, v, smooth.shell.g.DISK)
+            f.gap(8.0)
+            f.text(ui, smooth.shell.ui.bytes(free), 13.0, 600, c.text)
+            f.gap(5.0)
+            f.text(ui, smooth.core.i18n.tr("free"), 12.5, 400, c.dim)
+        }
+        .Network => {
+            f.text(ui, "↓", 13.0, 600, c.accent)
+            f.gap(4.0)
+            f.sized(ui, speed(st.stats.down), "88.8 MB/s", 12.5, 400, c.text)
+            f.gap(8.0)
+            f.text(ui, "↑", 13.0, 600, c.accent)
+            f.gap(4.0)
+            f.sized(ui, speed(st.stats.up), "88.8 MB/s", 12.5, 400, c.text)
+        }
+        .Ai => if limits(mut f, ui, st) { return }
+        .Github => {
+            let today: u32 = 0
+            for b in st.github { if b.date == day { today = b.count } }
+            f.icon(ui, smooth.shell.g.CODE, 14.0, c.dim)
+            f.gap(8.0)
+            f.text(ui, "$today", 13.0, 600, c.text)
+            f.gap(5.0)
+            f.text(ui, smooth.core.i18n.tr("today"), 12.5, 400, c.dim)
+            f.gap(9.0)
+            for back in 0..7i64 {
+                let level: u8 = 0
+                let which = day.add(back - 6)
+                for b in st.github { if b.date == which { level = b.level } }
+                if f.add(10.0) is .Some(r) { ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(c, level)) }
+                if back < 6 { f.gap(3.0) }
+            }
+        }
+        .ScreenTime => {
+            for s in st.screen.top(day, 3) {
+                if f.add(20.0) is .Some(r) { ui.picture(st, .App(s.app.clone()), r.center(20.0, 20.0)) }
+                f.gap(3.0)
+            }
+            f.gap(5.0)
+            f.text(ui, smooth.core.date.span(st.screen.total(day)), 13.0, 600, c.text)
+        }
+        .Wallpaper => {
+            f.x = 5.0
+            if f.add(74.0) is .Some(a) {
+                let r = a.inset(0.0, 5.0)
+                if st.wallpaper is .Some(b) { ui.p.image(b, r, r.h / 2.0, 1.0) } else { ui.p.fill(r, r.h / 2.0, c.track) }
+            }
+            f.gap(5.0)
+            return
+        }
+        _ => ()
+    }
+    f.gap(14.0)
+}
+/// The newest `n` values, with nothing in front if there are fewer.
+pub fn last(v: Vec<f32>, n: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..n { out.push(if v.len() + i >= n { v[v.len() + i - n] } else { 0.0 }) }
+    out
+}
+/// True when that was all, with its own margins.
+priv fn limits(mut f: Flow, ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) -> bool needs { smooth.shell.state.View } {
+    let c = ui.c
+    let cfg = st.cfg.ai.clone()
+    let all = on_bar(st)
+    if cfg.detail == .Rings && !all.is_empty() {
+        // One small thing, quiet until a limit is nearly used up. The rest is a click away.
+        f.x = (f.h - 24.0) / 2.0
+        if f.add(24.0) is .Some(r) {
+            for i in 0..std.num.min(all.len(), 3) {
+                let v = all[i].window.used / 100.0
+                ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i.to_f32(), 2.3, cfg.shown(v), if v > 0.8 { load_color(c, v) } else { c.dim }, load_track(c, v))
+            }
+        }
+        f.x += (f.h - 24.0) / 2.0
+        return true
+    }
+    for i in 0..all.len() {
+        let v = all[i].window.used / 100.0
+        let shown = cfg.shown(v)
+        if i > 0 { f.gap(12.0) }
+        if f.add(20.0) is .Some(r) { ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(c, v), load_track(c, v)) }
+        f.gap(7.0)
+        if cfg.detail == .Names {
+            f.text(ui, all[i].plan.name, 12.5, 400, c.dim)
+            f.gap(5.0)
+        }
+        f.sized(ui, percent(shown), "88%", 13.0, 600, c.text)
+    }
+    if all.is_empty() {
+        f.icon(ui, smooth.shell.g.BOLT, 14.0, c.dim)
+        f.gap(7.0)
+        f.text(ui, smooth.core.i18n.tr("AI limits"), 12.5, 400, c.dim)
+    }
+    false
+}
+
+/// Seconds since 1970 in UTC; the state keeps local time.
+pub fn utc() -> i64 needs { smooth.win.Os } { smooth.platform.util.now() }
+pub fn level_color(c: smooth.shapes.Palette, level: u8) -> smooth.shapes.Color {
+    if level == 0 { return c.track }
+    c.accent.alpha([0.35f32, 0.55, 0.78, 1.0][std.num.min(level - 1, 3).to_u64()])
+}
+
+priv fn apps(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    f.gap(5.0)
+    if f.add(SLOT) is .Some(r) {
+        let a = r.center(36.0, 32.0)
+        ui.out.sprites.push(smooth.shell.ui.Sprite { key: START, r: a.center(ICON, ICON), draw: .Mark, magnify: true })
+        ui.spot(a, smooth.core.i18n.tr("Start"), 11.0, .Toggle(.Start))
+        let s = ui.last()
+        ui.out.spots[s].alt = .Open(.Menu(.Power))
+        ui.out.spots[s].pic = .Some(START)
+    }
+    let n = std.num.min(st.tasks.len(), ui.ctx.apps)
+    for i in 0..n { if f.add(SLOT) is .Some(r) { app(mut ui, st, st.tasks[i], r) } }
+    if n < st.tasks.len() {
+        if f.add(SLOT) is .Some(r) {
+            let alert = false
+            for i in n..st.tasks.len() { if st.alert(st.tasks[i]) { alert = true } }
+            ui.p.icon(smooth.shell.g.MORE, r, 16.0, if alert { c.warn } else { c.dim })
+            ui.spot(r.center(36.0, 32.0), smooth.core.i18n.tr("More apps"), 11.0, .Toggle(.Widget(.Apps)))
+        }
+    }
+    f.gap(5.0)
+}
+priv fn app(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, t: smooth.core.tasks.Task, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let name = st.app_name(t.id)
+    let windows = t.windows.len()
+    let open = if windows == 0 { "" } else { ", ${smooth.core.i18n.plural(windows, "window", "windows", "okno", "okna", "okien")}" }
+    ui.spot(r.center(38.0, 34.0), "$name$open", 11.0, .App(t.id.clone()))
+    let s = ui.last()
+    ui.out.spots[s].alt = .Open(.Menu(.App(t.id.clone())))
+    ui.out.spots[s].tip = .Some(name.clone())
+    ui.out.spots[s].drag = .Some(t.id.clone())
+    ui.out.spots[s].pic = .Some(t.id.clone())
+    let icon = smooth.shapes.rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON)
+    let draw: smooth.shell.ui.Drawn = if ui.picture_of(st, st.cfg.bar.icons.lookup_str(t.id) ?? t.id.clone()) is .Some(b) { .Icon(b, 1.0) } else { .Letter(name) }
+    ui.out.sprites.push(smooth.shell.ui.Sprite { key: t.id.clone(), r: icon, draw, magnify: true })
+    if windows > 0 {
+        let on = t.windows.contains(st.active)
+        let w = if on { 16.0 } else if windows > 1 { 9.0 } else { 4.0 }
+        let col = if st.alert(t) { c.warn } else if on { c.accent } else { c.faint }
+        ui.out.sprites.push(smooth.shell.ui.Sprite { key: "dot:${t.id}", r: smooth.shapes.rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: .Dot(col) })
+    }
+}
+
+/// What an agent is up to.
+pub fn doing(p: smooth.core.agents.Phase) -> str needs { smooth.core.i18n.Lang } {
+    smooth.core.i18n.tr(match p {
+        .Question => "Waiting for your answer"
+        .Approval => "Waiting for your permission"
+        .Failed => "Stopped by an error"
+        .Done => "Finished"
+        .Working | .Idle => "At work"
+    })
+}
+pub fn greeting(st: smooth.shell.state.State) -> str needs { smooth.core.i18n.Lang } {
+    let hour = smooth.core.date.minutes(st.now) / 60
+    let hello = smooth.core.i18n.tr(if hour >= 5 && hour <= 11 { "Good morning" } else if hour >= 12 && hour <= 17 { "Good afternoon" } else if hour >= 18 && hour <= 22 { "Good evening" } else { "Good night" })
+    let name = st.cfg.general.name.clone()
+    if name.is_empty() { name = st.user.split(" ")[0].clone() }
+    if name.is_empty() { hello } else { "$hello, $name" }
+}
+/// The colour of the album cover, if that is wanted and there is one.
+pub fn music_color(st: smooth.shell.state.State) -> smooth.shapes.Color {
+    if st.cfg.look.album_colour && st.cover is .Some(k) && k.color is .Some(c) { return c }
+    st.pal.accent
+}
+
+/// Where the picture of a screenshot sits in the pill.
+pub fn shot_place(st: smooth.shell.state.State) -> Option<smooth.shapes.Rect> {
+    let .Some(s) = st.shot else { return .None }
+    let .Some(item) = st.stash.get(s.id) else { return .None }
+    let .Some(p) = item.picture else { return .None }
+    let w = (SHOT_H * p.w.to_f32() / std.num.max(p.h, 1).to_f32()).clamp(SHOT_H, 64.0).round()
+    .Some(smooth.shapes.rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+}
+
+priv fn pill(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    match st.pill() {
+        .Idle => {
+            f.gap(18.0)
+            if f.add(8.0) is .Some(r) { ui.p.circle(r.cx(), r.cy(), 3.5, c.accent) }
+            f.gap(9.0)
+            f.text(ui, greeting(st), 13.5, 600, c.text)
+            f.gap(20.0)
+        }
+        .Agents => working(mut f, mut ui, st)
+        .Media => playing(mut f, mut ui, st)
+        .Timer => timer(mut f, mut ui, st)
+        .Toast => toast(mut f, mut ui, st)
+        .Shot => shot(mut f, mut ui, st)
+        .Code => {
+            let .Some(k) = st.code else { return }
+            f.gap(18.0)
+            f.icon(ui, smooth.shell.g.KEY, 14.0, c.dim)
+            f.gap(9.0)
+            f.text(ui, spaced(k.digits), 16.0, 600, c.text)
+            f.gap(10.0)
+            f.icon(ui, if k.copied { smooth.shell.g.CHECK } else { smooth.shell.g.COPY }, 14.0, if k.copied { c.good } else { c.dim })
+            f.gap(18.0)
+        }
+        .Volume => {
+            let v = if st.sound.muted { 0.0 } else { st.sound.volume }
+            f.gap(16.0)
+            f.icon(ui, volume_glyph(st), 16.0, c.text)
+            f.gap(12.0)
+            if f.add(130.0) is .Some(r) {
+                let b = smooth.shapes.rect(r.x, r.cy() - 3.0, r.w, 6.0)
+                ui.p.fill(b, 3.0, c.track)
+                ui.p.fill(smooth.shapes.rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent)
+            }
+            f.gap(12.0)
+            f.sized(ui, percent(v), "100%", 13.0, 600, c.text)
+            f.gap(16.0)
+        }
+        .Next(i) => {
+            if i >= st.events.len() { return }
+            let min = (st.events[i].start - st.now + 59) / 60
+            let title = st.events[i].title.clone()
+            f.gap(16.0)
+            f.icon(ui, smooth.shell.g.CALENDAR, 15.0, c.accent)
+            f.gap(10.0)
+            if f.add(ui.p.measure(title, 13.0, 600).min(210.0).ceil() + 1.0) is .Some(r) { ui.text(title, r, 13.0, 600, c.text) }
+            f.gap(8.0)
+            f.text(ui, if min > 0 { "${smooth.core.i18n.tr("in")} $min min" } else { smooth.core.i18n.tr("now") }, 12.5, 400, c.dim)
+            f.gap(18.0)
+        }
+    }
+}
+priv fn working(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let list = st.busy_agents()
+    if list.is_empty() { return }
+    let waits = list[0].phase.waits()
+    f.gap(11.0)
+    if f.add(26.0) is .Some(r) { if st.t3() is .Some(a) { ui.picture(st, .App(a.id), r.center(26.0, 26.0)) } else { ui.p.icon(smooth.shell.g.CODE, r, 16.0, c.dim) } }
+    f.gap(10.0)
+    let n = list.len()
+    let title = if n == 1 {
+        list[0].title.clone()
+    } else if waits {
+        smooth.core.i18n.plural(n, "agent waits for you", "agents wait for you", "agent czeka na Ciebie", "agenci czekają na Ciebie", "agentów czeka na Ciebie")
+    } else {
+        smooth.core.i18n.plural(n, "agent at work", "agents at work", "agent pracuje", "agenci pracują", "agentów pracuje")
+    }
+    let w = ui.p.measure(title, 13.0, 600).ceil() + 2.0
+    if f.add(w.clamp(60.0, 230.0)) is .Some(r) {
+        if n > 1 {
+            ui.text(title, r, 13.0, 600, if waits { c.warn } else { c.text })
+        } else {
+            ui.text(title, smooth.shapes.rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text)
+            ui.text(doing(list[0].phase), smooth.shapes.rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim })
+        }
+    }
+    f.gap(18.0)
+}
+priv fn playing(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let .Some(t) = st.track else { return }
+    f.gap(8.0)
+    if f.add(30.0) is .Some(a) {
+        let r = a.center(30.0, 30.0)
+        if st.cover is .Some(k) { ui.p.image(k.picture, r, 9.0, 1.0) } else { ui.picture(st, .App(t.app.clone()), r) }
+    }
+    f.gap(10.0)
+    let full = ui.p.measure(t.title, 13.0, 600)
+    let w = full.max(ui.p.measure(t.artist, 11.5, 400)).ceil() + 2.0
+    if f.add(w.clamp(60.0, 210.0)) is .Some(r) {
+        let title = if t.artist.is_empty() { r } else { smooth.shapes.rect(r.x, 6.0, r.w, 18.0) }
+        let style = smooth.shell.ui.style(13.0, 600, c.text, .Left)
+        if full > r.w && st.cfg.look.marquee && st.look.animations {
+            ui.out.marquee = .Some(smooth.shell.ui.Long { r: title, text: t.title.clone(), style })
+        } else {
+            ui.p.text(t.title, title, style)
+        }
+        if !t.artist.is_empty() { ui.text(t.artist, smooth.shapes.rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim) }
+    }
+    f.gap(14.0)
+    if f.add(26.0) is .Some(r) { ui.out.wave = .Some(smooth.shell.ui.Bars { r: r.center(26.0, 20.0), color: music_color(st) }) }
+    f.gap(16.0)
+}
+priv fn timer(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let .Some(t) = st.timer else { return }
+    let stopped = t.paused is .Some(_)
+    let left = t.left().to_f32() / 1e9
+    f.gap(10.0)
+    if f.add(28.0) is .Some(r) {
+        ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, left / std.num.max(t.total, 1).to_f32(), c.accent, c.track)
+        ui.p.icon(if t.focus { smooth.shell.g.FOCUS } else { smooth.shell.g.TIMER }, r, 11.0, c.dim)
+    }
+    f.gap(10.0)
+    f.sized(ui, smooth.core.date.countdown(left.ceil().to_i64()), smooth.core.date.countdown(t.total), 15.0, 600, c.text)
+    f.gap(8.0)
+    f.text(ui, smooth.core.i18n.tr(if stopped { "Paused" } else if t.focus { "Focus" } else { "Timer" }), 12.5, 400, c.dim)
+    f.gap(10.0)
+    if f.add(30.0) is .Some(r) {
+        let (gl, l) = if stopped { (smooth.shell.g.PLAY, "Resume") } else { (smooth.shell.g.PAUSE, "Pause") }
+        ui.icon_button(r.center(30.0, 30.0), gl, smooth.core.i18n.tr(l), .TimerPause)
+    }
+    f.gap(8.0)
+}
+priv fn toast(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let .Some(t) = st.toast else { return }
+    let n = t.note.clone()
+    f.gap(16.0)
+    if f.add(32.0) is .Some(r) {
+        if !n.aumid.is_empty() || n.face is .Some(_) {
+            ui.sender(st, n, r.center(34.0, 34.0))
+        } else if smooth.shapes.Color.parse(n.body) is .Some(picked) {
+            ui.p.fill(r.center(30.0, 30.0), 9.0, picked)
+        } else if n.app == "Smooth" {
+            ui.mark(r.center(26.0, 26.0))
+        } else {
+            ui.p.icon(smooth.shell.g.BELL, r, 20.0, c.dim)
+        }
+    }
+    f.gap(13.0)
+    let body = n.body.replace("\n", " · ")
+    let w = ui.p.measure(n.title, 13.5, 600).max(ui.p.measure(body, 12.5, 400)).clamp(150.0, 330.0).ceil() + 2.0
+    if f.add(w) is .Some(r) {
+        ui.text(if n.title.is_empty() { n.app } else { n.title }, smooth.shapes.rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text)
+        ui.text(if body.is_empty() { n.app } else { body }, smooth.shapes.rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim)
+    }
+    f.gap(8.0)
+    if f.add(30.0) is .Some(r) { ui.icon_button(r.center(28.0, 28.0), smooth.shell.g.CLOSE, smooth.core.i18n.tr("Dismiss"), .NoteDismiss(n.id)) }
+    f.gap(12.0)
+}
+priv fn shot(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let .Some(shot) = st.shot else { return }
+    let .Some(item) = st.stash.get(shot.id) else { return }
+    let .Some(place) = shot_place(st) else { return }
+    f.gap(SHOT_GAP)
+    if f.add(place.w) is .Some(a) {
+        let r = a.center(place.w, place.h)
+        let there: Option<smooth.compose.Bitmap> = if item.face() is .Some(p) { ui.picture_of(st, "${smooth.shell.icons.BIG}$p") } else { .None }
+        if !shot.away && there is .Some(b) {
+            ui.p.image(b, r, SHOT_ROUND, 1.0)
+            ui.p.stroke(r, SHOT_ROUND, 1.0, c.line)
+        } else {
+            // Its place, until it is there.
+            ui.p.fill(r, SHOT_ROUND, c.track)
+        }
+    }
+    f.gap(11.0)
+    let (title, sub) = (smooth.core.i18n.tr("Screenshot"), smooth.core.i18n.tr("Drag it anywhere"))
+    let w = ui.p.measure(title, 13.0, 600).max(ui.p.measure(sub, 11.5, 400)).ceil() + 2.0
+    if f.add(w) is .Some(r) {
+        ui.text(title, smooth.shapes.rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text)
+        ui.text(sub, smooth.shapes.rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim)
+    }
+    f.gap(20.0)
+}
+
+/// `482913` → `482 913`.
+pub fn spaced(d: str) -> str {
+    let n = d.char_count()
+    if n < 5 || d.contains("-") || d.contains(" ") { return d.clone() }
+    "${smooth.core.edit.part(d, 0, n / 2)} ${smooth.core.edit.part(d, n / 2, n)}"
+}
+
+/// A one-time code from a notification.
+pub fn code(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let .Some(k) = st.code else { return }
+    let c = ui.c
+    let a = ui.p.area().inset(22.0, 20.0)
+    let head = a.cut_top(22.0)
+    ui.icon_button(head.cut_right(24.0), smooth.shell.g.CLOSE, smooth.core.i18n.tr("Close"), .Close)
+    ui.p.icon(smooth.shell.g.KEY, head.cut_left(18.0), 14.0, c.dim)
+    let _ = head.cut_left(8.0)
+    ui.text("${smooth.core.i18n.tr("Code from")} ${k.from}", head, 13.0, 400, c.dim)
+    let _ = a.cut_top(16.0)
+    let row = a.cut_top(60.0)
+    let n = std.num.max(k.digits.char_count(), 1)
+    let half = if n >= 5 { n / 2 } else { n }
+    let (gap, mid) = (6.0f32, 14.0f32)
+    let w = ((row.w - 16.0) / n.to_f32() - 6.0).min(48.0)
+    let total = n.to_f32() * w + (n.to_f32() - 1.0) * gap + if half < n { mid - gap } else { 0.0 }
+    let x = row.cx() - total / 2.0
+    for i in 0..k.digits.char_count() {
+        let r = smooth.shapes.rect(x, row.y, w, row.h)
+        ui.p.fill(r, 13.0, if k.copied { c.good.alpha(0.22) } else { c.card })
+        ui.center(smooth.core.edit.part(k.digits, i, i + 1), r, 28.0, 600, if k.copied { c.good } else { c.text })
+        x += w + if i + 1 == half { mid } else { gap }
+    }
+    let (gl, l) = if k.copied { (smooth.shell.g.CHECK, "Copied") } else { (smooth.shell.g.COPY, "Copy") }
+    ui.button(a.cut_bottom(38.0), .Some(gl), smooth.core.i18n.tr(l), if k.copied { .Normal } else { .Primary }, .CopyCode)
+}

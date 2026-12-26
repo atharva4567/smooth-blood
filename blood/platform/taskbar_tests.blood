@@ -1,0 +1,37 @@
+/// The taskbar is only looked at. Hiding and restoring it cannot be tried without the user noticing.
+namespace smooth.platform.taskbar_tests
+
+priv fn at(left: i32, top: i32, right: i32, bottom: i32) -> smooth.win.RECT { smooth.win.RECT { left, top, right, bottom } }
+
+test "in view or tucked away" {
+    let screen = at(0, 0, 1920, 1080)
+    assert smooth.platform.taskbar.mostly_on(at(0, 1032, 1920, 1080), screen)
+    // Hidden by itself, two pixels stay.
+    assert !smooth.platform.taskbar.mostly_on(at(0, 1078, 1920, 1126), screen)
+    assert !smooth.platform.taskbar.mostly_on(at(0, 2000, 1920, 2048), screen)
+    // Numbers that make no sense must not stop the program.
+    assert smooth.platform.taskbar.mostly_on(at(std.i32.MIN, std.i32.MIN, std.i32.MAX, std.i32.MAX), screen) == false
+}
+test "the state that was written down" {
+    assert smooth.platform.taskbar.noted("1") == 1
+    assert smooth.platform.taskbar.noted(" 3\r\n") == 3
+    for bad in ["", "x", "-1", "99999999999999999999"] { assert smooth.platform.taskbar.noted(bad) == smooth.win.ABS_ALWAYSONTOP }
+}
+test "the strip along an edge" {
+    let m = smooth.platform.util.Monitor { id: 1, name: "", x: -1920, y: 100, w: 1920, h: 1080, scale: 1.0, primary: false }
+    let t = smooth.platform.taskbar.strip_of(m, true, 48)
+    assert t.left == -1920 && t.right == 0 && t.top == 100 && t.bottom == 148
+    let b = smooth.platform.taskbar.strip_of(m, false, 48)
+    assert b.left == -1920 && b.right == 0 && b.top == 1132 && b.bottom == 1180
+}
+test "finding the taskbar" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let pool = smooth.win.pool_new()
+        provide { smooth.win.Pooled(pool) } {
+            for h in smooth.platform.taskbar.explorer_bars() { assert smooth.win.is_window(h) }
+            assert smooth.platform.taskbar.state() <= 3
+            let _ = smooth.platform.taskbar.hidden()
+        }
+        smooth.win.pool_free(pool)
+    } }
+}

@@ -1,0 +1,22 @@
+namespace smooth.shell.change_tests
+
+test "a click changes what it says and nothing else" {
+    let was = smooth.core.config.Config {}
+    let c = was.clone()
+    smooth.shell.change.apply(mut c, .Flip(.WinKey))
+    assert !c.general.win_key && c.general.alt_tab
+    smooth.shell.change.apply(mut c, .Flip(.WinKey))
+    assert std.json.encode(c) == std.json.encode(was)
+    smooth.shell.change.apply(mut c, .Island(.Ai, false))
+    assert !(c.bar.order.any { i => i == .Ai })
+    smooth.shell.change.apply(mut c, .Island(.Ai, true))
+    // Never twice.
+    smooth.shell.change.apply(mut c, .Island(.Ai, true))
+    assert std.json.encode(c) == std.json.encode(was)
+    c.feeds.calendars = ["a", "b"]
+    smooth.shell.change.apply(mut c, .NoCalendar(5))
+    smooth.shell.change.apply(mut c, .NoCalendar(0))
+    assert c.feeds.calendars.len() == 1 && c.feeds.calendars[0] == "b"
+    smooth.shell.change.apply(mut c, .Seat("x", .Hidden))
+    assert c.ai.accounts.lookup_str("x") is .Some(.Hidden)
+}

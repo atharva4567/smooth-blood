@@ -1,0 +1,34 @@
+namespace smooth.platform.stats_tests
+
+test "what this computer is doing" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let s = smooth.platform.stats.Sampler.new()
+            let first = s.sample()
+            assert first.cpu == 0.0 && first.down == 0.0 && first.up == 0.0
+            assert first.mem_used > 0 && first.mem_total > first.mem_used
+            assert first.disks.len() > 0
+            let system = first.disks.any { d => d.letter == "C" && d.total > d.free }
+            assert system
+            let _ = s.top(5, false)
+            smooth.win.Base.pause(300)
+            let now = s.sample()
+            assert now.cpu >= 0.0 && now.cpu <= 1.0
+            assert now.down >= 0.0 && now.down < 1e11
+
+            // Processor time only counts from the second look on.
+            let busy = s.top(500, false)
+            let sum: f32 = 0.0
+            for p in busy { sum += p.cpu }
+            assert sum >= 0.0 && sum <= 1.1
+            let hungry = s.top(3, true)
+            assert hungry.len() == 3
+            assert hungry[0].memory >= hungry[1].memory && hungry[1].memory >= hungry[2].memory
+            assert hungry[0].exe.lower().ends_with(".exe") || hungry[0].exe.contains("\\")
+            // Every program once.
+            for i in 0..busy.len() { for j in 0..i { assert busy[i].exe != busy[j].exe } }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

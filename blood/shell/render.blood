@@ -1,0 +1,246 @@
+/// Draws any view into a file, without touching the screen: `smooth --render home out.png`.
+/// Used to look at the interface while working on it, and for the pictures in the docs.
+namespace smooth.shell.render
+
+/// What painting without a window needs.
+pub bundle Made = { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang }
+
+priv const CTX: smooth.shell.ui.Ctx = smooth.shell.ui.Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 }
+
+/// `name=value` among the arguments.
+priv fn val(args: Vec<str>, name: str) -> Option<str> {
+    for a in args { if a.starts_with("$name=") { return .Some(a[name.len() + 1..].clone()) } }
+    .None
+}
+priv fn picture(path: Option<str>, max: u32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } {
+    let .Some(f) = path else { return .None }
+    let p = smooth.platform.image.load(f, max) catch { _ => return .None }
+    .Some(p)
+}
+priv fn held(p: Option<smooth.platform.image.Pixels>) -> Option<smooth.compose.Bitmap> needs { smooth.win.Os } {
+    if p is .Some(x) { .Some(smooth.compose.Bitmap.new(x.w, x.h, x.bgra).keep()) } else { .None }
+}
+priv fn accent(args: Vec<str>) -> Option<smooth.shapes.Color> { if val(args, "accent") is .Some(a) { smooth.shapes.Color.parse(a) } else { .None } }
+
+/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// picture is used as it is, so that several views can be put back into one scene.
+/// Answers what went wrong, or nothing.
+pub fn run(gfx: smooth.compose.Gfx, args: Vec<str>) -> str needs { Made } fails { smooth.win.Hr } {
+    let scale: f32 = 1.0
+    if val(args, "scale") is .Some(s) { scale = (std.num.parse_f64(s) catch { _ => 1.0 }).to_f32() }
+    let name = if args.is_empty() { "bar" } else { args[0].clone() }
+    if name == "layers" {
+        layers(gfx, args, scale)?
+        return ""
+    }
+    let st = smooth.shell.demo.demo(!args.contains("light"), val(args, "wall"), accent(args))
+    let .Some(list) = smooth.shell.demo.pick(mut st, name) else { return "unknown view: $name" }
+    let out = if args.len() > 1 { args[1].clone() } else { "out.png" }
+    // The first pass finds out which pictures are needed.
+    for _ in 0..2 {
+        let wanted: Vec<str> = []
+        let p = paint(gfx, st, list, scale, mut wanted)?
+        for k in wanted { if !st.icons.contains(k) { st.icons.insert(k.clone(), held(smooth.shell.icons.load(k))) } }
+        smooth.platform.image.save_png(out, p)?
+    }
+    ""
+}
+
+/// Something like the glass, for a picture that has no compositor behind it.
+priv fn glass(p: smooth.compose.Painter, st: smooth.shell.state.State, r: smooth.shapes.Rect, radius: f32) needs { smooth.win.Os } {
+    let shade = smooth.shapes.rgb(0).alpha(if st.pal.dark { 0.018 } else { 0.007 })
+    for i in 0u32..14 {
+        let g = (14 - i).to_f32() * 1.6
+        p.fill(smooth.shapes.rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, shade)
+    }
+    p.fill_gradient(r, radius, [(0.0, st.pal.tint_top), (1.0, st.pal.tint_bottom)], false)
+    p.stroke(r, radius, 1.0, st.pal.rim)
+}
+
+/// One view the way the compositor would show it. Answers the pictures that are missing.
+pub fn view(mut p: smooth.compose.Painter, st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, w: smooth.shell.state.What, r: smooth.shapes.Rect, mut wanted: Vec<str>) needs { smooth.shell.state.View } {
+    p.inner(r, { mut p =>
+        let ui = smooth.shell.ui.Ui.new(p.sub(p.area()), st, ctx)
+        smooth.shell.views.draw(mut ui, st, w)
+        p.end_sub(mut ui.p)
+        let out = std.mem.replace(mut ui.out, smooth.shell.ui.Out {})
+        for k in out.wanted { wanted.push(k.clone()) }
+        if out.ring is .Some(g) { p.stroke(g.r, g.radius, 2.0, st.pal.accent) }
+        for s in out.sprites { smooth.shell.ui.draw_sprite(p, st.pal, s.draw, s.r) }
+        if out.wave is .Some(b) {
+            let heights: Vec<f32> = [0.45, 0.8, 1.0, 0.6, 0.3]
+            for i in 0..heights.len() {
+                let h = b.r.h * heights[i]
+                p.fill(smooth.shapes.rect(b.r.x + i.to_f32() * 5.6, b.r.cy() - h / 2.0, 3.4, h), 1.7, b.color)
+            }
+        }
+        if out.marquee is .Some(m) { p.text(m.text, m.r, m.style) }
+        if out.caret is .Some(c) { p.fill(c, 0.8, st.pal.accent) }
+        for t in out.thumbs { p.fill_gradient(t.r, 9.0, [(0.0, smooth.shapes.rgb(0x2b3350)), (1.0, smooth.shapes.rgb(0x10131f))], false) }
+        if out.body is .Some(b) {
+            p.clip(b.r)
+            let q = p.sub(smooth.shapes.rect(b.r.x, b.r.y, b.r.w, b.h))
+            let inside = smooth.shell.ui.Ui.new(q, st, ctx)
+            smooth.shell.views.body(mut inside, st, w)
+            if inside.out.ring is .Some(g) { inside.p.stroke(g.r, g.radius, 2.0, st.pal.accent) }
+            if inside.out.caret is .Some(c) { inside.p.fill(c, 0.8, st.pal.accent) }
+            for k in inside.out.wanted { wanted.push(k.clone()) }
+            p.end_sub(mut inside.p)
+            p.unclip()
+        }
+    })
+}
+priv fn paint(gfx: smooth.compose.Gfx, st: smooth.shell.state.State, list: Vec<smooth.shell.state.What>, scale: f32, mut wanted: Vec<str>) -> smooth.platform.image.Pixels needs { Made } fails { smooth.win.Hr } {
+    let ctx = CTX
+    let (w, h) = (1920.0f32, 130.0f32)
+    if !list.is_empty() {
+        let s = smooth.shell.views.size(st, gfx.fonts, ctx, list[0])
+        w = s.0 + 80.0
+        h = s.1 + 80.0
+    }
+    let (pw, ph) = ((w * scale).to_u32(), (h * scale).to_u32())
+    let bgra = gfx.offscreen(pw, ph, scale, { mut p =>
+        if st.wallpaper is .Some(b) { p.image(b, p.area(), 0.0, 1.0) } else { p.fill_gradient(p.area(), 0.0, [(0.0, smooth.shapes.rgb(0x3a4a7a)), (1.0, smooth.shapes.rgb(0xb0688c))], true) }
+        if list.is_empty() {
+            for i in smooth.shell.layout.islands(st, gfx.fonts, mut ctx, .None) {
+                let r = i.r.offset(0.0, h - ctx.h)
+                let what: smooth.shell.state.What = .Island(i.island)
+                glass(p, st, r, smooth.shell.views.radius(what, r.h))
+                view(mut p, st, ctx, what, r, mut wanted)
+            }
+        } else {
+            let r = smooth.shapes.rect(40.0, 40.0, w - 80.0, h - 80.0)
+            glass(p, st, r, smooth.shell.views.radius(list[0], r.h))
+            view(mut p, st, ctx, list[0], r, mut wanted)
+        }
+    })?
+    smooth.platform.image.Pixels { w: pw, h: ph, bgra }
+}
+
+// Views taken apart.
+
+priv fn four(r: smooth.shapes.Rect) -> str { "[${num(r.x)},${num(r.y)},${num(r.w)},${num(r.h)}]" }
+priv fn num(v: f32) -> str { std.json.encode(v) }
+priv fn colour(c: smooth.shapes.Color) -> str { "[${num(c.r)},${num(c.g)},${num(c.b)},${num(c.a)}]" }
+priv fn text(s: str) -> str { std.json.encode(s) }
+priv fn island_name(i: smooth.core.config.Island) -> str { std.text.strip_prefix("$i".lower(), "island.") ?? "$i".lower() }
+
+/// The state of a name, with the pictures that were given.
+priv fn staged(args: Vec<str>) -> smooth.shell.state.State needs { Made } {
+    let st = smooth.shell.demo.demo(!args.contains("light"), .None, accent(args))
+    if !st.notes.is_empty() {
+        let n = st.notes[0].clone()
+        let face: Option<smooth.core.toast.Face> = if val(args, "face") is .Some(f) { .Some(smooth.core.toast.Face { path: f, round: true }) } else { .None }
+        st.notes[0] = smooth.platform.notify.Note { face, ..n }
+    }
+    if picture(val(args, "cover"), 640) is .Some(p) {
+        st.cover = .Some(smooth.shell.state.Cover { id: "cover", picture: smooth.compose.Bitmap.new(p.w, p.h, p.bgra).keep(), color: smooth.shapes.accent(p.rgba()) })
+    }
+    st
+}
+
+/// The parts of views, each in a file of its own and without the glass, for putting them together elsewhere.
+/// `layers.json` says where everything goes. A view can have a value: `pill-volume:0.4`, `search:timer 10`.
+priv fn layers(gfx: smooth.compose.Gfx, args: Vec<str>, scale: f32) needs { Made } fails { smooth.win.Hr } {
+    let dir = if args.len() > 1 { smooth.platform.util.forward(args[1]) } else { "." }
+    std.sys.Fs.make_dir_all(dir) catch { _ => () }
+    // Sharp enough to be seen from up close.
+    smooth.win.set_shared(smooth.shell.words.ICON, 256)
+    let icons: Map<str, Option<smooth.compose.Bitmap>> = Map.new()
+    icons.insert("Notes", held(picture(val(args, "icon"), 512)))
+    let face = val(args, "face") ?? ""
+    icons.insert("${smooth.shell.icons.FACE}$face", held(picture(val(args, "face"), 512)))
+    let entries: Vec<str> = []
+    let palette = ""
+    let n: u64 = 0
+    for i in 2..std.num.max(args.len(), 2) {
+        let full = args[i].clone()
+        if full == "light" || full == "pl" || full.contains("=") { continue }
+        let st = staged(args)
+        if part(gfx, mut st, full, n, dir, scale, mut icons, mut entries)? { palette = colours(st.pal) }
+        n += 1
+    }
+    if !palette.is_empty() { entries.push("\"palette\":$palette") }
+    std.sys.write_text("$dir/layers.json", "{${std.text.join(entries, ",")}}") catch { _ => () }
+}
+priv fn colours(p: smooth.shapes.Palette) -> str {
+    "{\"accent\":${colour(p.accent)},\"text\":${colour(p.text)},\"dim\":${colour(p.dim)},\"rim\":${colour(p.rim)},\"top\":${colour(p.tint_top)},\"bottom\":${colour(p.tint_bottom)}}"
+}
+/// One name of the list; `false` if there is no such view.
+priv fn part(gfx: smooth.compose.Gfx, mut st: smooth.shell.state.State, full: str, n: u64, dir: str, scale: f32, mut icons: Map<str, Option<smooth.compose.Bitmap>>, mut entries: Vec<str>) -> bool needs { Made } fails { smooth.win.Hr } {
+    let (name, value) = (full.clone(), "")
+    if full.contains(":") {
+        let i = full.find(":") ?? 0
+        name = full[0..i].clone()
+        value = full[i + 1..].clone()
+    }
+    let .Some(list) = smooth.shell.demo.pick(mut st, name) else { return false }
+    let number: f64 = std.num.parse_f64(value) catch { _ => -1.0 }
+    if name == "pill-volume" && number >= 0.0 { st.sound.volume = number.to_f32() }
+    if name == "pill-timer" && number >= 0.0 { st.timer = .Some(smooth.shell.state.Timer { total: 600, ends: smooth.win.now() + (number * 1.0e9).to_u64(), paused: .None, focus: false }) }
+    if name == "switcher" && number >= 0.0 {
+        st.selected = number.to_u64()
+        st.switch.truncate(6)
+    }
+    if name == "search" && !value.is_empty() {
+        st.set_draft(.Search, value)
+        st.results = smooth.shell.search.results(st, value)
+        st.selected = 0
+    }
+    let ctx = CTX
+    if !list.is_empty() {
+        let s = smooth.shell.views.size(st, gfx.fonts, ctx, list[0])
+        entries.push(one(gfx, mut st, ctx, list[0], smooth.shapes.rect(0.0, 0.0, s.0, s.1), full, "$dir/", "$n", scale, mut icons)?)
+        return true
+    }
+    for i in smooth.shell.layout.islands(st, gfx.fonts, mut ctx, .None) {
+        let own = island_name(i.island)
+        entries.push(one(gfx, mut st, ctx, .Island(i.island), i.r, "$full/$own", "$dir/", "$n$own", scale, mut icons)?)
+    }
+    true
+}
+/// Paints a view and its pictures, and answers the entry about it.
+priv fn one(gfx: smooth.compose.Gfx, mut st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, what: smooth.shell.state.What, r: smooth.shapes.Rect, key: str, dir: str, file: str, scale: f32, mut icons: Map<str, Option<smooth.compose.Bitmap>>) -> str needs { Made } fails { smooth.win.Hr } {
+    let out = smooth.shell.ui.Out {}
+    let (w, h) = ((r.w * scale).ceil().to_u32(), (r.h * scale).ceil().to_u32())
+    // Twice: the first time finds out which pictures are needed.
+    for _ in 0..2 {
+        for (k, b) in icons.entries() { st.icons.insert(k.clone(), b) }
+        let wanted: Vec<str> = []
+        let bgra = gfx.offscreen(w, h, scale, { mut p =>
+            let ui = smooth.shell.ui.Ui.new(p.sub(smooth.shapes.rect(0.0, 0.0, r.w, r.h)), st, ctx)
+            smooth.shell.views.draw(mut ui, st, what)
+            p.end_sub(mut ui.p)
+            out = std.mem.replace(mut ui.out, smooth.shell.ui.Out {})
+            if out.body is .Some(b) {
+                p.clip(b.r)
+                let inside = smooth.shell.ui.Ui.new(p.sub(smooth.shapes.rect(b.r.x, b.r.y, b.r.w, b.h)), st, ctx)
+                smooth.shell.views.body(mut inside, st, what)
+                for k in inside.out.wanted { wanted.push(k.clone()) }
+                p.end_sub(mut inside.p)
+                p.unclip()
+            }
+        })?
+        smooth.platform.image.save_png("$dir$file.png", smooth.platform.image.Pixels { w, h, bgra })?
+        for k in out.wanted { wanted.push(k.clone()) }
+        for k in wanted { if !icons.contains(k) { icons.insert(k.clone(), held(smooth.shell.icons.load(k))) } }
+    }
+    let sprites: Vec<str> = []
+    for i in 0..out.sprites.len() {
+        let s = out.sprites[i].clone()
+        let k = scale * 1.5
+        let (sw, sh) = ((s.r.w * k).ceil().to_u32(), (s.r.h * k).ceil().to_u32())
+        let bgra = gfx.offscreen(sw, sh, k, { mut p => smooth.shell.ui.draw_sprite(p, st.pal, s.draw, p.area()) })?
+        smooth.platform.image.save_png("$dir$file-$i.png", smooth.platform.image.Pixels { w: sw, h: sh, bgra })?
+        sprites.push("{\"key\":${text(s.key)},\"at\":${four(s.r)},\"file\":${text("$file-$i.png")}}")
+    }
+    let windows: Vec<str> = []
+    for t in out.thumbs { windows.push("{\"id\":${t.window},\"at\":${four(t.r)}}") }
+    let spots: Vec<str> = []
+    for s in out.spots { spots.push("{\"name\":${text(s.label)},\"at\":${four(s.r)}}") }
+    let ring = if out.ring is .Some(g) { "[${num(g.r.x)},${num(g.r.y)},${num(g.r.w)},${num(g.r.h)},${num(g.radius)}]" } else { "null" }
+    let wave = if out.wave is .Some(b) { "{\"at\":${four(b.r)},\"colour\":${colour(b.color)}}" } else { "null" }
+    let caret = if out.caret is .Some(c) { four(c) } else { "null" }
+    let head = "${text(key)}:{\"file\":${text("$file.png")},\"at\":${four(r)},\"radius\":${num(smooth.shell.views.radius(what, r.h))}"
+    "$head,\"sprites\":[${std.text.join(sprites, ",")}],\"ring\":$ring,\"wave\":$wave,\"caret\":$caret,\"windows\":[${std.text.join(windows, ",")}],\"spots\":[${std.text.join(spots, ",")}]}"
+}

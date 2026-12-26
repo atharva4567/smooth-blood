@@ -1,0 +1,175 @@
+namespace smooth.platform.keys_tests
+
+priv const LWIN: u16 = 0x5B
+priv const SHIFT: u16 = 0xA0
+priv const CTRL: u16 = 0xA2
+priv const ALT: u16 = 0xA4
+priv const ALT_GR: u16 = 0xA5
+priv const TAB: u16 = 0x09
+priv const V: u16 = 0x56
+
+priv const ALL: smooth.platform.keys.On = smooth.platform.keys.On { win: true, alt_tab: true, volume: true, clips: true, switching: false }
+
+priv fn run(mut m: smooth.platform.keys.Machine, on: smooth.platform.keys.On, keys: [(u16, bool)]) -> Vec<smooth.platform.keys.Verdict> {
+    let out: Vec<smooth.platform.keys.Verdict> = []
+    for k in keys { out.push(m.step(k.0, k.1, on)) }
+    out
+}
+priv fn fresh(on: smooth.platform.keys.On, keys: [(u16, bool)]) -> Vec<smooth.platform.keys.Verdict> {
+    let m = smooth.platform.keys.Machine {}
+    run(mut m, on, keys)
+}
+priv fn verdict(swallow: bool, mask: bool, key: Option<smooth.platform.keys.Key>) -> smooth.platform.keys.Verdict {
+    smooth.platform.keys.Verdict { swallow, mask, key }
+}
+priv fn untouched(v: [smooth.platform.keys.Verdict]) -> bool {
+    for x in v { if x != verdict(false, false, .None) { return false } }
+    v.len() > 0
+}
+
+test "Win alone opens Start and hides it from Windows" {
+    let v = fresh(ALL, [(LWIN, true), (LWIN, true), (LWIN, false)])
+    assert v[2] == verdict(false, true, .Some(.Win))
+    assert !v.any({ x => x.swallow })
+}
+test "shortcuts of Windows stay with Windows" {
+    // Win+E, Win+Shift+S
+    assert untouched(fresh(ALL, [(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)]))
+    assert untouched(fresh(ALL, [(LWIN, true), (SHIFT, true), (0x53, true), (0x53, false), (SHIFT, false), (LWIN, false)]))
+}
+test "numbered apps" {
+    let v = fresh(ALL, [(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)])
+    assert v[1] == verdict(true, false, .Some(.App(2, false)))
+    // Holding the key does not repeat.
+    assert v[2] == verdict(true, false, .None)
+    // Start must not open afterwards.
+    assert v[4] == verdict(false, true, .None)
+}
+test "what was copied" {
+    let press: Vec<(u16, bool)> = [(LWIN, true), (V, true), (V, true), (V, false), (LWIN, false)]
+    // With and without the Windows key itself; neither opens the Start menu of Windows afterwards.
+    for on in [ALL, smooth.platform.keys.On { win: false, ..ALL }] {
+        let v = fresh(on, press)
+        assert v[1] == verdict(true, false, .Some(.Clips))
+        assert v[2] == verdict(true, false, .None) && v[3].swallow
+        assert v[4] == verdict(false, true, .None)
+    }
+    // Otherwise the list of Windows opens, and Win+Shift+V is somebody else's.
+    assert untouched(fresh(smooth.platform.keys.On { clips: false, ..ALL }, press))
+    assert untouched(fresh(ALL, [(LWIN, true), (SHIFT, true), (V, true), (V, false)]))
+    // Nothing else is touched when only this is on.
+    assert untouched(fresh(smooth.platform.keys.On { win: false, ..ALL }, [(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]))
+}
+test "Alt+Tab" {
+    let m = smooth.platform.keys.Machine {}
+    let v = run(mut m, ALL, [(ALT, true), (TAB, true)])
+    assert v[1].key is .Some(.Switch(false))
+    v = run(mut m, smooth.platform.keys.On { switching: true, ..ALL }, [(TAB, false), (0x31, true), (ALT, false)])
+    assert v[1] == verdict(true, false, .Some(.SwitchKey(0x31)))
+    assert v[2] == verdict(false, true, .Some(.SwitchDone))
+}
+test "releases follow their presses" {
+    let w: u16 = 0x57
+    let m = smooth.platform.keys.Machine {}
+    // AltGr is Ctrl and Alt together; W was held before.
+    let _ = run(mut m, ALL, [(w, true), (CTRL, true), (ALT_GR, true), (TAB, true)])
+    let v = run(mut m, smooth.platform.keys.On { switching: true, ..ALL }, [(w, true), (w, false), (CTRL, false), (TAB, false), (0x31, true), (ALT_GR, false)])
+    // Repeats belong to the switcher.
+    assert v[0].swallow
+    // Windows saw these go down, and Tab it did not.
+    assert !v[1].swallow && !v[2].swallow && v[3].swallow
+    // Even when the switcher is gone.
+    assert run(mut m, ALL, [(0x31, false)])[0].swallow
+    // Win+3, and Win is let go first: what repeats now is typed.
+    v = run(mut m, ALL, [(LWIN, true), (0x33, true), (LWIN, false), (0x33, true), (0x33, false)])
+    assert v[1].swallow && !v[3].swallow && !v[4].swallow
+}
+test "a release that never came" {
+    let m = smooth.platform.keys.Machine {}
+    // Win+L; Win is let go on the lock screen.
+    let _ = run(mut m, ALL, [(LWIN, true), (0x4C, true)])
+    m.agree(0x41, smooth.platform.keys.Held { win: false, alt: false, shift: false, ctrl: false })
+    // Just the letter a.
+    assert m.step(0x41, true, ALL) == verdict(false, false, .None)
+}
+test "volume keys" {
+    let v = fresh(ALL, [(0xAF, true), (0xAF, true), (0xAF, false), (0xAD, true), (0xAD, true)])
+    assert v[0] == verdict(true, false, .Some(.VolumeUp)) && v[1] == v[0]
+    assert v[2] == verdict(true, false, .None)
+    // Holding it does not switch the sound on and off.
+    assert v[3].key is .Some(.Mute) && v[4] == verdict(true, false, .None)
+}
+test "everything off changes nothing" {
+    let off = smooth.platform.keys.On { win: false, alt_tab: false, volume: false, clips: false, switching: false }
+    assert untouched(fresh(off, [(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (0xAF, true)]))
+}
+test "keys travel as text" {
+    for k in [smooth.platform.keys.Key.Win, .App(8, true), .Switch(true), .SwitchKey(0x31), .Mute] {
+        let back: smooth.platform.keys.Key = std.json.decode(std.json.encode(k))?
+        assert back == k
+    }
+}
+/// Nothing is pressed and no hook installed here: only what the hook works with.
+test "the state survives in memory" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.alloc(std.mem.size_of<smooth.platform.keys.Machine>())
+        let m = smooth.platform.keys.Machine {}
+        let _ = m.step(LWIN, true, ALL)
+        let _ = m.step(0x33, true, ALL)
+        smooth.win.write(at, m)
+        let back = smooth.win.read<smooth.platform.keys.Machine>(at)
+        smooth.win.free(at)
+        let last = back.step(0x33, false, ALL)
+        assert last.swallow
+        last = back.step(LWIN, false, ALL)
+        assert last == verdict(false, true, .None)
+        // What `SendInput` is given: a key press as C lays it out.
+        let up = smooth.platform.keys.press(0x56, true)
+        let mem = smooth.win.alloc(40)
+        smooth.win.write(mem, up)
+        assert std.mem.size_of<smooth.win.INPUT>() == 40 && smooth.win.SIZEOF_INPUT == 40
+        assert smooth.win.read<u32>(mem) == 1 && smooth.win.read<u16>(mem + 8) == 0x56 && smooth.win.read<u32>(mem + 12) == 2 && smooth.win.word(mem, 3) == 0x534d4f4f
+        smooth.win.free(mem)
+        let pool = smooth.win.pool_new()
+        provide { smooth.win.Pooled(pool) } {
+            let _ = smooth.platform.keys.busy()
+            assert smooth.platform.keys.since_snip() is .None
+            smooth.platform.keys.set(smooth.platform.keys.ALT_TAB, true)
+            assert smooth.platform.keys.is_on(smooth.platform.keys.ALT_TAB) && !smooth.platform.keys.is_on(smooth.platform.keys.WIN)
+            smooth.platform.keys.set(smooth.platform.keys.ALT_TAB, false)
+        }
+        smooth.win.pool_free(pool)
+    } }
+}
+/// The hook is not installed; its function is called the way Windows would. The volume keys need no
+/// key pressed for real and slip nothing in.
+test "the hook answers and tells" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        let up: u16 = 0xAF
+        let down = smooth.win.WM_KEYDOWN.to_u64()
+        let event = smooth.win.alloc(smooth.win.SIZEOF_KBDLLHOOKSTRUCT.to_u64())
+        smooth.win.write(event, smooth.win.KBDLLHOOKSTRUCT { vk_code: up.to_u32() })
+        smooth.platform.keys.set(smooth.platform.keys.VOLUME, true)
+        // No memory yet: everything passes.
+        assert smooth.platform.keys.on_key(0, down, event.to_i64()) != 1
+        smooth.platform.keys.remember()
+        assert smooth.platform.keys.on_key(0, down, event.to_i64()) == 1
+        // Only `HC_ACTION` is about a key.
+        assert smooth.platform.keys.on_key(-1, down, event.to_i64()) != 1
+        assert smooth.platform.keys.on_key(0, smooth.win.WM_KEYUP.to_u64(), event.to_i64()) == 1
+        smooth.platform.keys.set(smooth.platform.keys.VOLUME, false)
+        assert smooth.platform.keys.on_key(0, down, event.to_i64()) != 1
+        // What we press ourselves is left alone.
+        smooth.platform.keys.set(smooth.platform.keys.VOLUME, true)
+        smooth.win.write(event, smooth.win.KBDLLHOOKSTRUCT { vk_code: up.to_u32(), dw_extra_info: 0x534d4f4f })
+        assert smooth.platform.keys.on_key(0, down, event.to_i64()) != 1
+        smooth.platform.keys.set(smooth.platform.keys.VOLUME, false)
+        smooth.platform.keys.forget()
+        smooth.win.free(event)
+        // Told once, for the press.
+        let .Some((kind, text)) = smooth.win.main_queue().next() else { fail smooth.win.Hr { code: -1 } }
+        let k: smooth.platform.keys.Key = std.json.decode(text)?
+        assert kind == smooth.platform.keys.KEY && k == .VolumeUp
+        assert smooth.win.main_queue().next() is .None
+    } }
+}

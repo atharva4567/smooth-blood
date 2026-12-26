@@ -1,0 +1,400 @@
+/// Quick settings: what the status island grows into.
+namespace smooth.shell.views.quick
+
+priv const W: f32 = 384.0
+priv const PAD: f32 = 16.0
+priv const TRAY_COLS: u64 = 8
+
+/// The icons of the notification area worth showing, by their number.
+priv fn tray(st: smooth.shell.state.State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..st.tray.len() { if !st.tray[i].hidden && !st.tray[i].of_windows() && st.tray[i].look != 0 { out.push(i) } }
+    out
+}
+/// The brightness of the screen this is on, or of the first that has one.
+priv fn brightness(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx) -> Option<smooth.platform.power.Screen> {
+    if (st.screens.find { s => s.monitor == ctx.monitor }) is .Some(s) { return .Some(s) }
+    st.screens.get_cloned(0)
+}
+priv fn sound_height(st: smooth.shell.state.State) -> f32 {
+    28.0 + st.sound.devices.len().to_f32() * 44.0 + 44.0 + std.num.max(st.sound.sessions.len(), 1).to_f32() * 56.0
+}
+
+pub fn size(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, q: smooth.shell.state.Quick) -> (f32, f32) {
+    let h: f32 = match q {
+        .Main => {
+            let sliders: f32 = if brightness(st, ctx) is .Some(_) { 2.0 } else { 1.0 }
+            let n = ((tray(st).len() + TRAY_COLS - 1) / TRAY_COLS).to_f32()
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + (if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 }) + 36.0
+        }
+        .Wifi | .Bluetooth => 440.0
+        .Sound => (PAD * 2.0 + 48.0 + sound_height(st)).min(620.0)
+        .Power => {
+            let battery: f32 = if st.battery is .Some(_) { 76.0 } else { 0.0 }
+            let mode: f32 = if st.mode is .Some(_) { 28.0 + 40.0 + 12.0 } else { 0.0 }
+            PAD * 2.0 + 48.0 + battery + mode + 28.0 + st.plans.len().to_f32() * 42.0 + 44.0
+        }
+    }
+    (W, h.min(ctx.h - 24.0))
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, q: smooth.shell.state.Quick) needs { smooth.shell.state.View } {
+    let a = ui.p.area().inset(PAD, PAD)
+    match q {
+        .Main => main_page(mut ui, st, a)
+        .Wifi => wifi(mut ui, st, a)
+        .Bluetooth => bluetooth(mut ui, st, a)
+        .Sound => {
+            head(mut ui, mut a, smooth.core.i18n.tr("Sound"))
+            ui.out.body = .Some(smooth.shell.ui.Body { r: a, h: sound_height(st) })
+        }
+        .Power => power(mut ui, st, a)
+    }
+}
+
+/// The line on top, with the way back. Returns what is left of it for a switch.
+priv fn bare_head(mut ui: smooth.shell.ui.Ui, mut a: smooth.shapes.Rect) -> smooth.shapes.Rect needs { smooth.shell.state.View } {
+    let h = a.cut_top(36.0)
+    let _ = a.cut_top(12.0)
+    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), smooth.shell.g.BACK, smooth.core.i18n.tr("Back"), .Open(.Quick(.Main)))
+    let _ = h.cut_left(8.0)
+    h
+}
+priv fn head(mut ui: smooth.shell.ui.Ui, mut a: smooth.shapes.Rect, title: str) needs { smooth.shell.state.View } {
+    let h = bare_head(mut ui, mut a)
+    ui.text(title, h, 15.0, 600, ui.c.text)
+}
+/// The same for a radio, which can be switched if there is one.
+priv fn radio_head(mut ui: smooth.shell.ui.Ui, mut a: smooth.shapes.Rect, title: str, on: Option<bool>, move act: smooth.shell.state.Act) needs { smooth.shell.state.View } {
+    let h = bare_head(mut ui, mut a)
+    if on is .Some(v) { ui.toggle(h.cut_right(46.0), v, title, act) }
+    ui.text(title, h, 15.0, 600, ui.c.text)
+}
+
+/// A wide tile: the left part switches, the arrow leads further.
+priv fn wide(mut ui: smooth.shell.ui.Ui, r: smooth.shapes.Rect, glyph: u16, title: str, sub: str, on: bool, move act: smooth.shell.state.Act, more: Option<smooth.shell.state.Quick>) needs { smooth.shell.state.View } {
+    let c = ui.c
+    ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card })
+    ui.spot(r, "$title: $sub", 17.0, act)
+    let n = ui.last()
+    ui.out.spots[n].role = .Toggle(on)
+    let a = r.inset(11.0, 0.0)
+    let i = a.cut_left(36.0).center(36.0, 36.0)
+    ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track })
+    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text })
+    let _ = a.cut_left(10.0)
+    if more is .Some(to) {
+        let b = a.cut_right(22.0)
+        ui.p.icon(smooth.shell.g.RIGHT, b, 11.0, c.dim)
+        ui.spot(smooth.shapes.rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), "$title: ${smooth.core.i18n.tr("more")}", 17.0, .Open(.Quick(to)))
+    }
+    ui.text(title, smooth.shapes.rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text)
+    ui.text(sub, smooth.shapes.rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim)
+}
+
+priv struct Tile { glyph: u16, label: str, on: Option<bool>, act: smooth.shell.state.Act }
+priv fn small(mut ui: smooth.shell.ui.Ui, r: smooth.shapes.Rect, t: Tile) needs { smooth.win.Os } {
+    let c = ui.c
+    let lit = t.on is .Some(v) && v
+    ui.p.fill(r, 15.0, if lit { c.accent } else { c.card })
+    ui.p.icon(t.glyph, smooth.shapes.rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text })
+    ui.center(t.label, smooth.shapes.rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim })
+    ui.spot(r, t.label, 15.0, t.act.clone())
+    let n = ui.last()
+    if t.on is .Some(v) { ui.out.spots[n].role = .Toggle(v) }
+}
+
+pub fn mode_name(m: smooth.platform.power.Mode) -> str needs { smooth.core.i18n.Lang } {
+    smooth.core.i18n.tr(match m {
+        .Efficiency => "Efficiency"
+        .Balanced => "Balanced"
+        .Performance => "Performance"
+    })
+}
+
+priv fn main_page(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let a = whole
+    let c = ui.c
+    let row = a.cut_top(62.0).columns(2, 8.0)
+    network_tile(mut ui, st, row[0])
+    bluetooth_tile(mut ui, st, row[1])
+    let _ = a.cut_top(8.0)
+    let row = a.cut_top(62.0).columns(2, 8.0)
+    sound_tile(mut ui, st, row[0])
+    let plan = if st.mode is .Some(m) { mode_name(m) } else if (st.plans.find { p => p.active }) is .Some(p) { p.name } else { "" }
+    let saver = (st.battery is .Some(b) && b.saver) || st.mode is .Some(.Efficiency)
+    wide(mut ui, row[1], if saver { smooth.shell.g.LEAF } else { smooth.shell.g.SPEED }, smooth.core.i18n.tr("Power"), plan, saver, .Open(.Quick(.Power)), .Some(.Power))
+    let _ = a.cut_top(12.0)
+    if brightness(st, ui.ctx) is .Some(s) {
+        ui.slider(a.cut_top(38.0), s.level, .Some(smooth.shell.g.SUN), smooth.core.i18n.tr("Brightness"), .Brightness(s.monitor))
+        let _ = a.cut_top(10.0)
+    }
+    ui.slider(a.cut_top(38.0), if st.sound.muted { 0.0 } else { st.sound.volume }, .Some(smooth.shell.views.bar.volume_glyph(st)), smooth.core.i18n.tr("Volume"), .Volume)
+    let _ = a.cut_top(10.0)
+
+    let all = tiles(st, c.dark)
+    for y in 0..2u64 {
+        let cells = a.cut_top(66.0).columns(4, 8.0)
+        for x in 0..4u64 { small(mut ui, cells[x], all[y * 4 + x]) }
+        let _ = a.cut_top(8.0)
+    }
+    let _ = a.cut_top(4.0)
+    background(mut ui, st, mut a)
+    let foot = a.cut_top(36.0)
+    ui.icon_button(foot.cut_right(36.0), smooth.shell.g.POWER, smooth.core.i18n.tr("Power"), .Open(.Menu(.Power)))
+    ui.icon_button(foot.cut_right(36.0), smooth.shell.g.SETTINGS, smooth.core.i18n.tr("Settings"), .Open(.Settings(.General)))
+    ui.icon_button(foot.cut_right(36.0), smooth.shell.g.LOCK, smooth.core.i18n.tr("Lock"), .Session(.Lock))
+    if st.battery is .Some(b) {
+        ui.p.icon(smooth.shell.views.bar.battery_glyph(b), foot.cut_left(24.0), 18.0, c.text)
+        let _ = foot.cut_left(6.0)
+        let left = if b.minutes is .Some(m) { " · ${smooth.core.date.span(m.to_i64() * 60)}" } else { "" }
+        ui.text("${b.percent}%$left", foot, 12.5, 400, c.dim)
+    } else if !st.in_use.microphone.is_empty() {
+        ui.p.icon(smooth.shell.g.MIC, foot.cut_left(20.0), 14.0, c.warn)
+        let _ = foot.cut_left(6.0)
+        ui.text("${st.app_name(st.in_use.microphone[0])} ${smooth.core.i18n.tr("is listening")}", foot, 12.5, 400, c.dim)
+    }
+}
+priv fn network_tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let name = if st.net.name.is_empty() { smooth.core.i18n.tr("Not connected") } else { st.net.name.clone() }
+    if st.net.wifi is .Some(on) {
+        if st.net.wireless || st.net.name.is_empty() {
+            let glyph = if on { smooth.shell.views.bar.net_glyph(st) } else { smooth.shell.g.WIFI[0] }
+            return wide(mut ui, r, glyph, "Wi-Fi", if on { name } else { smooth.core.i18n.tr("Off") }, on, .Wifi(!on), .Some(.Wifi))
+        }
+        // On a cable, but there is a radio as well.
+        return wide(mut ui, r, smooth.shell.views.bar.net_glyph(st), smooth.core.i18n.tr("Network"), name, st.net.online, .Open(.Quick(.Wifi)), .Some(.Wifi))
+    }
+    wide(mut ui, r, smooth.shell.views.bar.net_glyph(st), smooth.core.i18n.tr("Network"), name, st.net.online, .Url("ms-settings:network"), .None)
+}
+priv fn bluetooth_tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let there = st.net.bluetooth is .Some(_)
+    let on = st.net.bluetooth ?? false
+    let sub = if !there {
+        smooth.core.i18n.tr("Not available")
+    } else if !on {
+        smooth.core.i18n.tr("Off")
+    } else if (st.net.devices.find { d => d.connected }) is .Some(d) {
+        d.name
+    } else {
+        smooth.core.i18n.tr("On")
+    }
+    wide(mut ui, r, smooth.shell.g.BLUETOOTH, "Bluetooth", sub, on, .Bluetooth(!on), if there { .Some(.Bluetooth) } else { .None })
+}
+priv fn sound_tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let glyph = smooth.shell.g.SPEAKER
+    let name = smooth.core.i18n.tr("No output")
+    let there = false
+    if (st.sound.devices.find { d => d.id == st.sound.device }) is .Some(d) {
+        there = true
+        name = d.name
+        if d.headphones { glyph = smooth.shell.g.HEADPHONES }
+    }
+    wide(mut ui, r, glyph, smooth.core.i18n.tr("Sound"), name, !st.sound.muted && there, .Mute, .Some(.Sound))
+}
+priv fn tiles(st: smooth.shell.state.State, dark: bool) -> Vec<Tile> needs { smooth.core.i18n.Lang } {
+    let focus = st.timer is .Some(t) && t.focus
+    [
+        Tile { glyph: smooth.shell.g.BELL, label: smooth.core.i18n.tr("Quiet"), on: .Some(st.cfg.alerts.do_not_disturb), act: .Set(.Flip(.DoNotDisturb)) },
+        Tile { glyph: smooth.shell.g.FOCUS, label: smooth.core.i18n.tr("Focus"), on: .Some(focus), act: if focus { .TimerStop } else { .Focus } },
+        Tile { glyph: smooth.shell.g.BRUSH, label: smooth.core.i18n.tr(if dark { "Dark" } else { "Light" }), on: .Some(dark), act: .Set(.Theme(if dark { .Light } else { .Dark })) },
+        Tile { glyph: smooth.shell.g.PICTURE, label: smooth.core.i18n.tr("Screenshot"), on: .None, act: .Url("ms-screenclip:") },
+        Tile { glyph: smooth.shell.g.PICKER, label: smooth.core.i18n.tr("Colour picker"), on: .None, act: .ColorPicker },
+        Tile { glyph: smooth.shell.g.NIGHT, label: smooth.core.i18n.tr("Night light"), on: .None, act: .Url("ms-settings:nightlight") },
+        Tile { glyph: smooth.shell.g.CAST, label: smooth.core.i18n.tr("Cast"), on: .None, act: .Url("ms-settings-connectabledevices:devicediscovery") },
+        Tile { glyph: smooth.shell.g.ACCESS, label: smooth.core.i18n.tr("Accessibility"), on: .None, act: .Url("ms-settings:easeofaccess") },
+    ]
+}
+/// The icons of the notification area.
+priv fn background(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, mut a: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let icons = tray(st)
+    if icons.is_empty() { return }
+    ui.text(smooth.core.i18n.tr("In the background"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, ui.c.dim)
+    for y in 0..(icons.len() + TRAY_COLS - 1) / TRAY_COLS {
+        let cells = a.cut_top(42.0).columns(TRAY_COLS, 0.0)
+        for x in 0..std.num.min(TRAY_COLS, icons.len() - y * TRAY_COLS) {
+            let i = icons[y * TRAY_COLS + x]
+            let q = cells[x].center(38.0, 38.0)
+            let said = st.tray[i].tip.clone()
+            let tip = if said.is_empty() { smooth.core.i18n.tr("App in the background") } else { said.replace("\r", " ").replace("\n", " ") }
+            ui.spot(q, tip, 11.0, .Tray(i))
+            let n = ui.last()
+            ui.out.spots[n].alt = .TrayMenu(i)
+            ui.out.spots[n].tip = .Some(tip)
+            ui.picture(st, .File("tray:$i"), q.center(20.0, 20.0))
+        }
+    }
+    let _ = a.cut_top(8.0)
+}
+
+priv fn wifi(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let a = whole
+    let on = st.net.wifi ?? false
+    radio_head(mut ui, mut a, "Wi-Fi", st.net.wifi, .Wifi(!on))
+    ui.button(a.cut_bottom(36.0), .None, smooth.core.i18n.tr("Network settings"), .Normal, .Url("ms-settings:network-wifi"))
+    let _ = a.cut_bottom(10.0)
+    if !on {
+        ui.empty(a, smooth.shell.g.WIFI[0], smooth.core.i18n.tr("Wi-Fi is off"), "")
+    } else if st.net.blocked {
+        ui.empty(smooth.shapes.rect(a.x, a.y, a.w, a.h - 40.0), smooth.shell.g.PLACE, smooth.core.i18n.tr("Windows hides the network list"), smooth.core.i18n.tr("Allow location access for desktop apps"))
+        ui.button(smooth.shapes.rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), .None, smooth.core.i18n.tr("Open settings"), .Normal, .Url("ms-settings:privacy-location"))
+    } else if st.net.networks.is_empty() {
+        ui.empty(a, smooth.shell.g.WIFI[4], smooth.core.i18n.tr("Looking for networks…"), "")
+    } else {
+        let ask: f32 = if st.wifi_ask is .Some(_) { 46.0 } else { 0.0 }
+        ui.out.body = .Some(smooth.shell.ui.Body { r: a, h: st.net.networks.len().to_f32() * 48.0 + ask })
+    }
+}
+
+priv fn bluetooth(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let a = whole
+    let on = st.net.bluetooth ?? false
+    radio_head(mut ui, mut a, "Bluetooth", st.net.bluetooth, .Bluetooth(!on))
+    ui.button(a.cut_bottom(36.0), .Some(smooth.shell.g.ADD), smooth.core.i18n.tr("Devices"), .Normal, .Url("ms-settings:bluetooth"))
+    let _ = a.cut_bottom(10.0)
+    if !on {
+        ui.empty(a, smooth.shell.g.BLUETOOTH, smooth.core.i18n.tr("Bluetooth is off"), "")
+    } else if st.net.devices.is_empty() {
+        ui.empty(a, smooth.shell.g.BLUETOOTH, smooth.core.i18n.tr("No paired devices"), "")
+    } else {
+        ui.out.body = .Some(smooth.shell.ui.Body { r: a, h: st.net.devices.len().to_f32() * 48.0 })
+    }
+}
+
+priv fn power(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let a = whole
+    let c = ui.c
+    head(mut ui, mut a, smooth.core.i18n.tr("Power"))
+    if st.battery is .Some(b) {
+        let card = a.cut_top(64.0)
+        let _ = a.cut_top(12.0)
+        ui.card(card)
+        let r = card.inset(16.0, 0.0)
+        let ring = r.cut_left(44.0)
+        let col = if b.percent <= 15 && !b.plugged { c.bad } else { c.good }
+        ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent.to_f32() / 100.0, col, c.track)
+        let _ = r.cut_left(12.0)
+        ui.text("${b.percent}%", smooth.shapes.rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text)
+        let sub = if b.charging {
+            smooth.core.i18n.tr("Charging")
+        } else if b.plugged {
+            smooth.core.i18n.tr("Plugged in")
+        } else if b.minutes is .Some(m) {
+            "${smooth.core.date.span(m.to_i64() * 60)} ${smooth.core.i18n.tr("left")}"
+        } else {
+            smooth.core.i18n.tr("On battery")
+        }
+        ui.text(sub, smooth.shapes.rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim)
+    }
+    if st.mode is .Some(m) {
+        ui.text(smooth.core.i18n.tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim)
+        let items: Vec<smooth.shell.ui.Choice> = []
+        for x in [smooth.platform.power.Mode.Efficiency, .Balanced, .Performance] { items.push(smooth.shell.ui.Choice { label: mode_name(x), on: x == m, act: .Mode(x) }) }
+        ui.segments(a.cut_top(40.0), items)
+        let _ = a.cut_top(12.0)
+    }
+    ui.text(smooth.core.i18n.tr("Plan"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim)
+    for p in st.plans { choice(mut ui, a.cut_top(42.0).inset(0.0, 2.0), p.name, p.active, .Plan(p.id)) }
+    let _ = a.cut_top(8.0)
+    ui.button(a.cut_top(36.0), .None, smooth.core.i18n.tr("Power settings"), .Normal, .Url("ms-settings:powersleep"))
+}
+
+priv fn choice(mut ui: smooth.shell.ui.Ui, r: smooth.shapes.Rect, label: str, on: bool, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    let c = ui.c
+    ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card })
+    let a = r.inset(14.0, 0.0)
+    if on { ui.p.icon(smooth.shell.g.CHECK, a.cut_right(20.0), 13.0, c.accent) }
+    ui.text(label, a, 13.0, if on { 600 } else { 400 }, c.text)
+    ui.spot(r, label, 12.0, act)
+    let n = ui.last()
+    ui.out.spots[n].role = .Radio(on)
+}
+
+pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, q: smooth.shell.state.Quick) needs { smooth.shell.state.View } {
+    match q {
+        .Wifi => networks(mut ui, st)
+        .Bluetooth => devices(mut ui, st)
+        .Sound => sounds(mut ui, st)
+        _ => ()
+    }
+}
+priv fn networks(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = ui.p.area()
+    for w in st.net.networks {
+        let place = a.cut_top(48.0).inset(0.0, 2.0)
+        ui.spot(place, w.ssid, 12.0, if w.connected { .Disconnect } else { .Connect(w.ssid.clone(), w.secure && !w.known) })
+        let n = ui.last()
+        ui.out.spots[n].role = .Radio(w.connected)
+        let r = place.inset(12.0, 0.0)
+        let i: u64 = std.num.clamp(w.signal.to_u64() / 25, 1, 4)
+        ui.p.icon(smooth.shell.g.WIFI[i], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text })
+        let _ = r.cut_left(12.0)
+        if w.secure { ui.p.icon(smooth.shell.g.LOCK, r.cut_right(18.0), 11.0, c.faint) }
+        let (top, below) = (smooth.shapes.rect(r.x, r.y + 4.0, r.w, 20.0), smooth.shapes.rect(r.x, r.y + 22.0, r.w, 16.0))
+        if w.connected {
+            ui.text(w.ssid, top, 13.0, 600, c.text)
+            ui.text(smooth.core.i18n.tr("Connected"), below, 11.5, 400, c.dim)
+        } else if st.net.failed is .Some(f) && f == w.ssid {
+            ui.text(w.ssid, top, 13.0, 400, c.text)
+            ui.text(smooth.core.i18n.tr("Could not connect"), below, 11.5, 400, c.warn)
+        } else {
+            ui.text(w.ssid, r, 13.0, 400, c.text)
+        }
+        if st.wifi_ask is .Some(asked) && asked == w.ssid {
+            let f = a.cut_top(46.0).inset(0.0, 4.0)
+            ui.button(f.cut_right(90.0), .None, smooth.core.i18n.tr("Connect"), .Primary, .Submit(.WifiPassword))
+            let _ = f.cut_right(8.0)
+            ui.field(st, f, .WifiPassword, smooth.core.i18n.tr("Password"), .Some(smooth.shell.g.KEY), 13.0)
+        }
+    }
+}
+priv fn devices(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = ui.p.area()
+    for d in st.net.devices {
+        let r = a.cut_top(48.0).inset(12.0, 2.0)
+        ui.p.icon(smooth.shell.g.BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim })
+        let _ = r.cut_left(12.0)
+        if d.battery is .Some(b) { ui.right("$b%", r.cut_right(44.0), 12.5, 600, c.dim) }
+        ui.text(d.name, smooth.shapes.rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text)
+        ui.text(smooth.core.i18n.tr(if d.connected { "Connected" } else { "Paired" }), smooth.shapes.rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim)
+    }
+}
+priv fn sounds(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = ui.p.area()
+    ui.text(smooth.core.i18n.tr("Play through"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim)
+    for d in st.sound.devices { choice(mut ui, a.cut_top(44.0).inset(0.0, 2.0), d.name, d.id == st.sound.device, .Output(d.id.clone())) }
+    let _ = a.cut_top(12.0)
+    ui.text(smooth.core.i18n.tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim)
+    let _ = a.cut_top(4.0)
+    if st.sound.sessions.is_empty() { ui.text(smooth.core.i18n.tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint) }
+    for s in st.sound.sessions { session(mut ui, st, s, a.cut_top(56.0).inset(4.0, 2.0)) }
+}
+/// The volume of one program.
+priv fn session(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, s: smooth.platform.audio.Session, place: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let r = place
+    let name = if s.exe.is_empty() { smooth.core.i18n.tr("System sounds") } else { st.app_name(s.exe) }
+    let i = r.cut_left(32.0).center(30.0, 30.0)
+    if s.exe.is_empty() { ui.p.icon(smooth.shell.g.SPEAKER, i, 18.0, c.dim) } else { ui.picture(st, .App(s.exe.clone()), i) }
+    ui.spot(i, "${smooth.core.i18n.tr(if s.muted { "Unmute" } else { "Mute" })} $name", 9.0, .MuteApp(s.exe.clone(), !s.muted))
+    let n = ui.last()
+    ui.out.spots[n].role = .Toggle(s.muted)
+    let _ = r.cut_left(12.0)
+    let top = r.cut_top(24.0)
+    ui.right(if s.muted { smooth.core.i18n.tr("Muted") } else { smooth.shell.views.bar.percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim)
+    ui.text(name, top, 12.5, 600, c.text)
+    let line = r.cut_top(18.0)
+    let v = if s.muted { 0.0 } else { s.volume }
+    let b = smooth.shapes.rect(line.x, line.cy() - 3.0, line.w, 6.0)
+    ui.p.fill(b, 3.0, c.track)
+    ui.p.fill(smooth.shapes.rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent)
+    ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35))
+    ui.spot(line, name, 0.0, .Slide(.App(s.exe.clone())))
+    let n = ui.last()
+    ui.out.spots[n].role = .Slider
+    ui.out.spots[n].glow = .None
+    ui.out.spots[n].value = v
+}

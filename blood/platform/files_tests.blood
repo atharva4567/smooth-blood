@@ -1,0 +1,22 @@
+namespace smooth.platform.files_tests
+
+test "words for the index" {
+    assert smooth.platform.files.filter("  tax 2024* ") == "System.FileName:~=\"tax\" AND System.FileName:~=\"2024\""
+    assert smooth.platform.files.filter("a\" OR (b:c)") == "System.FileName:~=\"a\" AND System.FileName:~=\"OR\" AND System.FileName:~=\"bc\""
+    assert smooth.platform.files.filter(" * () ") == ""
+}
+test "the index answers" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let _ = smooth.win.co_initialize_ex_raw(0, smooth.win.COINIT_MULTITHREADED.to_u32())
+            assert smooth.platform.files.search("\"", 5)?.is_empty()
+            // What there is on this computer is unknown, but not more than asked for, and it fits.
+            let hits = smooth.platform.files.search("e", 5)?
+            assert hits.len() <= 5
+            assert hits.all { h => h.path.ends_with(h.name) && h.name.lower().contains("e") }
+            assert smooth.platform.files.search("smooth no such name 9f3a", 5)?.is_empty()
+        }
+        smooth.win.pool_free(at)
+    } }
+}

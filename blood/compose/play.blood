@@ -1,0 +1,229 @@
+/// What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
+/// light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
+namespace smooth.compose
+
+/// How far something is from its place, and how large.
+@derive(Copy)
+pub struct Away {
+    pub x: f32
+    pub y: f32
+    pub scale: f32
+}
+
+/// Takes a piece of glass over the edge of the screen and back. What the glass does by itself
+/// happens inside, so neither has to know about the other.
+pub struct Carrier {
+    pub visual: smooth.win.IContainerVisual
+    /// From when on nothing of it can be seen.
+    gone: Option<u64>
+}
+pub fn Carrier.new(gfx: Gfx, glass: Glass) -> Carrier needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let v = gfx.compositor.create_container_visual()?
+    add(v.p, glass.root.p)?
+    glass.rest(v.p)?
+    Carrier { visual: v.keep(), gone: .None }
+}
+pub fn Carrier.drop(c: Carrier) needs { smooth.win.Os } {
+    take_out(c.visual.p)
+    c.visual.drop()
+}
+/// Out of sight, at once.
+pub fn Carrier.stow(mut c: Carrier) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    c.gone = .Some(smooth.win.now())
+    fade(c.visual.p, .None, 0.0, 0, 0)?
+}
+/// Come from there to where it belongs. If it has not quite left yet, it just turns around.
+pub fn Carrier.enter(mut c: Carrier, start: Away, on: Option<smooth.motion.Spring>, after: u64, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let hidden = if c.gone is .Some(t) { smooth.win.now() >= t } else { false }
+    c.gone = .None
+    let wait: u64 = if hidden { after } else { 0 }
+    let v = c.visual.p
+    go(v, "Offset.X", when(hidden, start.x), 0.0, on, wait)?
+    go(v, "Offset.Y", when(hidden, start.y), 0.0, on, wait)?
+    scale(v, when(hidden, start.scale), 1.0, on, wait)?
+    fade(v, when(hidden, 0.0), 1.0, time, wait)?
+}
+priv fn when(yes: bool, v: f32) -> Option<f32> { if yes { .Some(v) } else { .None } }
+/// Go there and disappear.
+pub fn Carrier.leave(mut c: Carrier, to: Away, on: Option<smooth.motion.Spring>, after: u64, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    c.gone = .Some(smooth.win.now() + after + time)
+    let v = c.visual.p
+    go(v, "Offset.X", .None, to.x, on, after)?
+    go(v, "Offset.Y", .None, to.y, on, after)?
+    scale(v, .None, to.scale, on, after)?
+    fade(v, .None, 0.0, time, after)?
+}
+
+/// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
+/// The centre point of the visual is where it stands.
+pub fn hop(v: u64, up: f32, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if time == 0 { return }
+    let c = compositor_of(v)?
+    let rise = bezier(c, 0.2, 0.75, 0.45, 1.0)?
+    let fall = bezier(c, 0.55, 0.0, 0.8, 0.25)?
+    let t = span(time)
+    animate(v, "Offset.Y", keyed(c, [(0.08, 0.0, fall), (0.36, -up, rise), (0.64, 0.0, fall), (0.80, -up * 0.16, rise), (1.0, 0.0, fall)], t)?)?
+    animate(v, "Scale.X", keyed(c, [(0.08, 1.08, fall), (0.24, 0.95, rise), (0.60, 0.98, fall), (0.70, 1.10, rise), (1.0, 1.0, rise)], t)?)?
+    animate(v, "Scale.Y", keyed(c, [(0.08, 0.88, fall), (0.24, 1.07, rise), (0.60, 1.02, fall), (0.70, 0.88, rise), (1.0, 1.0, rise)], t)?)?
+}
+/// Sink by about `down` pixels and come back up: what it stands for went away.
+pub fn dip(v: u64, down: f32, on: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if on is .Some(s) {
+        let a = spring_animation(compositor_of(v)?, s, .None, 0.0)?
+        smooth.win.IScalarNaturalMotionAnimation.of(a)?.set_initial_velocity(down * s.omega * 1.7)?
+        animate(v, "Offset.Y", a)?
+        scale(v, .None, 1.0, on, 0)?
+    }
+}
+
+/// Round light, fading towards its rim.
+priv fn light(c: smooth.win.ICompositor, col: smooth.shapes.Color) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = smooth.win.ICompositorWithRadialGradient.of(c.p)?.create_radial_gradient_brush()?
+    for (at, k) in [(0.0f32, 1.0f32), (0.35, 0.62), (0.7, 0.18), (1.0, 0.0)] { let _ = stop(c, b.p, at, col.alpha(col.a * k))? }
+    brush_of(b.p)?
+}
+
+/// Something in the air above everything else, with its shadow. `w` and `h` as they are on the screen.
+priv fn afloat(gfx: Gfx, w: f32, h: f32, k: f32, draw: (mut Painter) -> ()) -> smooth.win.IContainerVisual needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let l = gfx.layer()?
+    l.paint(w / k, h / k, k, draw)?
+    let shadow = smooth.win.ICompositor2.of(gfx.compositor.p)?.create_drop_shadow()?
+    shadow.set_mask(brush_of(l.brush().p)?)?
+    shadow.set_blur_radius(26.0 * k)?
+    shadow.set_offset(v3(0.0, 8.0 * k))?
+    shadow.set_opacity(0.45)?
+    smooth.win.ISpriteVisual2.of(l.visual().p)?.set_shadow(smooth.win.query(shadow.p, smooth.win.IID_ICompositionShadow)?)?
+    let v = gfx.compositor.create_container_visual()?
+    add(v.p, l.visual().p)?
+    v
+}
+
+/// What hangs on the pointer while it is dragged. It leans back from the way it goes.
+@derive(Copy)
+pub struct Held {
+    /// Its origin is the pointer.
+    pub root: smooth.win.IContainerVisual
+    body: smooth.win.IContainerVisual
+}
+/// `grip` is the place in the picture the pointer has it by.
+pub fn Held.new(gfx: Gfx, b: Bitmap, size: (f32, f32), grip: (f32, f32), k: f32, spring: Option<smooth.motion.Spring>) -> Held needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let body = afloat(gfx, size.0, size.1, k, { mut p => p.image(b, p.area(), 0.0, 1.0) })?
+    let me = visual(body.p)?
+    me.set_center_point(v3(grip.0, grip.1))?
+    me.set_offset(v3(-grip.0, -grip.1))?
+    // The place below it can still be made out.
+    me.set_opacity(0.92)?
+    if spring is .Some(_) { scale(body.p, .Some(1.18), 1.0, spring, 0)? }
+    let root = gfx.compositor.create_container_visual()?
+    add(root.p, body.p)?
+    Held { root: root.keep(), body: body.keep() }
+}
+pub fn Held.drop(h: Held) needs { smooth.win.Os } {
+    take_out(h.root.p)
+    h.let_go()
+}
+/// Nobody moves it any more, but it stays on the screen.
+pub fn Held.let_go(h: Held) needs { smooth.win.Os } {
+    h.root.drop()
+    h.body.drop()
+}
+pub fn Held.at(h: Held, x: f32, y: f32) needs { smooth.win.Os } fails { smooth.win.Hr } { visual(h.root.p)?.set_offset(v3(x, y))? }
+pub fn Held.lean(h: Held, degrees: f32, spring: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    go(h.body.p, "RotationAngleInDegrees", .None, degrees, spring, 0)?
+}
+/// It goes into what it was dropped on.
+pub fn Held.leave(h: Held, spring: Option<smooth.motion.Spring>, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    scale(h.body.p, .None, 0.35, spring, 0)?
+    fade(h.body.p, .None, 0.0, time, 0)?
+}
+
+/// A picture that flies from one place to another and shrinks on the way. `start` and `to` have the
+/// same shape. A `fresh` one pops up where it starts. It is gone when `time` is over.
+pub fn fly(gfx: Gfx, b: Bitmap, k: f32, start: smooth.shapes.Rect, to: smooth.shapes.Rect, radius: f32, fresh: bool, time: u64) -> smooth.win.IContainerVisual needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = gfx.compositor
+    // It lands with the corners of the place it lands on.
+    let q = radius * start.w / to.w.max(1.0)
+    let v = afloat(gfx, start.w, start.h, k, { mut p =>
+        p.image(b, p.area(), q / k, 1.0)
+        p.stroke(p.area(), q / k, 1.0, smooth.shapes.WHITE.alpha(0.28))
+    })?
+    // The way starts slowly and ends fast on one axis, the other way round on the other: a curve.
+    let side = bezier(c, 0.5, 0.0, 0.3, 1.0)?
+    let down = bezier(c, 0.6, -0.12, 0.45, 1.0)?
+    let small = to.w / start.w.max(1.0)
+    leg(c, v.p, "Offset.X", start.cx() - start.w * 0.35, start.x, to.x, side, fresh, time)?
+    leg(c, v.p, "Offset.Y", start.cy() - start.h * 0.35, start.y, to.y, down, fresh, time)?
+    leg(c, v.p, "Scale.X", 0.7, 1.0, small, side, fresh, time)?
+    leg(c, v.p, "Scale.Y", 0.7, 1.0, small, side, fresh, time)?
+    if fresh { shine(v.p, [(0.0, 0.0, 0), (0.12, 1.0, 0), (1.0, 1.0, 0)], time)? }
+    v
+}
+/// One number of a flight: where it pops up from, where it is then, and where it ends.
+priv fn leg(c: smooth.win.ICompositor, v: u64, name: str, start: f32, there: f32, end: f32, on: u64, fresh: bool, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let keys: Vec<(f32, f32, u64)> = []
+    if fresh {
+        keys.push((0.0, start, 0))
+        keys.push((0.24, there, bezier(c, 0.2, 0.9, 0.3, 1.0)?))
+    } else { keys.push((0.0, there, 0)) }
+    keys.push((1.0, end, on))
+    animate(v, name, keyed(c, keys, span(time))?)?
+}
+
+/// Light that spreads from the point of a click inside a rounded place. Stays for `time`.
+pub fn bloom(gfx: Gfx, r: smooth.shapes.Rect, radius: f32, at: (f32, f32), col: smooth.shapes.Color, time: u64) -> smooth.win.IContainerVisual needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = gfx.compositor
+    let spot = c.create_container_visual()?
+    let me = visual(spot.p)?
+    me.set_offset(v3(r.x, r.y))?
+    me.set_size(v2(r.w, r.h))?
+    let geo = rounded(c)?
+    geo.set_size(v2(r.w, r.h))?
+    let q = radius.min(r.w / 2.0).min(r.h / 2.0)
+    geo.set_corner_radius(v2(q, q))?
+    clip_to(c, spot.p, geo.p)?
+    let (x, y) = (at.0 - r.x, at.1 - r.y)
+    // As far as the furthest corner.
+    let (fx, fy) = (x.max(r.w - x), y.max(r.h - y))
+    let reach = (fx * fx + fy * fy).sqrt() * 1.35
+    let v = c.create_sprite_visual()?
+    let shape = visual(v.p)?
+    shape.set_size(v2(reach * 2.0, reach * 2.0))?
+    shape.set_offset(v3(x - reach, y - reach))?
+    shape.set_center_point(v3(reach, reach))?
+    v.set_brush(light(c, col)?)?
+    add(spot.p, v.p)?
+    zoom(v.p, .Some(0.12), 1.0, time)?
+    shine(v.p, [(0.0, 0.7, 0), (0.15, 1.0, 0), (0.4, 0.75, 0), (1.0, 0.0, 0)], time)?
+    spot
+}
+/// Brightness over time.
+priv fn shine(v: u64, keys: [(f32, f32, u64)], time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    animate(v, "Opacity", keyed(compositor_of(v)?, keys, at_least_a_moment(time))?)?
+}
+
+/// A glow on the edge of the screen where the pointer touches it.
+@derive(Copy)
+pub struct Touch {
+    pub visual: smooth.win.ISpriteVisual
+    size: (f32, f32)
+}
+pub fn Touch.new(gfx: Gfx, size: (f32, f32), col: smooth.shapes.Color) -> Touch needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let v = gfx.compositor.create_sprite_visual()?
+    let me = visual(v.p)?
+    me.set_size(v2(size.0, size.1))?
+    me.set_center_point(v3(size.0 / 2.0, size.1 / 2.0))?
+    v.set_brush(light(gfx.compositor, col)?)?
+    me.set_opacity(0.0)?
+    Touch { visual: v.keep(), size }
+}
+pub fn Touch.drop(t: Touch) needs { smooth.win.Os } {
+    take_out(t.visual.p)
+    t.visual.drop()
+}
+/// Light up around a point and go out again.
+pub fn Touch.at(t: Touch, x: f32, y: f32, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if time == 0 { return }
+    visual(t.visual.p)?.set_offset(v3(x - t.size.0 / 2.0, y - t.size.1 / 2.0))?
+    shine(t.visual.p, [(0.0, 0.0, 0), (0.16, 1.0, 0), (1.0, 0.0, 0)], time)?
+    zoom(t.visual.p, .Some(0.35), 1.0, time)?
+}

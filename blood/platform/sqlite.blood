@@ -1,0 +1,52 @@
+/// Reading the databases of other programs, with the SQLite that comes with Windows.
+namespace smooth.platform.sqlite
+
+priv const READONLY: i32 = 1
+priv const ROW: i32 = 100
+priv const DONE: i32 = 101
+
+/// Open only as long as it is needed: a program may want to replace its file. Whoever opened it
+/// calls `close`.
+@derive(Copy) pub struct Db { priv p: u64 }
+
+/// UTF-8 with a zero at the end.
+priv fn plain(s: str) -> u64 needs { smooth.win.Os } {
+    let at = smooth.win.scratch(s.len() + 1)
+    smooth.win.put_bytes(at, std.bytes.of_str(s))
+    at
+}
+
+pub fn Db.open(path: str) -> Option<Db> needs { smooth.win.Os } {
+    let p: u64 = 0
+    let ok = smooth.win.sqlite3_open_v2(plain(path), mut p, READONLY, 0) == 0
+    if ok { return .Some(Db { p }) }
+    // It has to be closed even when opening it failed.
+    let _ = smooth.win.sqlite3_close(p)
+    .None
+}
+pub fn Db.close(db: Db) needs { smooth.win.Os } { let _ = smooth.win.sqlite3_close(db.p) }
+
+/// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the
+/// question makes no sense there, for example after an update of that program.
+pub fn Db.rows(db: Db, sql: str, arg: i64) -> Option<Vec<Vec<str>>> needs { smooth.win.Os } {
+    let st: u64 = 0
+    if smooth.win.sqlite3_prepare_v2(db.p, plain(sql), -1, mut st, 0) != 0 { return .None }
+    // Refused when there is no `?1`, which is fine.
+    let _ = smooth.win.sqlite3_bind_int64(st, 1, arg)
+    let out: Vec<Vec<str>> = []
+    let end = smooth.win.sqlite3_step(st)
+    while end == ROW {
+        let row: Vec<str> = []
+        for i in 0..smooth.win.sqlite3_column_count(st) { row.push(text(st, i)) }
+        out.push(row)
+        end = smooth.win.sqlite3_step(st)
+    }
+    let _ = smooth.win.sqlite3_finalize(st)
+    if end == DONE { .Some(out) } else { .None }
+}
+priv fn text(st: u64, i: i32) -> str needs { smooth.win.Os } {
+    let p = smooth.win.sqlite3_column_blob(st, i)
+    let n = smooth.win.sqlite3_column_bytes(st, i)
+    if p == 0 || n <= 0 { return "" }
+    std.text.from_utf8_lossy(smooth.win.bytes_at(p, n.to_u64()))
+}

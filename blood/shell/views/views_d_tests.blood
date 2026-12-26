@@ -1,0 +1,304 @@
+/// Paints the panels into memory, with made-up things to show.
+namespace smooth.shell.views.d_tests
+
+priv fn start() -> smooth.compose.Gfx needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.ro_initialize(smooth.win.RO_INIT_SINGLETHREADED) catch { _ => () }
+    // The compositor wants a queue on its thread; a second one for the same thread is refused.
+    let _ = smooth.win.create_dispatcher_queue_controller_raw(smooth.win.DispatcherQueueOptions { dw_size: 12, thread_type: 2, apartment_type: 0 }, smooth.win.scratch(8))
+    smooth.compose.Gfx.new()?
+}
+
+priv enum View { Home, Start, Menu(smooth.shell.state.Menu), Switcher, Update, Welcome(u8) }
+
+priv fn state() -> smooth.shell.state.State {
+    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
+    let st = smooth.shell.state.State.new(smooth.core.config.Config.default(), look, 1_790_000_000)
+    st.user = "Ada Example"
+    st
+}
+/// One in which there is something of everything.
+priv fn full() -> smooth.shell.state.State needs { smooth.shell.state.View } {
+    let st = state()
+    for n in ["Notepad", "Paint", "Mail", "Browser", "A program with a long name", "Terminal", "Player"] { st.apps.push(smooth.platform.apps.App { id: n.lower(), name: n.clone(), target: "C:\\Apps\\$n.exe", remove: .List }) }
+    for n in ["notepad", "paint", "mail", "browser", "terminal", "player", "a program with a long name"] { st.taskbar_pins.push(n.clone()) }
+    for n in ["Letter.docx", "Budget.xlsx", "Holiday.jpg"] { st.recent.push((n.clone(), "C:\\Things\\$n")) }
+    st.tasks = [smooth.core.tasks.Task { id: "notepad", windows: [1, 2], pinned: true }, smooth.core.tasks.Task { id: "paint", windows: [], pinned: false }]
+    for i in 1..=5u64 {
+        st.wins.push(smooth.platform.wins.Win { hwnd: i, title: "Window number $i", aumid: "", exe: "", pid: 1, minimized: i == 3, monitor: 0 })
+        st.owner.insert(i, "notepad")
+    }
+    st.track = .Some(smooth.platform.media.Track { app: "player", title: "A song", artist: "Somebody", cover: 0, playing: true, position: 61.0, duration: 200.0, at: smooth.win.now(), can_next: true, can_prev: true, can_seek: true, sources: 2 })
+    let utc = smooth.platform.util.now()
+    let _ = st.stash.push(.Text("Some words to keep"), utc - 200_000, .None)
+    let _ = st.stash.push(.Text("https://www.example.com/"), utc - 7300, .None)
+    let _ = st.stash.push(.Files([r"C:\Things\One.txt", r"C:\Things\Two.txt"]), utc - 600, .None)
+    let _ = st.stash.push(.Text("#3388ff"), utc - 60, .None)
+    let _ = st.stash.push(.Code { code: "482913", from: "Mail" }, utc, .None)
+    let today = st.today()
+    st.todos = [smooth.core.store.Todo { text: "Water the plants", done: false, day: today }, smooth.core.store.Todo { text: "Pay the bill", done: true, day: today }]
+    st.notes = [smooth.platform.notify.Note { id: 5, app: "Mail", aumid: "mail", title: "Lunch?", body: "At one,\nat the usual place", at: utc - 300 }, smooth.platform.notify.Note { id: 6, app: "Paint", title: "Saved", at: utc }]
+    for i in 0..5i64 { st.events.push(smooth.core.ics.Event { title: "Meeting $i", start: today.at(8 * 60 + i * 120), end: today.at(9 * 60 + i * 120), all_day: false, place: "Room $i" }) }
+    st.own = [smooth.core.store.OwnEvent { title: "Birthday", start: today.at(0) }]
+    st.update.release = .Some(release(9))
+    st
+}
+priv fn release(major: u32) -> smooth.core.release.Release {
+    let notes: Vec<smooth.core.release.Note> = [.Head("New")]
+    for i in 0..9u64 { notes.push(.Item("Thing number $i, which takes more words to explain than fit in a single line of the panel")) }
+    notes.push(.Text("That is all."))
+    smooth.core.release.Release { version: smooth.core.release.Version.new(major, 1, 0), notes, url: "", api: "", size: 1, sum: "", page: "https://example.com/changes" }
+}
+
+priv fn size(g: smooth.compose.Gfx, st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, v: View) -> (f32, f32) needs { smooth.shell.state.View } {
+    match v {
+        .Home => smooth.shell.views.home.size(st, ctx)
+        .Start => smooth.shell.views.start.size(st, ctx)
+        .Menu(m) => smooth.shell.views.menu.size(st, g.fonts, m)
+        .Switcher => smooth.shell.views.switcher.size(st, ctx)
+        .Update => smooth.shell.views.update.size(st, g.fonts, ctx)
+        .Welcome(_) => smooth.shell.views.welcome.SIZE
+    }
+}
+priv fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, v: View) needs { smooth.shell.state.View } {
+    match v {
+        .Home => smooth.shell.views.home.draw(mut ui, st)
+        .Start => smooth.shell.views.start.draw(mut ui, st)
+        .Menu(m) => smooth.shell.views.menu.draw(mut ui, st, m)
+        .Switcher => smooth.shell.views.switcher.draw(mut ui, st)
+        .Update => smooth.shell.views.update.draw(mut ui, st)
+        .Welcome(step) => smooth.shell.views.welcome.draw(mut ui, st, step)
+    }
+}
+priv fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, v: View) needs { smooth.shell.state.View } {
+    match v {
+        .Home => smooth.shell.views.home.body(mut ui, st)
+        .Start => smooth.shell.views.start.body(mut ui, st)
+        .Update => smooth.shell.views.update.body(mut ui, st)
+        _ => ()
+    }
+}
+priv struct Seen { front: smooth.shell.ui.Out = smooth.shell.ui.Out {}, body: smooth.shell.ui.Out = smooth.shell.ui.Out {} }
+/// Whether something with that name can be clicked, and does that.
+priv fn Seen.has(s: Seen, label: str) -> bool { (s.front.spots.any { p => p.label == label }) || (s.body.spots.any { p => p.label == label }) }
+priv fn Seen.spot(s: Seen, label: str) -> smooth.shell.ui.Spot {
+    for p in s.front.spots { if p.label == label { return p.clone() } }
+    for p in s.body.spots { if p.label == label { return p.clone() } }
+    assert label == ""
+    s.front.spots[0].clone()
+}
+
+priv fn inside(spots: Vec<smooth.shell.ui.Spot>, w: f32, h: f32) {
+    for s in spots {
+        assert !s.label.is_empty()
+        assert s.r.w > 0.0 && s.r.h > 0.0 && s.r.x >= 0.0 && s.r.y >= 0.0 && s.r.right() <= w + 0.1 && s.r.bottom() <= h + 0.1
+    }
+}
+/// Paints a panel and what scrolls in it, and checks that everything that can be clicked is within.
+priv fn paint(g: smooth.compose.Gfx, name: str, st: smooth.shell.state.State, v: View, w: f32, h: f32) -> Seen needs { smooth.shell.state.View } fails { smooth.win.Hr } {
+    let ctx = smooth.shell.ui.Ctx { w, h }
+    let s = size(g, st, ctx, v)
+    assert s.0 <= w && s.1 <= h && s.0 > 40.0 && s.1 > 20.0
+    let k: f32 = 1.5
+    let (pw, ph) = ((s.0 * k).ceil().to_u32(), (s.1 * k).ceil().to_u32())
+    let seen = Seen {}
+    let px = g.offscreen(pw, ph, k, { mut p =>
+        p.fill(p.area(), 0.0, st.pal.solid)
+        let ui = smooth.shell.ui.Ui.new(p.sub(p.area()), st, ctx)
+        draw(mut ui, st, v)
+        p.end_sub(mut ui.p)
+        if ui.out.ring is .Some(r) { p.stroke(r.r, r.radius, 2.0, st.pal.accent) }
+        if ui.out.body is .Some(b) {
+            p.clip(b.r)
+            let low = smooth.shell.ui.Ui.new(p.sub(smooth.shapes.rect(b.r.x, b.r.y, b.r.w, b.h)), st, ctx)
+            body(mut low, st, v)
+            p.end_sub(mut low.p)
+            p.unclip()
+            seen.body = low.out.clone()
+        }
+        seen.front = ui.out.clone()
+    })?
+    inside(seen.front.spots, s.0, s.1)
+    if seen.front.body is .Some(b) {
+        assert b.r.w > 0.0 && b.r.h > 0.0 && b.r.right() <= s.0 && b.r.bottom() <= s.1
+        inside(seen.body.spots, b.r.w, b.h)
+    }
+    // More than the background was painted.
+    let ink = false
+    for i in 0..px.len() / 4 { if px[i * 4] != px[0] || px[i * 4 + 1] != px[1] || px[i * 4 + 2] != px[2] { ink = true } }
+    assert ink
+    // To look at them: a folder for the pictures.
+    if smooth.platform.util.env("SMOOTH_PICTURES") is .Some(dir) { smooth.platform.image.save_png("$dir/$name.png", smooth.platform.image.Pixels { w: pw, h: ph, bgra: px })? }
+    seen
+}
+
+test "home" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = start()?
+            let bare = paint(g, "home_empty", state(), .Home, 1366.0, 768.0)?
+            assert bare.front.body is .None && bare.has("Set a timer") && bare.has("Focus 25") && !bare.has("Play") && !bare.has("Today")
+
+            let st = full()
+            let s = paint(g, "home_full", st, .Home, 1920.0, 1080.0)?
+            assert s.has("Pause") && s.has("Another player") && s.has("Update to 9.1.0")
+            assert s.spot("Position").value > 0.3 && s.spot("Position").value < 0.32 && s.spot("Position").glow is .None
+            assert s.has("Copy: 482 913") && s.has("Copy: example.com") && s.has("Copy: One.txt +1") && s.has("Clear everything")
+            assert s.spot("Copy: 482 913").take is .Some(_)
+            assert s.spot("Monday, September 21").role is .Radio(true) && s.spot("Later").act is .Day(d) && d == st.today().add(7)
+            // Only what the user has added can be deleted.
+            assert (s.front.spots.any { p => p.act is .EventDelete(0) })
+
+            // With a cover, and by day.
+            st.cover = .Some(smooth.shell.state.Cover { id: "1", picture: smooth.compose.Bitmap.new(1, 1, [40, 120, 220, 255]), color: .Some(smooth.shapes.rgb(0xdc7828)) })
+            st.pal = smooth.shapes.Palette.new(false, st.accent, st.cfg.look.tint)
+            assert paint(g, "home_light", st, .Home, 1920.0, 1080.0)?.has("Pause")
+            st.pal = smooth.shapes.Palette.new(true, st.accent, st.cfg.look.tint)
+
+            st.tab = .Todo
+            st.timer = .Some(smooth.shell.state.Timer { total: 600, ends: smooth.win.now() + 300_000_000_000, paused: .None, focus: true })
+            st.month = true
+            st.day = st.today().add(3)
+            let s = paint(g, "home_todo", st, .Home, 1920.0, 1080.0)?
+            assert s.spot("Pay the bill").role is .Toggle(true) && s.spot("Water the plants").role is .Toggle(false)
+            assert s.has("End") && s.has("Today") && s.has("Add a to-do") && s.spot("Whole month").role is .Toggle(true)
+
+            st.tab = .Notes
+            let s = paint(g, "home_notes", st, .Home, 1920.0, 1080.0)?
+            assert s.has("Notifications  2") && s.has("Mail: Lunch?. At one,\nat the usual place") && s.has("Dismiss")
+
+            // The tab it stood on is gone.
+            st.cfg.home.notifications = false
+            assert paint(g, "home_gone", st, .Home, 1920.0, 1080.0)?.has("Copy: 482 913")
+            st.cfg.home.notifications = true
+            st.notes = []
+            st.notes_denied = true
+            assert paint(g, "home_denied", st, .Home, 1920.0, 1080.0)?.has("Open settings")
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "start and search" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = start()?
+            let s = paint(g, "start_empty", state(), .Start, 1366.0, 768.0)?
+            assert s.has("Power") && s.has("Lock") && s.body.spots.is_empty()
+            let st = full()
+            let s = paint(g, "start_full", st, .Start, 1920.0, 1080.0)?
+            assert s.spot("Notepad").alt is .Open(.Menu(.StartApp(_))) && s.has("Letter.docx") && s.front.edits.len() == 1
+            // Seven pins, three files, seven apps.
+            assert s.body.spots.len() == 17 && s.body.wanted.contains("notepad")
+
+            st.set_draft(.Search, "pa")
+            st.field = .Some(.Search)
+            st.results = smooth.shell.search.results(st, "pa")
+            let s = paint(g, "search", st, .Start, 1366.0, 768.0)?
+            assert s.front.ring is .Some(_) && s.front.caret is .Some(_)
+            assert s.spot("Paint. App").alt is .Open(.Menu(.StartApp(_))) && s.has("Run as administrator") && s.has("Uninstall…")
+            st.results = [smooth.shell.search.file_hit(smooth.platform.files.Hit { name: "Path.txt", path: r"C:\Path.txt", folder: false })]
+            assert paint(g, "search_file", st, .Start, 1366.0, 768.0)?.has("Show in folder")
+            st.results = []
+            st.set_draft(.Search, "nothing like it")
+            assert paint(g, "search_none", st, .Start, 1366.0, 768.0)?.front.spots.len() == 1
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "menus" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = start()?
+            let st = full()
+            let s = paint(g, "menu_app", st, .Menu(.App("notepad")), 1366.0, 768.0)?
+            assert s.has("New window") && s.has("All windows") && s.has("Unpin from the bar") && s.has("Close all windows") && s.has("End task")
+            let s = paint(g, "menu_closed", st, .Menu(.App("paint")), 1366.0, 768.0)?
+            assert s.has("Open") && s.has("Pin to the bar") && !s.has("New window") && !s.has("End task")
+            st.tasks.push(smooth.core.tasks.Task { id: smooth.core.tasks.EXPLORER, windows: [9], pinned: true })
+            let s = paint(g, "menu_explorer", st, .Menu(.App(smooth.core.tasks.EXPLORER)), 1366.0, 768.0)?
+            assert s.has("Close") && !s.has("End task")
+            assert paint(g, "menu_start", st, .Menu(.StartApp("mail")), 1366.0, 768.0)?.has("Uninstall…")
+
+            st.apps[1].remove = .Entry(smooth.core.removal.Entry { name: "Paint and Friends" })
+            let asks = smooth.shell.views.menu.question(st, "paint")
+            assert asks.starts_with("Uninstall ") && asks.contains("Paint and Friends")
+            let s = paint(g, "menu_uninstall", st, .Menu(.Uninstall("paint")), 1366.0, 768.0)?
+            // The question itself does nothing.
+            assert s.front.spots.len() == 2 && s.spot("Uninstall").act is .Uninstall(_) && s.spot("Cancel").act is .None
+
+            assert paint(g, "menu_file", st, .Menu(.File(r"C:\a.txt")), 1366.0, 768.0)?.front.spots.len() == 3
+            assert paint(g, "menu_bar", st, .Menu(.Bar), 1366.0, 768.0)?.has("Update Smooth")
+            assert !paint(g, "menu_bar_old", state(), .Menu(.Bar), 1366.0, 768.0)?.has("Update Smooth")
+            assert paint(g, "menu_power", st, .Menu(.Power), 1366.0, 768.0)?.front.spots.len() == 5
+            assert paint(g, "menu_tray", st, .Menu(.Tray(4)), 1366.0, 768.0)?.spot("End task").act is .EndProcess(4)
+            // Code, colour, files, address, words; the newest is the first.
+            let counts: Vec<u64> = [4, 4, 6, 5, 4]
+            for i in 0..5u64 { assert paint(g, "menu_stash$i", st, .Menu(.Stash(st.stash.items[i].id)), 1366.0, 768.0)?.front.spots.len() == counts[i] }
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "the switcher" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = start()?
+            let st = full()
+            st.switch = [1, 2, 3, 4, 5]
+            st.selected = 1
+            let s = paint(g, "switcher", st, .Switcher, 1920.0, 1080.0)?
+            assert s.front.spots.len() == 5 && s.front.thumbs.len() == 4 && s.front.ring is .Some(_)
+            assert s.spot("Window number 2").role is .Radio(true) && s.spot("Window number 4").act is .Window(4)
+            st.switch = []
+            st.set_draft(.Filter, "xyz")
+            assert paint(g, "switcher_none", st, .Switcher, 1366.0, 768.0)?.front.edits.len() == 1
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "a new version" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = start()?
+            let st = full()
+            let s = paint(g, "update", st, .Update, 1366.0, 768.0)?
+            assert s.has("Update now") && s.has("Later") && s.has("All changes")
+            // More than fits, so it scrolls.
+            assert s.front.body is .Some(b) && b.h > b.r.h
+            st.update.stage = .Fetching(0.4)
+            let s = paint(g, "update_fetching", st, .Update, 1366.0, 768.0)?
+            assert s.spot("Fetching the new version").act is .None && !s.has("Update now") && !s.has("All changes")
+            st.update.stage = .Ready
+            assert paint(g, "update_ready", st, .Update, 1366.0, 768.0)?.has("Starting it")
+            st.update.stage = .Failed("The connection was lost before everything had arrived. Is there still a network?")
+            assert paint(g, "update_failed", st, .Update, 1366.0, 768.0)?.has("Try again")
+            st = state()
+            st.update.stage = .Looking
+            let s = paint(g, "update_none", st, .Update, 1366.0, 768.0)?
+            assert s.front.spots.len() == 2 && s.front.body is .None
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "the first run" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(true) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = start()?
+            let st = state()
+            let back = smooth.core.i18n.tr("Back")
+            let s = paint(g, "welcome_0", st, .Welcome(0), 1366.0, 768.0)?
+            assert !s.has(back) && s.spot(smooth.core.i18n.tr("Continue")).act is .Open(.Welcome(1))
+            let s = paint(g, "welcome_1", st, .Welcome(1), 1366.0, 768.0)?
+            assert s.spot(back).act is .Open(.Welcome(0)) && s.spot(smooth.core.i18n.tr("Light")).act is .Set(.Theme(.Light))
+            assert s.spot(smooth.core.i18n.tr("Bottom")).role is .Radio(true)
+            let s = paint(g, "welcome_2", st, .Welcome(2), 1366.0, 768.0)?
+            assert s.spot(back).act is .Open(.Welcome(1)) && s.spot(smooth.core.i18n.tr("Windows key and Alt+Tab")).act is .Set(.Keys(false))
+            assert s.spot(smooth.core.i18n.tr("Start")).act is .Close
+        }
+        smooth.win.pool_free(at)
+    } }
+}

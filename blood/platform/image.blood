@@ -1,0 +1,292 @@
+/// Pictures in and out of memory: icons, files, bitmaps.
+namespace smooth.platform.image
+
+/// Premultiplied BGRA.
+@derive(Eq)
+pub struct Pixels {
+    pub w: u32
+    pub h: u32
+    pub bgra: Vec<u8>
+}
+impl std.Show for Pixels {
+    fn show(p: Self, mut s: str) { s.push("${p.w}x${p.h}") }
+}
+
+/// As plain memory, for another thread: the answer goes into a message, and `receive` there takes
+/// it and frees it.
+pub fn Pixels.send(p: Pixels) -> u64 needs { smooth.win.Mem } {
+    let at = smooth.win.alloc(16 + p.bgra.len())
+    smooth.win.set_word(at, 0, p.w.to_u64())
+    smooth.win.set_word(at, 1, p.h.to_u64())
+    smooth.win.put_bytes(at + 16, p.bgra)
+    at
+}
+pub fn Pixels.receive(at: u64) -> Pixels needs { smooth.win.Mem } {
+    if at == 0 { return Pixels { w: 0, h: 0, bgra: [] } }
+    let (w, h) = (smooth.win.word(at, 0), smooth.win.word(at, 1))
+    let bgra = smooth.win.bytes_at(at + 16, w * h * 4)
+    smooth.win.free(at)
+    Pixels { w: w.to_u32(), h: h.to_u32(), bgra }
+}
+
+pub fn Pixels.rgba(p: Pixels) -> Vec<u8> {
+    let out = p.bgra.clone()
+    for i in 0..out.len() / 4 {
+        let b = out[i * 4]
+        out[i * 4] = out[i * 4 + 2]
+        out[i * 4 + 2] = b
+    }
+    out
+}
+/// Shrink by averaging; used for colour extraction and blurring.
+pub fn Pixels.shrink(p: Pixels, to_w: u32, to_h: u32) -> Pixels {
+    let (pw, ph) = (p.w.to_u64(), p.h.to_u64())
+    if pw == 0 || ph == 0 { return p.clone() }
+    let w = std.num.clamp(to_w.to_u64(), 1, pw)
+    let h = std.num.clamp(to_h.to_u64(), 1, ph)
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let y0 = y * ph / h
+        let y1 = std.num.max((y + 1) * ph / h, y0 + 1)
+        for x in 0..w {
+            let x0 = x * pw / w
+            let x1 = std.num.max((x + 1) * pw / w, x0 + 1)
+            let (a, b, c, d) = (0u64, 0u64, 0u64, 0u64)
+            for yy in y0..y1 {
+                for at in yy * pw + x0..yy * pw + x1 {
+                    a += p.bgra[at * 4].to_u64()
+                    b += p.bgra[at * 4 + 1].to_u64()
+                    c += p.bgra[at * 4 + 2].to_u64()
+                    d += p.bgra[at * 4 + 3].to_u64()
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0)
+            out.push((a / n).to_u8())
+            out.push((b / n).to_u8())
+            out.push((c / n).to_u8())
+            out.push((d / n).to_u8())
+        }
+    }
+    Pixels { w: w.to_u32(), h: h.to_u32(), bgra: out }
+}
+/// Three box passes: close to a Gaussian and fast.
+pub fn Pixels.blur(mut p: Pixels, radius: u64) {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    if w == 0 || h == 0 || radius == 0 { return }
+    let tmp = std.Vec.zeroed_u8(p.bgra.len())
+    for _ in 0..3 {
+        pass(p.bgra, mut tmp, w, h, 4, w * 4, radius)
+        pass(tmp, mut p.bgra, h, w, w * 4, 4, radius)
+    }
+}
+/// Averages each of `lines` lines of `n` pixels. Outside of a line it goes on with its last pixel.
+priv fn pass(from: [u8], mut to: [u8], n: u64, lines: u64, step: u64, line: u64, r: u64) {
+    let last = n - 1
+    let all = 2 * r + 1
+    for l in 0..lines {
+        for c in 0u64..4 {
+            let start = l * line + c
+            // The first pixel and everything before it, then what is after it.
+            let sum = from[start].to_u64() * (r + 1)
+            for i in 1..r + 1 { sum += from[start + std.num.min(i, last) * step].to_u64() }
+            for i in 0..n {
+                to[start + i * step] = (sum / all).to_u8()
+                let gone = if i > r { i - r } else { 0 }
+                sum = sum + from[start + std.num.min(i + r + 1, last) * step].to_u64() - from[start + gone * step].to_u64()
+            }
+        }
+    }
+}
+
+pub fn wic() -> smooth.win.IWICImagingFactory needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IWICImagingFactory { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.CLSID_WICImagingFactory, 0, smooth.win.CLSCTX_INPROC_SERVER, smooth.win.IID_IWICImagingFactory)?) }
+}
+/// No maker of codecs is preferred.
+priv const ANYONE: smooth.win.Guid = smooth.win.Guid {}
+priv const FAILED: smooth.win.Hr = smooth.win.Hr { code: -2147467259 }
+
+priv fn copy_out(f: smooth.win.IWICImagingFactory, source: smooth.win.IWICBitmapSource, max: u32) -> Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let w: u32 = 0
+    let h: u32 = 0
+    source.get_size(mut w, mut h)?
+    if w == 0 || h == 0 { fail FAILED }
+    let from = source
+    let long = std.num.max(w, h)
+    if max > 0 && long > max {
+        let k = max.to_f64() / long.to_f64()
+        w = std.num.max((w.to_f64() * k).to_u32(), 1)
+        h = std.num.max((h.to_f64() * k).to_u32(), 1)
+        let s = f.create_bitmap_scaler()?
+        s.initialize(from.p, w, h, smooth.win.WICBitmapInterpolationModeFant)?
+        from = smooth.win.IWICBitmapSource.of(s.p)?
+    }
+    let c = f.create_format_converter()?
+    c.initialize(from.p, smooth.win.GUID_WICPixelFormat32bppPBGRA, smooth.win.WICBitmapDitherTypeNone, 0, 0.0, smooth.win.WICBitmapPaletteTypeCustom)?
+    let bgra = std.Vec.zeroed_u8(w.to_u64() * h.to_u64() * 4)
+    c.copy_pixels(smooth.win.WICRect { width: w.to_i32(), height: h.to_i32() }, w * 4, bgra.len().to_u32(), mut bgra)?
+    Pixels { w, h, bgra }
+}
+// These empty the pool of their own things: a file stays open, and a big picture in memory, for
+// as long as an object that reads or writes it is there.
+
+/// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
+pub fn load(path: str, max: u32) -> Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let before = smooth.win.Pool.mark()
+    let done = try load_held(path, max)
+    smooth.win.Pool.drain(before)
+    match done {
+        .Ok(p) => p,
+        .Err(e) => fail e,
+    }
+}
+priv fn load_held(path: str, max: u32) -> Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let f = wic()?
+    let d = f.create_decoder_from_filename(.Some(smooth.win.wide(path)), 0, smooth.win.GENERIC_READ, smooth.win.WICDecodeMetadataCacheOnDemand)?
+    // Icon files hold several sizes; take the biggest.
+    let best: u64 = 0
+    let widest: u32 = 0
+    for i in 0..std.num.min(d.get_frame_count()?, 16) {
+        let frame = d.get_frame(i)?
+        let w: u32 = 0
+        let h: u32 = 0
+        frame.get_size(mut w, mut h)?
+        if best == 0 || w > widest {
+            best = frame.p
+            widest = w
+        }
+    }
+    if best == 0 { fail FAILED }
+    copy_out(f, smooth.win.IWICBitmapSource.of(best)?, max)?
+}
+pub fn decode(bytes: [u8], max: u32) -> Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let before = smooth.win.Pool.mark()
+    let done = try decode_held(bytes, max)
+    smooth.win.Pool.drain(before)
+    match done {
+        .Ok(p) => p,
+        .Err(e) => fail e,
+    }
+}
+priv fn decode_held(bytes: [u8], max: u32) -> Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let f = wic()?
+    let s = f.create_stream()?
+    // The stream does not copy them.
+    let at = smooth.win.scratch(bytes.len + 1)
+    smooth.win.put_bytes(at, bytes)
+    smooth.win.ok(s.initialize_from_memory_raw(at, bytes.len.to_u32()))?
+    let d = f.create_decoder_from_stream(s.p, ANYONE, smooth.win.WICDecodeMetadataCacheOnDemand)?
+    copy_out(f, smooth.win.IWICBitmapSource.of(d.get_frame(0)?.p)?, max)?
+}
+pub fn save_png(path: str, p: Pixels) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let before = smooth.win.Pool.mark()
+    let done = try save_png_held(path, p)
+    smooth.win.Pool.drain(before)
+    if done is .Err(e) { fail e }
+}
+priv fn save_png_held(path: str, p: Pixels) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let f = wic()?
+    let bmp = f.create_bitmap_from_memory(p.w, p.h, smooth.win.GUID_WICPixelFormat32bppPBGRA, p.w * 4, p.bgra.len().to_u32(), p.bgra)?
+    let c = f.create_format_converter()?
+    c.initialize(bmp.p, smooth.win.GUID_WICPixelFormat32bppBGRA, smooth.win.WICBitmapDitherTypeNone, 0, 0.0, smooth.win.WICBitmapPaletteTypeCustom)?
+    let s = f.create_stream()?
+    s.initialize_from_filename(.Some(smooth.win.wide(path)), smooth.win.GENERIC_WRITE)?
+    let e = f.create_encoder(smooth.win.GUID_ContainerFormatPng, ANYONE)?
+    e.initialize(s.p, smooth.win.WICBitmapEncoderNoCache)?
+    let made: u64 = 0
+    let options: u64 = 0
+    e.create_new_frame(mut made, mut options)?
+    let _ = smooth.win.own(options)
+    let frame = smooth.win.IWICBitmapFrameEncode { p: smooth.win.own(made) }
+    frame.initialize(0)?
+    frame.set_size(p.w, p.h)?
+    let format = smooth.win.GUID_WICPixelFormat32bppBGRA
+    frame.set_pixel_format(mut format)?
+    frame.write_source(c.p, smooth.win.WICRect { width: p.w.to_i32(), height: p.h.to_i32() })?
+    frame.commit()?
+    e.commit()?
+}
+
+/// Pixels of a GDI bitmap. Frees nothing.
+pub fn from_hbitmap(b: u64) -> Option<Pixels> needs { smooth.win.Os } {
+    if b == 0 { return .None }
+    let about = smooth.win.scratch(smooth.win.SIZEOF_BITMAP.to_u64())
+    if smooth.win.get_object_w(b, smooth.win.SIZEOF_BITMAP.to_i32(), about) == 0 { return .None }
+    let m = smooth.win.read<smooth.win.BITMAP>(about)
+    if m.bm_width <= 0 || m.bm_height == 0 { return .None }
+    let (w, h) = (m.bm_width, m.bm_height.abs())
+    // From the top row down.
+    let head = smooth.win.scratch(smooth.win.SIZEOF_BITMAPINFO.to_u64())
+    smooth.win.write(head, smooth.win.BITMAPINFOHEADER { bi_size: smooth.win.SIZEOF_BITMAPINFOHEADER, bi_width: w, bi_height: -h, bi_planes: 1, bi_bit_count: 32 })
+    let size = w.to_u64() * h.to_u64() * 4
+    let at = smooth.win.alloc(size)
+    let dc = smooth.win.get_dc(0)
+    let n = smooth.win.get_di_bits_raw(dc, b, 0, h.to_u32(), at, head, smooth.win.DIB_RGB_COLORS)
+    let _ = smooth.win.release_dc(0, dc)
+    let bgra = if n != 0 { smooth.win.bytes_at(at, size) } else { [] }
+    smooth.win.free(at)
+    if n == 0 { .None } else { .Some(Pixels { w: w.to_u32(), h: h.to_u32(), bgra }) }
+}
+priv fn premultiply(mut p: Pixels) {
+    for i in 0..p.bgra.len() / 4 {
+        let a = p.bgra[i * 4 + 3].to_u32()
+        if a == 255 { continue }
+        for c in i * 4..i * 4 + 3 { p.bgra[c] = (p.bgra[c].to_u32() * a / 255).to_u8() }
+    }
+}
+pub fn from_hicon(icon: u64) -> Option<Pixels> needs { smooth.win.Os } {
+    let i = smooth.win.ICONINFO {}
+    if !smooth.win.get_icon_info(icon, mut i) { return .None }
+    let color = from_hbitmap(i.hbm_color)
+    let mask = from_hbitmap(i.hbm_mask)
+    if i.hbm_color != 0 { let _ = smooth.win.delete_object(i.hbm_color) }
+    if i.hbm_mask != 0 { let _ = smooth.win.delete_object(i.hbm_mask) }
+    let .Some(p) = color else { return .None }
+    let clear = true
+    for i in 0..p.bgra.len() / 4 {
+        if p.bgra[i * 4 + 3] != 0 {
+            clear = false
+            break
+        }
+    }
+    if clear {
+        // An old icon without alpha: the mask says what is transparent.
+        let .Some(m) = mask else { return .None }
+        for i in 0..std.num.min(p.bgra.len(), m.bgra.len()) / 4 {
+            p.bgra[i * 4 + 3] = if m.bgra[i * 4] == 0 { 255 } else { 0 }
+        }
+    }
+    premultiply(mut p)
+    .Some(p)
+}
+/// Trim transparent margins, so icons from different sources end up the same size.
+pub fn trim(move p: Pixels) -> Pixels {
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let (x0, y0, x1, y1) = (w, h, 0u64, 0u64)
+    for y in 0..h {
+        for x in 0..w {
+            if p.bgra[(y * w + x) * 4 + 3] > 12 {
+                x0 = std.num.min(x0, x)
+                y0 = std.num.min(y0, y)
+                x1 = std.num.max(x1, x + 1)
+                y1 = std.num.max(y1, y + 1)
+            }
+        }
+    }
+    if x1 <= x0 { return p }
+    // Keep it square and centred.
+    let s = std.num.max(x1 - x0, y1 - y0)
+    if s * 100 >= std.num.max(w, h) * 92 { return p }
+    let (cx, cy) = ((x0 + x1).to_i64(), (y0 + y1).to_i64())
+    let out = std.Vec.zeroed_u8(s * s * 4)
+    for y in 0..s {
+        for x in 0..s {
+            let sx = (cx + 2 * x.to_i64() - s.to_i64()) / 2
+            let sy = (cy + 2 * y.to_i64() - s.to_i64()) / 2
+            if sx < 0 || sy < 0 || sx >= w.to_i64() || sy >= h.to_i64() { continue }
+            let from = (sy.to_u64() * w + sx.to_u64()) * 4
+            let to = (y * s + x) * 4
+            for c in 0u64..4 { out[to + c] = p.bgra[from + c] }
+        }
+    }
+    Pixels { w: s.to_u32(), h: s.to_u32(), bgra: out }
+}

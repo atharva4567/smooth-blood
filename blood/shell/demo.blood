@@ -1,0 +1,361 @@
+/// A made-up day, so that every view has something to show without touching the screen. Used to
+/// look at the interface while working on it, and for the pictures in the docs.
+namespace smooth.shell.demo
+
+/// What it takes to make things up: some of the pictures are the ones Windows comes with.
+pub bundle Made = { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang }
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn page(s: str) -> Option<smooth.shell.state.Page> {
+    let names = ["general", "look", "bar", "home", "search", "alerts", "keys", "ai", "feeds", "privacy", "about"]
+    for i in 0..names.len { if names[i] == s { return .Some(smooth.shell.state.PAGES[i]) } }
+    .None
+}
+/// By its name in the settings file, without the dash.
+priv fn island(s: str) -> Option<smooth.core.config.Island> {
+    for i in smooth.core.config.ISLANDS { if std.json.encode(i).replace("-", "") == "\"$s\"" { return .Some(i) } }
+    .None
+}
+
+/// The view of a name, and the state it needs; no view at all is the whole bar. `None`: there is
+/// no such name.
+pub fn pick(mut st: smooth.shell.state.State, name: str) -> Option<Vec<smooth.shell.state.What>> needs { Made } {
+    if name == "bar" { return .Some([]) }
+    let what: Option<smooth.shell.state.What> = match name {
+        "home" => .Some(.Home)
+        "month" => {
+            st.month = true
+            st.tab = .Todo
+            .Some(.Home)
+        }
+        "notes" => {
+            st.tab = .Notes
+            .Some(.Home)
+        }
+        "start" => .Some(.Start)
+        "search" => {
+            st.set_draft(.Search, "no")
+            st.field = .Some(.Search)
+            st.results = smooth.shell.search.results(st, "no")
+            .Some(.Start)
+        }
+        "code" => .Some(.Code)
+        "update" | "updating" | "updated" | "stuck" => {
+            st.update = new_version(name != "updated")
+            if name == "updating" { st.update.stage = .Fetching(0.46) }
+            if name == "stuck" { st.update.stage = .Failed(smooth.core.i18n.tr("What arrived is not what was published")) }
+            .Some(.Update)
+        }
+        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+            copy(mut st)
+            if name.ends_with("pictures") { st.sort = .Pictures }
+            if name.ends_with("search") { st.set_draft(.Clips, "the") }
+            if name.ends_with("empty") { st.stash = smooth.core.stash.Stash {} }
+            st.field = .Some(.Clips)
+            st.clips = st.stash.find(st.draft(.Clips), st.sort)
+            st.selected = st.newest()
+            if name == "shot" {
+                .Some(.Shot)
+            } else if name == "pill-shot" {
+                st.track = .None
+                st.code = .None
+                .Some(.Island(.Pill))
+            } else {
+                .Some(.Clips)
+            }
+        }
+        "about" => {
+            st.update = new_version(true)
+            .Some(.Settings(.About))
+        }
+        "newer" => {
+            st.update = new_version(true)
+            .Some(.Home)
+        }
+        "switcher" => .Some(.Switcher)
+        "windows" => .Some(.Windows("Notes"))
+        "carried" => .Some(.Carried(61))
+        "quick" => .Some(.Quick(.Main))
+        "wifi" => .Some(.Quick(.Wifi))
+        "bluetooth" => .Some(.Quick(.Bluetooth))
+        "sound" => .Some(.Quick(.Sound))
+        "power" => .Some(.Quick(.Power))
+        "weather" => .Some(.Weather)
+        "menu" => .Some(.Menu(.App("Notes")))
+        "menu-start" => .Some(.Menu(.StartApp("Notes")))
+        "menu-uninstall" => .Some(.Menu(.Uninstall("Notes")))
+        "tip" => .Some(.Tip("Visual Studio Code"))
+        "welcome0" => .Some(.Welcome(0))
+        "welcome1" => .Some(.Welcome(1))
+        "welcome2" => .Some(.Welcome(2))
+        _ => {
+            let at = name.find("-") catch { _ => return .None }
+            let kind = name[..at].clone()
+            let rest = name[at + 1..].clone()
+            if kind == "settings" {
+                if page(rest) is .Some(p) { .Some(.Settings(p)) } else { .None }
+            } else if kind == "widget" {
+                if island(rest) is .Some(i) { .Some(.Widget(i)) } else { .None }
+            } else if kind == "pill" {
+                pill(mut st, rest)
+                .Some(.Island(.Pill))
+            } else {
+                .None
+            }
+        }
+    }
+    if what is .Some(w) { .Some([w.clone()]) } else { .None }
+}
+/// Something for the pill to say. What it does not know leaves it idle.
+priv fn pill(mut st: smooth.shell.state.State, mode: str) needs { smooth.win.Os } {
+    if mode != "music" { st.track = .None }
+    let soon = smooth.win.now() + 60 * SECOND
+    match mode {
+        "toast" => { if st.notes.get_cloned(0) is .Some(note) { st.toast = .Some(smooth.shell.state.Toast { note, until: soon, to: .Sender }) } }
+        "agent" => { st.agents = .Some([agent("Dark theme for the settings", .Question)]) }
+        "agents" => { st.agents = .Some([agent("Dark theme for the settings", .Working), agent("Release notes", .Working)]) }
+        "volume" => { st.volume_until = .Some(soon) }
+        "timer" => { st.timer = .Some(smooth.shell.state.Timer { total: 1500, ends: smooth.win.now() + 1112 * SECOND, paused: .None, focus: true }) }
+        _ => ()
+    }
+    st.cfg.alerts.agents = .All
+    if mode != "code" { st.code = .None }
+    if mode == "next" { st.events[0].start = st.now + 720 }
+}
+
+/// Somebody has been copying for a while; the pictures are the ones Windows comes with.
+pub fn copy(mut st: smooth.shell.state.State) needs { smooth.win.Os, std.sys.Fs } {
+    let utc = smooth.platform.util.now()
+    let at: i64 = 86400 * 3
+    let names = [r"Screen\img105", r"Wallpaper\ThemeB\img25", r"Wallpaper\ThemeC\img30", r"Screen\img104", r"Wallpaper\ThemeD\img33", r"Wallpaper\ThemeA\img21", r"Wallpaper\Windows\img19", r"Screen\img101"]
+    for i in 0..names.len {
+        let path = "C:\\Windows\\Web\\${names[i]}.jpg"
+        if (try smooth.platform.image.load(path, 4096)) is .Ok(p) {
+            let bytes = if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len } else { 0 }
+            let _ = st.stash.push(.Image(path), utc - at, .Some(smooth.core.stash.Picture { w: p.w, h: p.h, bytes, shot: i % 2 == 1 }))
+            at /= 3
+        }
+    }
+    let _ = st.stash.push(.Text("#2f7cf6"), utc - 400, .None)
+    let _ = st.stash.push(.Text("The harbour office opens at eight. Bring the blue folder and both sets of keys, and ask for the tide table at the desk.\n\nThe boat leaves from the second pier."), utc - 200, .None)
+    let _ = st.stash.push(.Files([r"C:\Windows\notepad.exe", r"C:\Windows\win.ini"]), utc - 120, .None)
+    let _ = st.stash.push(.Text("https://www.rust-lang.org/learn"), utc - 50, .None)
+    if (st.stash.items.find { i => i.shot() }) is .Some(i) { st.shot = .Some(smooth.shell.state.Shot { id: i.id, until: smooth.win.now() + 60 * SECOND, away: false }) }
+}
+
+/// A version that was found: the next one, or the one that is running.
+pub fn new_version(newer: bool) -> smooth.shell.state.Update {
+    let own = smooth.core.release.OWN
+    let notes: Vec<smooth.core.release.Note> = [
+        .Head("New"),
+        .Item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        .Item("Windows can be moved to another screen by dragging their preview."),
+        .Head("Better"),
+        .Item("Alt+Tab lays windows out wider than tall."),
+        .Item("Notifications show the picture of whoever wrote."),
+    ]
+    let version = if newer { smooth.core.release.Version.new(own.major, own.minor + 1, 0) } else { own }
+    smooth.shell.state.Update {
+        release: .Some(smooth.core.release.Release { version, notes, url: "", api: "", size: 1, sum: "", page: "" })
+        stage: .Rest
+        looked: .Some(smooth.core.date.Date.new(2026, 5, 14).at(16 * 60))
+    }
+}
+
+pub fn agent(title: str, phase: smooth.core.agents.Phase) -> smooth.core.agents.Agent {
+    smooth.core.agents.Agent { id: title.clone(), title: title.clone(), project: "Notes", run: "", phase }
+}
+
+// The things of the day, one line each.
+priv fn app(id: str, name: str) -> smooth.platform.apps.App { smooth.platform.apps.App { id: id.clone(), name: name.clone() } }
+priv fn device(id: str, name: str, headphones: bool) -> smooth.platform.audio.Device { smooth.platform.audio.Device { id: id.clone(), name: name.clone(), headphones } }
+priv fn session(exe: str, volume: f32, muted: bool) -> smooth.platform.audio.Session { smooth.platform.audio.Session { exe: exe.clone(), volume, muted, playing: true } }
+priv fn wifi(ssid: str, signal: u32, secure: bool, known: bool, connected: bool) -> smooth.platform.net.Wifi { smooth.platform.net.Wifi { ssid: ssid.clone(), signal, secure, known, connected, profile: "" } }
+priv const GB: u64 = 1_073_741_824
+priv fn disk(letter: str, label: str, free: u64, total: u64) -> smooth.platform.stats.Disk { smooth.platform.stats.Disk { letter: letter.clone(), label: label.clone(), free: free * GB, total: total * GB } }
+priv fn note(id: u32, app: str, aumid: str, title: str, body: str, at: i64) -> smooth.platform.notify.Note {
+    smooth.platform.notify.Note { id, app: app.clone(), aumid: aumid.clone(), title: title.clone(), body: body.clone(), at }
+}
+priv fn event(title: str, place: str, day: smooth.core.date.Date, minute: i64, len: i64) -> smooth.core.ics.Event {
+    smooth.core.ics.Event { title: title.clone(), place: place.clone(), start: day.at(minute), end: day.at(minute + len), all_day: false }
+}
+priv fn window(used: f32, resets_at: i64, length: i64) -> smooth.core.usage.Window { smooth.core.usage.Window { used, resets_at, length } }
+
+/// `wall`: a picture to stand behind everything. With an `accent` the picture is used as it is, so
+/// that several views can be put back into one scene; otherwise it is blurred and gives the colour.
+/// The pictures in it are held on to for as long as the program runs.
+pub fn demo(dark: bool, wall: Option<str>, accent: Option<smooth.shapes.Color>) -> smooth.shell.state.State needs { smooth.win.Os, std.sys.Fs } {
+    let cfg = smooth.core.config.Config {}
+    cfg.general.name = "Ada"
+    cfg.bar.order = [.Wallpaper, .Github, .Cpu, .Memory, .Status, .Pill, .Apps, .Ai, .Disk]
+    cfg.weather.town = .Some(smooth.core.feeds.Town { name: "Kraków", area: "Małopolskie, Polska", lat: 50.0, lon: 20.0 })
+    cfg.feeds.github = "ada"
+    cfg.bar.hidden_apps = ["Hidden"]
+    let day = smooth.core.date.Date.new(2026, 5, 14)
+    let st = smooth.shell.state.State.new(cfg, smooth.platform.util.SystemLook { dark, transparency: true, animations: true, h24: true, polish: false }, day.at(16 * 60 + 29))
+    st.user = "Ada Nowak"
+    if accent is .Some(a) {
+        st.accent = a
+        st.cfg.bar.order.retain { i => i != .Wallpaper }
+    }
+    if wall is .Some(f) && (try smooth.platform.image.load(f, if accent is .Some(_) { 4096 } else { 480 })) is .Ok(loaded) {
+        let p = loaded.clone()
+        if accent is .None {
+            st.accent = smooth.shapes.accent(p.rgba()) ?? st.accent
+            p.blur(9)
+        }
+        st.wallpaper = .Some(smooth.compose.Bitmap.new(p.w, p.h, p.bgra).keep())
+    }
+    st.pal = smooth.shapes.Palette.new(dark, st.accent, st.cfg.look.tint)
+    st.apps = [
+        app("Microsoft.Windows.Explorer", "Explorer"),
+        app("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Notepad"),
+        app("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "Calculator"),
+        app("Microsoft.Paint_8wekyb3d8bbwe!App", "Paint"),
+        app("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Terminal"),
+        app("MSEdge", "Microsoft Edge"),
+        app("Notes", "Notes"),
+        app("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Settings"),
+    ]
+    st.apps[6].target = r"C:\Program Files\Notes\notes.exe"
+    st.apps[6].remove = .Entry(smooth.core.removal.Entry { name: "Notes" })
+    for i in 0..st.apps.len() {
+        let id = st.apps[i].id.clone()
+        let windows: Vec<u64> = []
+        if i % 2 == 0 { for k in 0..1 + i / 3 { windows.push(i * 10 + k + 1) } }
+        for w in windows {
+            let title = match w {
+                1 => "Pictures"
+                21 => "Calculator"
+                41 => "cargo build"
+                42 => "~/projects"
+                61 => "Packing list"
+                62 => "Recipes"
+                _ => "Ideas for the garden"
+            }
+            st.owner.insert(w, id.clone())
+            st.wins.push(smooth.platform.wins.Win { hwnd: w, title, aumid: id.clone(), exe: "", pid: 1, minimized: w % 4 == 3, monitor: 1 })
+            st.switch.push(w)
+        }
+        if i < 5 { st.taskbar_pins.push(id.clone()) }
+        st.tasks.push(smooth.core.tasks.Task { id, windows, pinned: i < 5 })
+    }
+    st.active = 21
+    st.attention.push(61)
+    st.selected = 1
+
+    let bgra: Vec<u8> = []
+    for y in 0u32..96 {
+        for x in 0u32..96 {
+            let (dx, dy) = (x.to_f32() - 60.0, y.to_f32() - 38.0)
+            let d = ((dx * dx + dy * dy).sqrt() / 26.0).min(1.0)
+            for v in [150.0 - 70.0 * d, 120.0 + 60.0 * (1.0 - d), 240.0 - 60.0 * d - y.to_f32() * 0.6, 255.0] { bgra.push(v.to_u8()) }
+        }
+    }
+    let cover = smooth.platform.image.Pixels { w: 96, h: 96, bgra }
+    st.cover = .Some(smooth.shell.state.Cover { id: "1", picture: smooth.compose.Bitmap.new(96, 96, cover.bgra).keep(), color: smooth.shapes.accent(cover.rgba()) })
+    st.track = .Some(smooth.platform.media.Track {
+        app: "MSEdge"
+        title: "Northern Lights"
+        artist: "The Quiet Hours"
+        cover: 1
+        playing: true
+        position: 83.0
+        duration: 214.0
+        at: smooth.win.now()
+        can_next: true
+        can_prev: true
+        can_seek: true
+        sources: 2
+    })
+    st.sound = smooth.platform.audio.Sound {
+        volume: 0.62
+        device: "a"
+        devices: [device("a", "Headphones", true), device("b", "Desk speakers", false)]
+        sessions: [session(r"C:\Windows\explorer.exe", 0.8, false), session(r"C:\Windows\notepad.exe", 0.4, true), session("", 0.5, false)]
+    }
+    st.net = smooth.platform.net.Net {
+        online: true
+        name: "Lighthouse"
+        wireless: true
+        bars: 3
+        wifi: .Some(true)
+        bluetooth: .Some(true)
+        networks: [wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)]
+        failed: .Some("Harbour Guest")
+        devices: [smooth.platform.net.Bluetooth { name: "Headphones", connected: true, battery: .Some(80) }, smooth.platform.net.Bluetooth { name: "Keyboard", connected: false, battery: .None }]
+    }
+    st.wifi_ask = .Some("Library")
+    st.battery = .Some(smooth.platform.power.Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: .Some(312) })
+    st.screens = [smooth.platform.power.Screen { monitor: 1, level: 0.7 }]
+    st.mode = .Some(.Balanced)
+    // Their numbers only have to differ.
+    st.plans = [
+        smooth.platform.power.Plan { id: smooth.win.Guid { d: 1 }, name: "Balanced", active: true },
+        smooth.platform.power.Plan { id: smooth.win.Guid { d: 2 }, name: "High performance", active: false },
+    ]
+    st.stats = smooth.platform.stats.Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: [disk("C", "", 296, 953), disk("D", "Games", 120, 1862)], down: 1.4e6, up: 9.2e4 }
+    for i in 0u32..60 {
+        let t = i.to_f32()
+        st.cpu.push(0.25 + 0.2 * (t * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 })
+        st.traffic.push((6e5 + 5e5 * (t * 0.3).sin(), 1e5 + 8e4 * (t * 0.5).cos()))
+    }
+    for (name, cpu, megabytes) in [("explorer", 0.12f32, 900u64), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)] {
+        st.top.push(smooth.platform.stats.Process { exe: "C:\\Windows\\$name.exe", cpu, memory: megabytes << 20 })
+    }
+
+    let utc = smooth.platform.util.now()
+    st.notes = [
+        note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", utc - 240),
+        note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", utc - 3000),
+    ]
+    st.code = .Some(smooth.shell.state.Code { digits: "482913", from: "Messages", copied: false, until: smooth.win.now() + 60 * SECOND })
+    let _ = st.stash.push(.Text("https://www.rust-lang.org/learn"), utc - 500, .None)
+    let _ = st.stash.push(.Files([r"C:\Windows\notepad.exe", "b"]), utc - 90, .None)
+    let _ = st.stash.push(.Text("Meet at the north entrance, 13:00"), utc - 40, .None)
+    let _ = st.stash.push(.Code { code: "482913", from: "Messages" }, utc - 5, .None)
+    st.stash.items[1].pinned = true
+    st.todos = [
+        smooth.core.store.Todo { text: "Send the invoice", done: false, day },
+        smooth.core.store.Todo { text: "Water the plants", done: false, day },
+        smooth.core.store.Todo { text: "Book train tickets", done: true, day },
+    ]
+    st.events = [
+        event("Design review", "Small room", day, 990, 45),
+        event("Dinner with Ola", "", day, 1140, 90),
+        event("Dentist", "", day.add(2), 600, 30),
+        event("Release day", "", day.add(4), 540, 60),
+    ]
+    st.own = [smooth.core.store.OwnEvent { title: "Call the bank", start: day.at(17 * 60 + 30) }]
+
+    let hours: Vec<smooth.core.feeds.Hour> = []
+    for i in 0u32..24 {
+        hours.push(smooth.core.feeds.Hour { hour: ((16 + i) % 24).to_u8(), temp: 17.0 - i.to_f32() * 0.4, sky: if i % 5 == 3 { .Rain } else { .Partly }, rain: (i * 7 % 60).to_f32() })
+    }
+    let days: Vec<smooth.core.feeds.Day> = []
+    let skies: [smooth.core.feeds.Sky; 3] = [.Partly, .Rain, .Clear]
+    for i in 0i64..7 {
+        days.push(smooth.core.feeds.Day { date: day.add(i), low: 6.0 + i.to_f32(), high: 15.0 + (i % 3).to_f32() * 2.0, sky: skies[(i % 3).to_u64()] })
+    }
+    st.weather = .Some(smooth.core.feeds.Weather { temp: 17.0, feels: 15.4, wind: 14.0, humidity: 62.0, sky: .Partly, day: true, hours, days })
+
+    let (short, week): (i64, i64) = (18000, 7 * 86400)
+    st.accounts = [
+        smooth.core.usage.Plan { id: "claude", name: "Claude", maker: "Claude", windows: [window(58.0, utc + 7200, short), window(34.0, utc + 4 * 86400, week)], seen: utc },
+        smooth.core.usage.Plan { id: "codex", name: "Codex", maker: "Codex", windows: [window(81.0, utc + 9000, short), window(61.0, utc + 2 * 86400, week)], seen: utc - 4000 },
+    ]
+    st.found = smooth.shell.state.Found { t3: .Some(2) }
+    let levels: [u8; 7] = [0, 2, 1, 3, 4, 0, 1]
+    for i in 0u64..200 {
+        let n = i * i % 7
+        let level = levels[n]
+        st.github.push(smooth.core.feeds.Busy { date: day.add(i.to_i64() - 199), level, count: if level == 0 { 0 } else { std.num.max(n.to_u32() * 2, 1) } })
+    }
+    for d in 0i64..7 {
+        for i in 0u64..5 { st.screen.add(day.add(-d), st.apps[i].id, 900 * (5 - i.to_i64()) + d * 700) }
+    }
+    st.recent = [("notepad.exe", r"C:\Windows\notepad.exe"), ("win.ini", r"C:\Windows\win.ini")]
+    st.wallpapers = smooth.platform.wallpaper.choices(12)
+    st
+}

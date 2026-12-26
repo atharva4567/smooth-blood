@@ -1,0 +1,170 @@
+/// These make real devices, visuals and pictures; nothing of it is shown.
+namespace smooth.compose_tests
+
+priv fn start() needs { smooth.win.Os, smooth.compose.Queue } {
+    smooth.win.ro_initialize(smooth.win.RO_INIT_SINGLETHREADED) catch { _ => () }
+    smooth.compose.queue_here() catch { _ => () }
+}
+priv fn pixel(px: Vec<u8>, w: u64, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i = (y * w + x) * 4
+    (px[i], px[i + 1], px[i + 2], px[i + 3])
+}
+priv fn has_ink(px: Vec<u8>) -> bool {
+    for i in 0..px.len() / 4 { if px[i * 4 + 3] != 0 { return true } }
+    false
+}
+
+test "painting into memory" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.compose.Queue } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            start()
+            let g = smooth.compose.Gfx.new()?
+            let red = smooth.shapes.rgb(0xff0000)
+            let px = g.offscreen(40, 20, 2.0, { mut p => p.fill(smooth.shapes.rect(0.0, 0.0, 10.0, 10.0), 0.0, red) })?
+            assert px.len() == 40 * 20 * 4
+            assert pixel(px, 40, 5, 5) == (0, 0, 255, 255)
+            assert pixel(px, 40, 30, 5) == (0, 0, 0, 0)
+
+            // A picture lands where it should and keeps its colours.
+            let b = smooth.compose.Bitmap.new(1, 1, [255, 0, 0, 255])
+            let blue = g.offscreen(8, 8, 1.0, { mut p => p.image_fit(b, p.area(), 1.0) })?
+            assert pixel(blue, 8, 4, 4) == (255, 0, 0, 255)
+
+            // What is cut off stays empty, and only until `unclip`.
+            let cut = g.offscreen(10, 10, 1.0, { mut p =>
+                p.clip(smooth.shapes.rect(0.0, 0.0, 5.0, 10.0))
+                p.fill(p.area(), 0.0, red)
+                p.unclip()
+                p.fill(smooth.shapes.rect(8.0, 0.0, 2.0, 2.0), 0.0, red)
+            })?
+            assert pixel(cut, 10, 2, 5).3 == 255
+            assert pixel(cut, 10, 6, 5).3 == 0
+            assert pixel(cut, 10, 9, 1).3 == 255
+
+            // A painter inside a painter.
+            let sub = g.offscreen(10, 10, 1.0, { mut p =>
+                p.inner(smooth.shapes.rect(5.0, 5.0, 5.0, 5.0), { mut q => q.fill(q.area(), 0.0, red) })
+            })?
+            assert pixel(sub, 10, 7, 7).3 == 255
+            assert pixel(sub, 10, 2, 2).3 == 0
+
+            let style = smooth.compose.TextStyle { size: 14.0, weight: 400, color: red }
+            assert has_ink(g.offscreen(80, 20, 1.0, { mut p => p.text("Hello", p.area(), style) })?)
+            assert has_ink(g.offscreen(20, 20, 1.0, { mut p => p.icon(0xE721, p.area(), 16.0, red) })?)
+            assert has_ink(g.offscreen(40, 40, 1.0, { mut p => p.ring(20.0, 20.0, 15.0, 3.0, 0.4, red, smooth.shapes.BLACK) })?)
+            assert has_ink(g.offscreen(40, 40, 1.0, { mut p => p.chart(p.area(), [0.1, 0.9, 0.4], 2.0, red, true) })?)
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "measuring text" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let f = smooth.compose.fonts()?
+            let (w, h) = f.measure("Hello world", 14.0, 400, .None)
+            assert w > 40.0 && w < 120.0 && h > 10.0 && h < 30.0
+            // From memory the second time, and the same.
+            assert f.measure("Hello world", 14.0, 400, .None).0 == w
+            assert f.measure("Hello world", 28.0, 400, .None).0 > w * 1.6
+            assert f.measure("Hello world", 14.0, 400, .Some(w * 0.7)).1 > h * 1.5
+            // Figures are equally wide.
+            assert f.measure("11:11", 14.0, 400, .None).0 == f.measure("48:08", 14.0, 400, .None).0
+            assert f.char_at("Hello world", 14.0, 400, -5.0) == 0
+            assert f.char_at("Hello world", 14.0, 400, 1000.0) == 11
+            // Characters, not halves of them.
+            assert f.char_at("a😀b", 14.0, 400, 1000.0) == 3
+            assert f.has_family("Segoe UI") && !f.has_family("No Such Typeface 123")
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "everything the compositor is asked for exists" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.compose.Queue, smooth.compose.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            start()
+            let g = smooth.compose.Gfx.new()?
+            let pal = smooth.shapes.Palette.new(true, smooth.shapes.rgb(0x3388ff), 1.0)
+            let spring: Option<smooth.motion.Spring> = .Some(smooth.motion.Spring.new(15.0, 0.78))
+            let red = smooth.shapes.rgb(0xff0000)
+            let place = smooth.shapes.rect(100.0, 50.0, 200.0, 40.0)
+
+            let glass = smooth.compose.Glass.new(g, 800.0, 200.0)?
+            glass.over()?
+            for b in [smooth.compose.Backdrop.Live, .Solid] {
+                let s = smooth.compose.GlassStyle.new(g, b, 1.0, 1.0)?
+                glass.style(s, pal)?
+                s.drop()
+            }
+            glass.set_anchor(0.5, 1.0)?
+            glass.move_to(smooth.compose.Shape { rect: place, radius: 12.0 }, .None)?
+            assert glass.target().rect == place
+            assert glass.settled(smooth.win.now())
+            glass.pop_in(200.0, 90.0, 100_000_000)?
+            glass.move_to(smooth.compose.Shape { rect: place.offset(50.0, 0.0), radius: 12.0 }, spring)?
+            assert !glass.settled(smooth.win.now())
+            glass.press(true, spring)?
+            glass.lift(-4.0, spring)?
+            glass.pop_out(1_000_000)?
+            assert glass.leaving()
+            assert glass.tick(smooth.win.now() + 2_000_000)? is .None
+            assert !glass.leaving() && !glass.visible()
+
+            let c = smooth.compose.Carrier.new(g, glass)?
+            let away = smooth.compose.Away { x: 0.0, y: 60.0, scale: 0.9 }
+            c.stow()?
+            c.enter(away, spring, 1_000_000, 1_000_000)?
+            c.leave(away, spring, 0, 1_000_000)?
+
+            let f = smooth.compose.Frame.new(g, 800.0, 200.0, 2.0, red)?
+            f.go(place, 8.0, spring, 1_000_000)?
+            f.go(place.offset(10.0, 0.0), 8.0, spring, 1_000_000)?
+            f.squeeze(2.0, spring)?
+            f.hide(0)?
+            assert f.at() is .None
+            f.drop()
+
+            let w = smooth.compose.Wave.new(g, place, red)?
+            w.set([0.1, 0.2, 0.3, 0.4, 0.5], 1_000_000)?
+            w.drop()
+            let style = smooth.compose.TextStyle { size: 14.0, weight: 400, color: red }
+            let m = smooth.compose.Marquee.new(g, place, 1.25, "A title that goes on for ever", style)?
+            m.drop()
+            let k = smooth.compose.Caret.new(g, red)?
+            k.place(place)?
+            k.drop()
+            let l = smooth.compose.Lens.new(g)?
+            l.attach(glass.root.p, 100.0, 1.4)?
+            l.follow(3.0)?
+            l.strength(1.0, 0)?
+            l.drop()
+            let strip = g.layer()?
+            strip.paint(50.0, 50.0, 1.0, { mut p => p.fill(p.area(), 4.0, red) })?
+            assert !strip.stale()
+            smooth.compose.soft_edges(g, strip, glass.root.p, 0.0, 50.0, 100.0, 8.0)?
+
+            smooth.compose.hop(glass.root.p, 10.0, 1_000_000)?
+            smooth.compose.dip(glass.root.p, 10.0, spring)?
+            let b = smooth.compose.Bitmap.new(2, 2, [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255])
+            let h = smooth.compose.Held.new(g, b, (20.0, 20.0), (5.0, 5.0), 1.0, spring)?
+            h.at(5.0, 5.0)?
+            h.lean(10.0, spring)?
+            h.leave(spring, 1_000_000)?
+            h.drop()
+            let _ = smooth.compose.fly(g, b, 1.0, place, place.scale(0.5), 6.0, true, 1_000_000)?
+            let _ = smooth.compose.bloom(g, place, 8.0, (120.0, 60.0), red, 1_000_000)?
+            let t = smooth.compose.Touch.new(g, (40.0, 40.0), red)?
+            t.at(5.0, 5.0, 1_000_000)?
+            t.drop()
+            c.drop()
+            glass.drop()
+            g.trim()
+            assert !g.recover()
+        }
+        smooth.win.pool_free(at)
+    } }
+}

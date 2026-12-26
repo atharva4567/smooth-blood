@@ -1,0 +1,169 @@
+/// "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time.
+namespace smooth.core.quickadd
+
+@derive(Eq, Show)
+pub struct Entry {
+    pub title: str
+    pub day: smooth.core.date.Date
+    /// Minutes after midnight. `None` means a thing to do, not an appointment.
+    pub minutes: Option<i64>
+}
+
+priv const LONGEST: i64 = 86_400
+
+priv fn weekday(w: str) -> Option<i64> {
+    match w {
+        "monday" | "mon" | "poniedziałek" | "poniedzialek" | "pon" => .Some(0),
+        "tuesday" | "tue" | "wtorek" | "wt" => .Some(1),
+        "wednesday" | "wed" | "środa" | "środę" | "sroda" | "srode" | "śr" => .Some(2),
+        "thursday" | "thu" | "czwartek" | "czw" => .Some(3),
+        "friday" | "fri" | "piątek" | "piatek" | "pt" => .Some(4),
+        "saturday" | "sat" | "sobota" | "sobotę" | "sobote" | "sob" => .Some(5),
+        "sunday" | "sun" | "niedziela" | "niedzielę" | "niedziele" | "nd" => .Some(6),
+        _ => .None,
+    }
+}
+
+priv fn whole(s: str) -> Option<i64> {
+    let v = std.num.parse_i64(s) catch { _ => return .None }
+    .Some(v)
+}
+
+/// `15:30`, `12.00`, `3pm` → minutes after midnight.
+priv fn time(tok: str) -> Option<i64> {
+    let t = tok.lower()
+    let pm = t.ends_with("pm")
+    let half = pm || t.ends_with("am")
+    let body = if half { t[0..t.len() - 2].clone() } else { t }
+    let h: i64 = 0
+    let m: i64 = 0
+    let i: u64 = 0
+    while i < body.len() && body.byte(i) != ':' && body.byte(i) != '.' { i += 1 }
+    if i < body.len() {
+        if body.len() - i - 1 != 2 { return .None }
+        let .Some(a) = whole(body[0..i]) else { return .None }
+        let .Some(b) = whole(body[i + 1..]) else { return .None }
+        h = a
+        m = b
+    } else {
+        if !half { return .None }
+        let .Some(a) = whole(body) else { return .None }
+        h = a
+    }
+    if half {
+        if h < 1 || h > 12 { return .None }
+        h = h % 12 + (if pm { 12 } else { 0 })
+    }
+    if h < 0 || h >= 24 || m < 0 || m >= 60 { return .None }
+    .Some(h * 60 + m)
+}
+
+priv fn day_of(low: str, today: smooth.core.date.Date) -> Option<smooth.core.date.Date> {
+    match low {
+        "today" | "dzisiaj" | "dziś" | "dzis" => return .Some(today),
+        "tomorrow" | "jutro" => return .Some(today.add(1)),
+        "pojutrze" => return .Some(today.add(2)),
+        _ => {}
+    }
+    let .Some(w) = weekday(low) else { return .None }
+    let ahead = (w - today.weekday().to_i64()).rem_floor(7)
+    .Some(today.add(if ahead == 0 { 7 } else { ahead }))
+}
+
+pub fn parse(text: str, today: smooth.core.date.Date) -> Option<Entry> {
+    let day = today
+    let minutes: Option<i64> = .None
+    let words: Vec<str> = []
+    let toks = text.split_whitespace()
+    let i: u64 = 0
+    while i < toks.len() {
+        let raw = toks[i].clone()
+        let low = trim_any(raw, ',', ';').lower()
+        i += 1
+        if minutes is .None {
+            // "3 pm"
+            let next = if i < toks.len() { toks[i].lower() } else { "" }
+            if (next == "pm" || next == "am") && time("$low$next") is .Some(m) {
+                minutes = .Some(m)
+                i += 1
+                drop_joiner(mut words)
+                continue
+            }
+            if time(low) is .Some(m) {
+                minutes = .Some(m)
+                drop_joiner(mut words)
+                continue
+            }
+        }
+        if day == today && day_of(low, today) is .Some(d) {
+            day = d
+            drop_joiner(mut words)
+            continue
+        }
+        words.push(raw)
+    }
+    let title = trim_any(std.text.join(words, " "), ',', ' ')
+    if title.is_empty() { .None } else { .Some(Entry { title, day, minutes }) }
+}
+
+priv fn trim_any(s: str, a: u8, b: u8) -> str {
+    let i: u64 = 0
+    let n = s.len()
+    while i < n && (s.byte(i) == a || s.byte(i) == b) { i += 1 }
+    while n > i && (s.byte(n - 1) == a || s.byte(n - 1) == b) { n -= 1 }
+    s[i..n].clone()
+}
+
+priv fn drop_joiner(mut words: Vec<str>) {
+    if words.is_empty() { return }
+    let last = words.len() - 1
+    let joins = match words[last].lower() {
+        "at" | "on" | "o" | "w" | "we" | "na" | "@" => true,
+        _ => false,
+    }
+    if joins { words.truncate(last) }
+}
+
+/// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
+pub fn duration(text: str) -> Option<i64> {
+    let t = text.trim().lower()
+    if whole(t) is .Some(m) { return if m >= 1 && m <= 1440 { .Some(m * 60) } else { .None } }
+    let v = if t.contains(":") { colon(t) catch { _ => return .None } } else { units(t) catch { _ => return .None } }
+    if v > 0 && v <= LONGEST { .Some(v) } else { .None }
+}
+
+priv fn colon(t: str) -> i64 fails { std.Malformed, std.Overflow, NotFound } {
+    let p = t.split_once(":")?
+    let s = std.num.parse_i64(p.after.trim())?
+    std.num.parse_i64(p.before.trim())?.checked_mul(60)?.checked_add(s)?
+}
+
+priv fn units(t: str) -> i64 fails { std.Malformed, std.Overflow, NotFound } {
+    let total: i64 = 0
+    let num = ""
+    let unit = ""
+    for c in t.chars() {
+        if c >= '0' && c <= '9' {
+            if !unit.is_empty() {
+                total = total.checked_add(amount(num, unit)?)?
+                num = ""
+                unit = ""
+            }
+            num.push_scalar(c)
+        } else if std.text.is_alphabetic(c) {
+            unit.push_scalar(c)
+        }
+    }
+    if num.is_empty() && unit.is_empty() { return total }
+    total.checked_add(amount(num, unit)?)?
+}
+
+priv fn amount(num: str, unit: str) -> i64 fails { std.Malformed, std.Overflow, NotFound } {
+    let k: i64 = match unit {
+        "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
+        "m" | "min" | "mins" | "minutes" | "minut" => 60,
+        "s" | "sec" | "secs" | "sek" => 1,
+        _ => fail NotFound {},
+    }
+    std.num.parse_i64(num)?.checked_mul(k)?
+}

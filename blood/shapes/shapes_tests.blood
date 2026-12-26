@@ -1,0 +1,60 @@
+namespace smooth.shapes
+
+priv fn paint(mut px: Vec<u8>, hex: u32, n: u64) {
+    for _ in 0..n {
+        px.push((hex >> 16).to_u8())
+        px.push((hex >> 8).to_u8())
+        px.push(hex.to_u8())
+        px.push(255)
+    }
+}
+
+test "hsl round trip" {
+    let all: [u32; 5] = [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689]
+    for c in all {
+        let q = rgb(c).hsl()
+        assert Color.from_hsl(q.h, q.s, q.l).hex() == rgb(c).hex()
+    }
+}
+
+test "accent follows the image" {
+    let px: Vec<u8> = []
+    paint(mut px, 0x808080, 600)
+    paint(mut px, 0xd05070, 300)
+    paint(mut px, 0x3060c0, 100)
+    let .Some(c) = accent(px) else { fail NotFound {} }
+    let h = c.hsl().h
+    assert h < 20.0 || h > 330.0
+    let grey: Vec<u8> = []
+    paint(mut grey, 0x404040, 100)
+    assert accent(grey) is .None
+    assert accent([]) is .None
+}
+
+test "text is readable on every accent" {
+    for i in 0u64..24 {
+        let c = vivid(Color.from_hsl((i * 15).to_f32(), 0.9, 0.4))
+        for dark in [true, false] {
+            let p = Palette.new(dark, c, 0.7)
+            assert p.text.contrast(p.solid) > 7.0
+            assert p.on_accent.contrast(p.accent) > 3.0
+        }
+    }
+}
+
+test "hex is read and written" {
+    assert Color.parse(" #d76689 ") == .Some(rgb(0xd76689))
+    assert Color.parse("D76689") == .Some(rgb(0xd76689))
+    assert Color.parse("#d7668") is .None
+    assert Color.parse("#d7668g") is .None
+    assert rgb(0x0a0b0c).hex() == "#0a0b0c"
+}
+
+test "strips and columns" {
+    let r = rect(0.0, 0.0, 100.0, 40.0)
+    assert r.cut_top(10.0) == rect(0.0, 0.0, 100.0, 10.0)
+    assert r.cut_right(20.0) == rect(80.0, 10.0, 20.0, 30.0)
+    assert r == rect(0.0, 10.0, 80.0, 30.0)
+    let c = r.columns(2, 10.0)
+    assert c.len() == 2 && c[1] == rect(45.0, 10.0, 35.0, 30.0)
+}

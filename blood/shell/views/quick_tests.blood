@@ -1,0 +1,95 @@
+namespace smooth.shell.views.quick_tests
+
+priv fn icon(tip: str, look: u64, hidden: bool) -> smooth.platform.tray.Icon {
+    smooth.platform.tray.Icon { hwnd: 0, uid: 1, guid: smooth.platform.tray.Id {}, tip: tip.clone(), look, hidden, callback: 0, version: 0 }
+}
+priv fn net(ssid: str, signal: u32, secure: bool, known: bool, connected: bool) -> smooth.platform.net.Wifi {
+    smooth.platform.net.Wifi { ssid: ssid.clone(), signal, secure, known, connected, profile: "" }
+}
+priv fn full() -> smooth.shell.state.State {
+    let st = smooth.shell.views.look_tests.state()
+    st.net = smooth.platform.net.Net {
+        online: true, name: "Harbour", wireless: true, bars: 3, wifi: .Some(true), bluetooth: .Some(true),
+        networks: [net("Harbour", 80, true, true, true), net("Lighthouse", 55, true, false, false), net("Old one", 20, true, true, false), net("Open air", 5, false, false, false)],
+        failed: .Some("Old one"),
+        devices: [smooth.platform.net.Bluetooth { name: "Headphones", connected: true, battery: .Some(70) }, smooth.platform.net.Bluetooth { name: "Mouse", connected: false, battery: .None }],
+    }
+    st.wifi_ask = .Some("Lighthouse")
+    st.sound = smooth.platform.audio.Sound {
+        volume: 0.6, device: "b",
+        devices: [smooth.platform.audio.Device { id: "a", name: "Speakers", headphones: false }, smooth.platform.audio.Device { id: "b", name: "Headphones", headphones: true }],
+        sessions: [
+            smooth.platform.audio.Session { exe: "C:\\x\\Player.exe", volume: 0.4, muted: false, playing: true },
+            smooth.platform.audio.Session { exe: "", volume: 1.0, muted: true, playing: false },
+        ],
+    }
+    st.battery = .Some(smooth.platform.power.Battery { percent: 12, charging: false, plugged: false, saver: false, minutes: .Some(74) })
+    st.screens = [smooth.platform.power.Screen { monitor: 3, level: 0.2 }, smooth.platform.power.Screen { monitor: 7, level: 0.8 }]
+    st.mode = .Some(.Balanced)
+    st.plans = [smooth.platform.power.Plan { id: smooth.win.Guid { a: 5 }, name: "Balanced plan", active: true }, smooth.platform.power.Plan { id: smooth.win.Guid { a: 6 }, name: "Quiet plan", active: false }]
+    st.tray = [icon("One\r\nmore", 5, false), icon("Away", 6, true), icon("No picture", 0, false)]
+    for i in 0..8u64 { st.tray.push(icon(if i == 0 { "" } else { "Program $i" }, 10 + i, false)) }
+    st
+}
+
+test "quick settings show what there is" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = smooth.shell.views.look_tests.gfx()?
+            let ctx = smooth.shell.views.look_tests.screen()
+            let states: Vec<smooth.shell.state.State> = [full(), smooth.shell.views.look_tests.state()]
+            for k in 0..2u64 {
+                for (q, name) in [(smooth.shell.state.Quick.Main, "main"), (.Wifi, "wifi"), (.Bluetooth, "bluetooth"), (.Sound, "sound"), (.Power, "power")] {
+                    let size = smooth.shell.views.quick.size(states[k], ctx, q)
+                    let out = smooth.shell.views.look_tests.paint(g, states[k], ctx, size, "quick-$name-$k", { mut ui => smooth.shell.views.quick.draw(mut ui, states[k], q) })?
+                    smooth.shell.views.look_tests.check_inside(out, size)
+                    // Nothing hangs out at the bottom, and nothing is left empty there either.
+                    if q is .Main | .Power {
+                        let low: f32 = 0.0
+                        for s in out.spots { low = low.max(s.r.bottom()) }
+                        assert (size.1 - 16.0 - low).abs() < 1.0
+                    }
+                    if out.body is .Some(b) {
+                        let inner = smooth.shell.views.look_tests.paint(g, states[k], ctx, (b.r.w, b.h), "quick-$name-$k-body", { mut ui => smooth.shell.views.quick.body(mut ui, states[k], q) })?
+                        smooth.shell.views.look_tests.check_inside(inner, (b.r.w, b.h))
+                        if q == .Wifi {
+                            assert inner.edits.len() == 1 && smooth.shell.views.look_tests.has(inner, "Connect")
+                            let n = smooth.shell.views.look_tests.spot(inner, "Lighthouse") ?? 99
+                            assert inner.spots[n].act is .Connect(id, ask) && id == "Lighthouse" && ask
+                            assert inner.spots[0].act is .Disconnect && inner.spots[0].role == .Radio(true)
+                        }
+                        if q == .Sound && k == 0 {
+                            let n = smooth.shell.views.look_tests.spot(inner, "Player") ?? 99
+                            assert inner.spots[n].role == .Slider && inner.spots[n].value == 0.4 && inner.spots[n].glow is .None
+                            assert smooth.shell.views.look_tests.has(inner, "Mute Player") && smooth.shell.views.look_tests.has(inner, "Unmute System sounds")
+                        }
+                    }
+                    if q == .Main && k == 0 {
+                        assert smooth.shell.views.look_tests.has(out, "Wi-Fi: Harbour") && smooth.shell.views.look_tests.has(out, "Bluetooth: Headphones")
+                        // The brightness is that of the screen this is on.
+                        let n = smooth.shell.views.look_tests.spot(out, "Brightness") ?? 99
+                        assert out.spots[n].value == 0.8 && out.spots[n].act is .Slide(.Brightness(m)) && m == 7
+                        // Hidden icons and those without a picture are left out, the others keep their number.
+                        let n = smooth.shell.views.look_tests.spot(out, "One  more") ?? 99
+                        assert out.spots[n].act is .Tray(i) && i == 0
+                        assert out.spots[n + 1].act is .Tray(i) && i == 3
+                        assert out.spots[n + 1].label == "App in the background"
+                        assert !smooth.shell.views.look_tests.has(out, "Away") && !smooth.shell.views.look_tests.has(out, "No picture")
+                    }
+                    if q == .Main && k == 1 {
+                        assert smooth.shell.views.look_tests.has(out, "Network: Not connected") && smooth.shell.views.look_tests.has(out, "Bluetooth: Not available")
+                        assert !smooth.shell.views.look_tests.has(out, "Brightness")
+                    }
+                    if q == .Power && k == 0 { assert smooth.shell.views.look_tests.has(out, "Performance") && smooth.shell.views.look_tests.has(out, "Quiet plan") }
+                }
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "a small screen gets smaller quick settings" {
+    let ctx = smooth.shell.ui.Ctx { w: 800.0, h: 400.0 }
+    let h = smooth.shell.views.quick.size(full(), ctx, .Main).1
+    assert h == 376.0
+}

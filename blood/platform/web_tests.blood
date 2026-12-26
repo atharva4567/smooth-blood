@@ -1,0 +1,18 @@
+namespace smooth.platform.web_tests
+
+test "only encrypted addresses are asked" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let bad = smooth.win.Hr { code: -2147024809 }
+            assert (try smooth.platform.web.get("http://127.0.0.1/x")) is .Err(e) && e == bad
+            assert (try smooth.platform.web.get("no address")) is .Err(_)
+            assert (try smooth.platform.web.get("")) is .Err(_)
+            // Nobody listens on this port of this computer: 12029, cannot connect.
+            assert (try smooth.platform.web.get("https://127.0.0.1:1/a?b=ż")) is .Err(e) && e.code & 0xffff == 12029
+            assert smooth.platform.web.missing(smooth.win.Hr { code: -2145844844 })
+            assert !smooth.platform.web.missing(bad)
+        }
+        smooth.win.pool_free(at)
+    } }
+}

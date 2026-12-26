@@ -1,0 +1,176 @@
+/// Right-click menus.
+namespace smooth.shell.views.menu
+
+priv struct Item {
+    glyph: u16
+    label: str
+    act: smooth.shell.state.Act
+    bad: bool = false
+}
+priv const ROW: f32 = 34.0
+priv const GAP: f32 = 9.0
+/// Marks a line that only says something.
+priv const QUESTION: u16 = 0x20
+
+/// Names what the uninstaller belongs to, which may be more than the app that was clicked.
+pub fn question(st: smooth.shell.state.State, id: str) -> str needs { smooth.core.i18n.Lang } {
+    let name = st.app_name(id)
+    if st.app(id) is .Some(a) && a.remove is .Entry(e) { name = smooth.core.removal.title(name, e) }
+    smooth.core.i18n.tr("Uninstall {}?").replace("{}", name)
+}
+
+priv fn item(glyph: u16, label: str, move act: smooth.shell.state.Act) -> Option<Item> { .Some(Item { glyph, label: label.clone(), act }) }
+/// One that ends or deletes something.
+priv fn bad(glyph: u16, label: str, move act: smooth.shell.state.Act) -> Option<Item> { .Some(Item { glyph, label: label.clone(), act, bad: true }) }
+
+/// The lines of a menu; `None` is the line between two groups.
+priv fn items(st: smooth.shell.state.State, m: smooth.shell.state.Menu) -> Vec<Option<Item>> needs { smooth.core.i18n.Lang } {
+    match m {
+        .App(id) => of_app(st, id)
+        .StartApp(id) => {
+            let ways = smooth.shell.search.with_app(st, id)
+            let v: Vec<Option<Item>> = [item(smooth.shell.g.WINDOW, smooth.core.i18n.tr("Open"), .Launch(id.clone()))]
+            for w in ways.run { v.push(item(w.glyph, w.name, w.act.clone())) }
+            v.push(.None)
+            for w in ways.pins { v.push(item(w.glyph, w.name, w.act.clone())) }
+            if !ways.gone.is_empty() { v.push(.None) }
+            for w in ways.gone { v.push(bad(w.glyph, w.name, w.act.clone())) }
+            v
+        }
+        // The question comes first, right under the pointer, so a second click hits nothing.
+        .Uninstall(id) => [
+            item(QUESTION, question(st, id), .None),
+            .None,
+            bad(smooth.shell.g.DELETE, smooth.core.i18n.tr("Uninstall"), .Uninstall(id.clone())),
+            item(smooth.shell.g.CLOSE, smooth.core.i18n.tr("Cancel"), .None),
+        ]
+        .File(path) => [
+            item(smooth.shell.g.WINDOW, smooth.core.i18n.tr("Open"), .Url(path.clone())),
+            item(smooth.shell.g.FOLDER, smooth.core.i18n.tr("Show in folder"), .Reveal(path.clone())),
+            item(smooth.shell.g.COPY, smooth.core.i18n.tr("Copy the path"), .Copy(path.clone())),
+        ]
+        .Bar => {
+            let v: Vec<Option<Item>> = []
+            if st.update.newer() is .Some(_) {
+                v.push(item(smooth.shell.g.DOWNLOAD, smooth.core.i18n.tr("Update Smooth"), .Open(.Update)))
+                v.push(.None)
+            }
+            v.push(item(smooth.shell.g.SETTINGS, smooth.core.i18n.tr("Settings"), .Open(.Settings(.General))))
+            v.push(item(smooth.shell.g.APPS, smooth.core.i18n.tr("What is on the bar"), .Open(.Settings(.Bar))))
+            v.push(.None)
+            v.push(item(smooth.shell.g.SPEED, smooth.core.i18n.tr("Task Manager"), .Url("taskmgr.exe")))
+            v.push(item(smooth.shell.g.RESTART, smooth.core.i18n.tr("Restart Explorer"), .RestartExplorer))
+            v.push(.None)
+            v.push(item(smooth.shell.g.CLOSE, smooth.core.i18n.tr("Quit"), .Quit))
+            v
+        }
+        .Power => [
+            item(smooth.shell.g.LOCK, smooth.core.i18n.tr("Lock"), .Session(.Lock)),
+            item(smooth.shell.g.MOON, smooth.core.i18n.tr("Sleep"), .Session(.Sleep)),
+            item(smooth.shell.g.SIGN_OUT, smooth.core.i18n.tr("Sign out"), .Session(.SignOut)),
+            .None,
+            item(smooth.shell.g.RESTART, smooth.core.i18n.tr("Restart"), .Session(.Restart)),
+            item(smooth.shell.g.POWER, smooth.core.i18n.tr("Shut down"), .Session(.ShutDown)),
+        ]
+        .Tray(pid) => [bad(smooth.shell.g.STOP, smooth.core.i18n.tr("End task"), .EndProcess(pid))]
+        .Stash(id) => of_stash(st, id)
+    }
+}
+priv fn of_app(st: smooth.shell.state.State, id: str) -> Vec<Option<Item>> needs { smooth.core.i18n.Lang } {
+    let windows: u64 = 0
+    let pinned = false
+    for t in st.tasks {
+        if t.id == id {
+            windows = t.windows.len()
+            pinned = t.pinned
+            break
+        }
+    }
+    let game = id.starts_with("steam:")
+    let v: Vec<Option<Item>> = []
+    if windows == 0 {
+        v.push(item(smooth.shell.g.WINDOW, smooth.core.i18n.tr("Open"), .Launch(id.clone())))
+    } else if !game {
+        v.push(item(smooth.shell.g.ADD, smooth.core.i18n.tr("New window"), .NewWindow(id.clone())))
+    }
+    if !game { v.push(item(smooth.shell.g.SHIELD, smooth.core.i18n.tr("Run as administrator"), .Admin(id.clone()))) }
+    if smooth.shell.search.place(st, id) is .Some(p) { v.push(item(p.glyph, p.name, p.act.clone())) }
+    // The way to them without a mouse to hover with.
+    if windows > 1 { v.push(item(smooth.shell.g.APPS, smooth.core.i18n.tr("All windows"), .Windows(id.clone()))) }
+    v.push(.None)
+    v.push(if pinned { item(smooth.shell.g.UNPIN, smooth.core.i18n.tr("Unpin from the bar"), .Unpin(id.clone())) } else { item(smooth.shell.g.PIN, smooth.core.i18n.tr("Pin to the bar"), .Pin(id.clone())) })
+    v.push(if st.cfg.bar.icons.contains(id) { item(smooth.shell.g.RESTART, smooth.core.i18n.tr("Original icon"), .ResetIcon(id.clone())) } else { item(smooth.shell.g.PICTURE, smooth.core.i18n.tr("Change icon…"), .ChooseIcon(id.clone())) })
+    v.push(item(smooth.shell.g.HIDE, smooth.core.i18n.tr("Hide from the bar"), .HideApp(id.clone())))
+    if windows > 0 {
+        v.push(.None)
+        v.push(item(smooth.shell.g.CLOSE, smooth.core.i18n.tr(if windows > 1 { "Close all windows" } else { "Close" }), .CloseApp(id.clone())))
+        // Explorer is also the desktop.
+        if !std.text.eq_ignore_ascii_case(id, smooth.core.tasks.EXPLORER) { v.push(bad(smooth.shell.g.STOP, smooth.core.i18n.tr("End task"), .EndTask(id.clone()))) }
+    }
+    v
+}
+priv fn of_stash(st: smooth.shell.state.State, id: u64) -> Vec<Option<Item>> needs { smooth.core.i18n.Lang } {
+    let .Some(x) = st.stash.get(id) else { return [] }
+    let v: Vec<Option<Item>> = [
+        item(smooth.shell.g.PASTE, smooth.core.i18n.tr("Paste"), .Paste(id)),
+        item(smooth.shell.g.COPY, smooth.core.i18n.tr("Copy"), .StashCopy(id)),
+        item(if x.pinned { smooth.shell.g.UNPIN } else { smooth.shell.g.PIN }, smooth.core.i18n.tr(if x.pinned { "Unpin" } else { "Keep" }), .StashPin(id)),
+        .None,
+    ]
+    let before = v.len()
+    match x.kind {
+        .Files(f) => {
+            if !f.is_empty() {
+                v.push(item(smooth.shell.g.WINDOW, smooth.core.i18n.tr("Open"), .Url(f[0].clone())))
+                v.push(item(smooth.shell.g.FOLDER, smooth.core.i18n.tr("Show in folder"), .Reveal(f[0].clone())))
+            }
+        }
+        .Text(_) => if x.link() is .Some(l) { v.push(item(smooth.shell.g.GLOBE, smooth.core.i18n.tr("Open link"), .Url(l))) }
+        .Image(p) => {
+            v.push(item(smooth.shell.g.WINDOW, smooth.core.i18n.tr("Open"), .Url(p.clone())))
+            v.push(item(smooth.shell.g.EDIT, smooth.core.i18n.tr("Draw on it"), .Edit(p.clone())))
+            v.push(item(smooth.shell.g.FOLDER, smooth.core.i18n.tr("Show in folder"), .Reveal(p.clone())))
+        }
+        .Code { .. } => ()
+    }
+    if v.len() > before { v.push(.None) }
+    v.push(bad(smooth.shell.g.DELETE, smooth.core.i18n.tr("Delete"), .StashDelete(id)))
+    v
+}
+
+pub fn size(st: smooth.shell.state.State, fonts: smooth.compose.Fonts, m: smooth.shell.state.Menu) -> (f32, f32) needs { smooth.shell.state.View } {
+    let (w, h) = (120.0f32, 14.0f32)
+    for i in items(st, m) {
+        if i is .Some(x) {
+            let asks = x.glyph == QUESTION
+            // It has no icon in front.
+            w = w.max(fonts.measure(x.label, 13.0, if asks { 600 } else { 400 }, .None).0 - if asks { 28.0 } else { 0.0 })
+            h += ROW
+        } else {
+            h += GAP
+        }
+    }
+    (w.min(320.0).ceil() + 68.0, h)
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, m: smooth.shell.state.Menu) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = ui.p.area().inset(7.0, 7.0)
+    for entry in items(st, m) {
+        let .Some(i) = entry else {
+            let r = a.cut_top(GAP)
+            ui.p.fill(smooth.shapes.rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line)
+            continue
+        }
+        let r = a.cut_top(ROW)
+        let q = r.inset(11.0, 0.0)
+        if i.glyph == QUESTION {
+            ui.text(i.label, q, 13.0, 600, c.text)
+            continue
+        }
+        ui.spot(r, i.label, 11.0, i.act.clone())
+        ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim })
+        let _ = q.cut_left(12.0)
+        ui.text(i.label, q, 13.0, 400, if i.bad { c.bad } else { c.text })
+    }
+}

@@ -1,0 +1,34 @@
+namespace smooth.core.edit
+
+test "typing and deleting Polish" {
+    let t = TextBox.new("")
+    for s in ["ż", "ó", "ł", "w", "\n"] { t.insert(s) }
+    assert t.text == "żółw" && t.caret == 4
+    t.delete(.Left)
+    t.go(.Start, false)
+    t.delete(.Right)
+    assert t.text == "ół" && t.caret == 0
+}
+
+test "selections" {
+    let t = TextBox.new("one two three")
+    t.go(.WordLeft, true)
+    assert t.selected() == "three"
+    t.insert("3")
+    assert t.text == "one two 3"
+    t.select_all()
+    t.go(.Left, false)
+    assert t.caret == 0 && t.selected() == ""
+    t.go(.WordRight, false)
+    assert t.caret == 4
+    t.delete(.WordRight)
+    assert t.text == "one 3"
+    t.insert("a\r\nb")
+    assert t.text == "one a b3"
+}
+
+test "a pasted log is cut" {
+    let t = TextBox.new("x")
+    t.insert("ż".repeat(5000))
+    assert t.len() == 2000
+}

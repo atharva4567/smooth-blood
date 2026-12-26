@@ -1,0 +1,129 @@
+namespace smooth.shell.views.widgets_tests
+
+priv const DAY: i64 = 86400
+
+priv fn win(hwnd: u64, title: str, minimized: bool) -> smooth.platform.wins.Win {
+    smooth.platform.wins.Win { hwnd, title: title.clone(), aumid: "", exe: "", pid: 1, minimized, monitor: 7 }
+}
+priv fn full() -> smooth.shell.state.State needs { smooth.win.Os } {
+    let st = smooth.shell.views.look_tests.state()
+    st.stats = smooth.platform.stats.Stats {
+        cpu: 0.37, mem_used: 14_000_000_000, mem_total: 16_000_000_000, down: 3_400_000.0, up: 120_000.0,
+        disks: [smooth.platform.stats.Disk { letter: "C", label: "", free: 40_000_000_000, total: 1_000_000_000_000 }, smooth.platform.stats.Disk { letter: "D", label: "Films", free: 900_000_000_000, total: 1_000_000_000_000 }],
+    }
+    for i in 0..40u64 {
+        st.cpu.push((i % 9).to_f32() / 12.0)
+        st.traffic.push(((i % 7).to_f32() * 500_000.0, (i % 5).to_f32() * 90_000.0))
+    }
+    for i in 0..8u64 { st.top.push(smooth.platform.stats.Process { exe: "C:\\x\\Program$i.exe", cpu: 0.2 / (i + 1).to_f32() / (i + 1).to_f32(), memory: 900_000_000 / (i + 1) }) }
+    st.net.name = "Harbour"
+    st.cfg.weather.town = .Some(smooth.core.feeds.Town { name: "Gdynia", area: "", lat: 54.5, lon: 18.5 })
+    let skies: Vec<smooth.core.feeds.Sky> = [.Clear, .Partly, .Cloudy, .Fog, .Rain, .Snow, .Storm]
+    let hours: Vec<smooth.core.feeds.Hour> = []
+    for i in 0..24u64 { hours.push(smooth.core.feeds.Hour { hour: ((14 + i) % 24).to_u8(), temp: 18.4 - i.to_f32(), sky: skies[i / 2 % 7], rain: i.to_f32() * 4.0 }) }
+    let days: Vec<smooth.core.feeds.Day> = []
+    for i in 0..7u64 { days.push(smooth.core.feeds.Day { date: st.today().add(i.to_i64()), low: 5.0 + i.to_f32(), high: 14.0 + i.to_f32() * 2.0, sky: skies[i] }) }
+    st.weather = .Some(smooth.core.feeds.Weather { temp: 18.4, feels: 16.6, wind: 12.5, humidity: 71.0, sky: .Partly, day: true, hours, days })
+    st.wins = [win(11, "Letter", false), win(12, "Report", true), win(13, "Drawing", false), win(14, "Table", false), win(15, "Someone else's", false), win(16, "Notes", false)]
+    for w in st.wins { st.owner.insert(w.hwnd, if w.hwnd == 15 { "other" } else { "writer" }) }
+    st.active = 13
+    for i in 0..11u64 { st.tasks.push(smooth.core.tasks.Task { id: "C:\\x\\App$i.exe", windows: if i % 2 == 0 { [20 + i] } else { [] }, pinned: true }) }
+    st.attention = [26]
+    st.cfg.feeds.github = "somebody"
+    for i in 0..170i64 { st.github.push(smooth.core.feeds.Busy { date: st.today().add(i - 169), level: (i % 5).to_u8(), count: (i % 5).to_u32() }) }
+    for i in 0..5i64 { for k in 0..8i64 { st.screen.add(st.today().add(-i), "C:\\x\\Program$k.exe", (k + 1) * 700 / (i + 1)) } }
+    for i in 0..5u64 { st.wallpapers.push("C:\\w\\Picture $i.jpg") }
+    st.icons.insert("wall:C:\\w\\Picture 1.jpg", .Some(smooth.shell.views.look_tests.picture(160, 90)))
+    let now = smooth.platform.util.now()
+    st.accounts = [
+        smooth.core.usage.Plan { id: "a", name: "Work", maker: "Claude", seen: now, spare: 2, windows: [
+            smooth.core.usage.Window { used: 85.0, resets_at: now + 9000, length: 18000 },
+            smooth.core.usage.Window { used: 20.0, resets_at: now + 3 * DAY, length: 7 * DAY },
+            smooth.core.usage.Window { label: "Opus", used: 100.0, resets_at: now + 3 * DAY, length: 7 * DAY },
+        ] },
+        smooth.core.usage.Plan { id: "b", name: "Codex", maker: "Codex", seen: now - 7200, windows: [smooth.core.usage.Window { used: 40.0, resets_at: now - 60, length: 18000 }, smooth.core.usage.Window { used: 40.0, resets_at: 0, length: 0 }] },
+        smooth.core.usage.Plan { id: "c", name: "Secret", maker: "Codex", seen: now, windows: [smooth.core.usage.Window { used: 1.0, resets_at: 0, length: 0 }] },
+    ]
+    st.cfg.ai.accounts.insert("c", .Hidden)
+    st
+}
+priv fn all() -> Vec<(smooth.shell.state.What, str)> {
+    [
+        (.Weather, "weather"), (.Windows("writer"), "windows"), (.Widget(.Memory), "memory"), (.Widget(.Cpu), "cpu"), (.Widget(.Network), "network"), (.Widget(.Disk), "disk"),
+        (.Widget(.Ai), "ai"), (.Widget(.Github), "github"), (.Widget(.ScreenTime), "screen"), (.Widget(.Wallpaper), "wallpaper"), (.Widget(.Apps), "apps"),
+    ]
+}
+
+test "every panel draws what there is, and that there is nothing" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = smooth.shell.views.look_tests.gfx()?
+            let ctx = smooth.shell.views.look_tests.screen()
+            let states: Vec<smooth.shell.state.State> = [full(), smooth.shell.views.look_tests.state()]
+            for k in 0..2u64 {
+                for (w, name) in all() {
+                    let size = smooth.shell.views.widgets.size(states[k], ctx, w)
+                    let out = smooth.shell.views.look_tests.paint(g, states[k], ctx, size, "widget-$name-$k", { mut ui => smooth.shell.views.widgets.draw(mut ui, states[k], w) })?
+                    smooth.shell.views.look_tests.check_inside(out, size)
+                    if out.body is .Some(b) && b.h > 0.0 {
+                        let inner = smooth.shell.views.look_tests.paint(g, states[k], ctx, (b.r.w, b.h), "widget-$name-$k-body", { mut ui => smooth.shell.views.widgets.body(mut ui, states[k], w) })?
+                        smooth.shell.views.look_tests.check_inside(inner, (b.r.w, b.h))
+                        if w is .Widget(.Wallpaper) {
+                            assert inner.spots.len() == 5 && inner.spots[1].label == "Picture 1" && inner.wanted.len() == 4
+                        }
+                    }
+                }
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "what the panels offer" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let g = smooth.shell.views.look_tests.gfx()?
+            let ctx = smooth.shell.views.look_tests.screen()
+            let st = full()
+            // The windows of one app: live pictures of all but the minimised one.
+            let size = smooth.shell.views.widgets.size(st, ctx, .Windows("writer"))
+            assert size == (4.0 * 236.0 + 20.0, 2.0 * 176.0 + 20.0)
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "widget-windows", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Windows("writer")) })?
+            assert out.thumbs.len() == 4 && !(out.thumbs.any { t => t.window == 12 || t.window == 15 })
+            assert smooth.shell.views.look_tests.has(out, "Close Report") && !smooth.shell.views.look_tests.has(out, "Someone else's")
+            let n = smooth.shell.views.look_tests.spot(out, "Drawing") ?? 99
+            assert out.spots[n].role == .Radio(true) && out.spots[n].act is .Window(h) && h == 13
+            // One of them on its way somewhere has no button.
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, smooth.shell.views.widgets.PREVIEW, "widget-carried", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Carried(11)) })?
+            assert out.spots.is_empty() && out.thumbs.len() == 1
+
+            // Seven apps did not fit in the bar.
+            let size = smooth.shell.views.widgets.size(st, ctx, .Widget(.Apps))
+            assert size == (5.0 * 84.0 + 24.0, 2.0 * 86.0 + 24.0)
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "widget-apps", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Widget(.Apps)) })?
+            assert out.spots.len() == 7 && out.spots[0].label == "App4"
+
+            // Days to come cannot be chosen; September 25, 2026 is a Friday.
+            let size = smooth.shell.views.widgets.size(st, ctx, .Widget(.ScreenTime))
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "widget-screen", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Widget(.ScreenTime)) })?
+            assert !smooth.shell.views.look_tests.has(out, "Next day") && (out.spots.filter { s => s.act is .ScreenDay(_) }).len() == 6
+            st.screen_day = -6
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "widget-screen-before", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Widget(.ScreenTime)) })?
+            assert smooth.shell.views.look_tests.has(out, "Next day") && (out.spots.filter { s => s.act is .ScreenDay(_) }).len() == 9
+
+            // The hidden account takes no room: 3 limits and 2 lines, 2 limits.
+            let out = smooth.shell.views.look_tests.paint(g, st, ctx, (404.0, 600.0), "widget-ai", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Widget(.Ai)) })?
+            assert out.body is .Some(b) && b.h == 2.0 * 66.0 + 5.0 * 44.0 + 2.0 * 20.0
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "names of limits" {
+    provide { smooth.core.i18n.Chosen(false) } {
+        let names: Vec<(str, i64, str)> = [("Opus", 0, "Opus"), ("", 0, "Limit"), ("", 18000, "Session"), ("", 7 * DAY, "Week"), ("", 30 * DAY, "Month")]
+        for (label, length, want) in names {
+            assert smooth.shell.views.widgets.window_name(smooth.core.usage.Window { label: label.clone(), used: 0.0, resets_at: 0, length }) == want
+        }
+    }
+}

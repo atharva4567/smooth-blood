@@ -1,0 +1,58 @@
+namespace smooth.core.store
+
+test "a timer goes on" {
+    let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true }
+    assert t.now(1002) == .Some(88_000)
+    assert t.now(990) == .Some(90_000)
+    assert t.now(1090) is .None
+    let still = KeptTimer { paused: true, ..t }
+    assert still.now(5000) == .Some(90_000)
+    let none = KeptTimer {}
+    assert none.now(0) is .None
+}
+
+test "a broken file is kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/kept")?
+        let p = "/kept/todo.json"
+        std.sys.write_text(p, "{oops")?
+        let v: Vec<Todo> = load(p)
+        assert v.len() == 0
+        assert std.sys.Fs.exists("/kept/todo.bad")?
+        let list: Vec<Todo> = [Todo { text: "x", done: true, day: smooth.core.date.Date.new(2026, 1, 2) }]
+        save(p, list)?
+        let again: Vec<Todo> = load(p)
+        assert again.len() == 1
+        assert again[0].day == smooth.core.date.Date.new(2026, 1, 2)
+    }
+}
+
+test "reads what editors write" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/kept")?
+        let p = "/kept/a.txt"
+        assert read(p) is .None
+        std.sys.Fs.write(p, [0xef, 0xbb, 0xbf, 0xc5, 0xbb])?
+        assert read(p) == .Some("Ż")
+        std.sys.Fs.write(p, [0xff, 0xfe, 0x7b, 0x01, 'a', 0])?
+        assert read(p) == .Some("Ża")
+        assert !std.sys.Fs.exists("/kept/a.bad")?
+        std.sys.Fs.write(p, ['a', ' ', '=', ' ', 0xaf])?
+        assert read(p) == .Some("a = \u{fffd}")
+        assert std.sys.Fs.exists("/kept/a.bad")?
+    }
+}
+
+test "screen time" {
+    let s = ScreenTime {}
+    let d = smooth.core.date.Date.new(2026, 12, 24)
+    s.add(d.add(-100), "Old", 5)
+    s.add(d, "Edge", 60)
+    s.add(d, "Notepad", 90)
+    s.add(d, "Edge", 60)
+    assert s.total(d) == 210
+    assert s.top(d, 1) == [Spent { app: "Edge", secs: 120 }]
+    assert s.days.len() == 1
+    let text = std.json.encode(s)
+    assert text == r#"{"days":{"2026-12-24":{"Edge":120,"Notepad":90}}}"#
+}

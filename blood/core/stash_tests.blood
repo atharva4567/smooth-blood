@@ -1,0 +1,106 @@
+namespace smooth.core.stash
+
+const SHOT: Picture = Picture { w: 8, h: 6, bytes: 900, shot: true }
+priv fn text(t: str) -> Kind { .Text(t.clone()) }
+priv fn image(n: u64) -> Kind { .Image("$n.png") }
+priv fn alone(kind: Kind) -> Item { Item { id: 1, at: 0, pinned: false, kind: kind.clone(), picture: .None } }
+
+test "moves up and forgets" {
+    let s = Stash {}
+    for i in 0..OTHERS { assert s.push(text("$i"), 2, .None).is_empty() }
+    let id = s.items[5].id
+    let again = s.items[5].kind.clone()
+    s.push(again, 3, .None)
+    assert s.items.len() == OTHERS
+    assert s.items[0].id == id && s.items[0].at == 3
+    s.push(text("one more"), 4, .None)
+    assert s.items.len() == OTHERS
+    assert s.items.find_index({ i => i.kind == text("0") }) is .None
+    s.items[0].pinned = true
+    s.clear()
+    assert s.items.len() == 1
+}
+
+test "texts do not push pictures out" {
+    let s = Stash {}
+    s.push(.Image("a.png"), 1, .Some(SHOT))
+    for i in 0..OTHERS + 5 { assert s.push(text("$i"), 2, .None).is_empty() }
+    let gone: Vec<str> = []
+    for i in 0..PICTURES { gone.append_cloned(s.push(image(i), 3, .Some(SHOT))) }
+    assert gone == ["a.png"]
+}
+
+test "big pictures make room" {
+    let big = Picture { bytes: PICTURE_BYTES / 2, ..SHOT }
+    let s = Stash {}
+    assert s.push(image(1), 1, .Some(big)).is_empty()
+    assert s.push(image(2), 2, .Some(big)).is_empty()
+    s.items[1].pinned = true
+    // What is pinned does not count.
+    assert s.push(image(3), 3, .Some(big)).is_empty()
+    assert s.push(image(4), 4, .Some(big)) == ["2.png"]
+    // The newest stays, whatever it weighs.
+    assert s.push(image(5), 5, .Some(Picture { bytes: PICTURE_BYTES * 2, ..SHOT })) == ["3.png", "4.png"]
+}
+
+test "a picture stays a screenshot" {
+    let s = Stash {}
+    s.push(image(1), 1, .Some(SHOT))
+    s.push(image(1), 2, .Some(Picture { shot: false, ..SHOT }))
+    s.push(image(1), 3, .None)
+    assert s.items.len() == 1
+    assert s.items[0].picture == .Some(SHOT)
+}
+
+test "finds" {
+    provide { smooth.core.i18n.English } {
+        let s = Stash {}
+        s.push(text("Zażółć gęślą jaźń"), 1, .None)
+        s.push(image(1), 2, .Some(SHOT))
+        s.push(image(2), 3, .Some(Picture { shot: false, ..SHOT }))
+        s.push(.Files([r"C:\Trip\Beach.JPG", r"C:\Trip\plan.pdf"]), 4, .None)
+        s.push(text("https://example.com/plan"), 5, .None)
+        s.items[4].pinned = true
+        // Pinned first, then the newest.
+        assert s.find("", .All) == [1, 5, 4, 3, 2]
+        assert s.find("gesla ZAZ", .All) == [1]
+        assert s.find("screenshot", .All) == [2]
+        assert s.find("picture", .All) == [4, 3, 2]
+        assert s.find("plan", .All) == [5, 4]
+        assert s.find("plan", .Files) == [4]
+        assert s.find("", .Pictures) == [4, 3, 2]
+        assert s.find("", .Texts) == [1, 5]
+        assert s.find("plan nothing", .All).is_empty()
+    }
+}
+
+test "knows what it is" {
+    assert alone(text(" https://a.example/x \n")).link() == .Some("https://a.example/x")
+    assert alone(text("see https://a.example/x")).link() is .None
+    assert alone(text("#7aa2f7")).color() is .Some(_)
+    assert alone(text("#7aa2f")).color() is .None
+    assert alone(text("#general")).color() is .None
+    assert alone(text("  one\r\n\ttwo  ")).line() == "one two"
+    assert alone(.Files(["a.txt", "b.png"])).face() == .Some("b.png")
+    assert is_picture(r"C:\a.b\c.PnG") && !is_picture(r"C:\a.png\c") && !is_picture("png")
+}
+
+test "screenshots" {
+    assert is_shot(r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch\SnippingTool\SnippingTool.exe", .None)
+    assert is_shot("ShareX.exe", .None)
+    assert is_shot(r"C:\Windows\explorer.exe", .Some(3))
+    assert is_shot("", .Some(60))
+    assert !is_shot("", .Some(61))
+    assert !is_shot("", .None)
+    // Someone pressed the keys, gave up, and copied a picture from a page.
+    assert !is_shot("msedge.exe", .Some(5))
+}
+
+test "reads what older versions wrote" {
+    let s: Stash = std.json.decode(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}},{"id":6,"at":5,"pinned":false,"kind":{"Code":{"code":"12","from":"A"}}}],"next":7}"#)?
+    assert s.items[0].picture is .None
+    assert s.items[0].pinned
+    assert s.items[0].kind == Kind.Image("x.png")
+    let back = std.json.encode(s)
+    assert back == r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}},{"id":6,"at":5,"pinned":false,"kind":{"Code":{"code":"12","from":"A"}}}],"next":7}"#
+}

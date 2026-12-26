@@ -1,0 +1,127 @@
+/// A new version: what is new in it, and the button that brings it.
+namespace smooth.shell.views.update
+
+priv const W: f32 = 440.0
+priv const PAD: f32 = 22.0
+priv const HEAD: f32 = 46.0
+priv const FOOT: f32 = 38.0
+/// The notes scroll when there are more than fit in here.
+priv const NOTES: f32 = 280.0
+
+priv struct Placed { note: smooth.core.release.Note, r: smooth.shapes.Rect }
+priv struct Column { all: Vec<Placed>, h: f32 }
+/// Each note with its place in a column of this width, and the height of them all.
+priv fn places(fonts: smooth.compose.Fonts, r: smooth.core.release.Release, w: f32) -> Column needs { smooth.win.Os } {
+    let out = Column { all: [], h: 0.0 }
+    for n in r.notes {
+        let (text, x, size, weight, gap) = match n {
+            .Head(t) => (t.clone(), 0.0f32, 12.5f32, 600u16, 12.0f32)
+            .Item(t) => (t.clone(), 16.0f32, 13.0f32, 400u16, 7.0f32)
+            .Text(t) => (t.clone(), 0.0f32, 13.0f32, 400u16, 7.0f32)
+        }
+        let h = fonts.measure(text, size, weight, .Some(w - x)).1.ceil()
+        if !out.all.is_empty() { out.h += gap }
+        out.all.push(Placed { note: n.clone(), r: smooth.shapes.rect(x, out.h, w - x, h) })
+        out.h += h
+    }
+    out
+}
+/// Room for what went wrong, if something did.
+priv fn trouble(st: smooth.shell.state.State, fonts: smooth.compose.Fonts) -> f32 needs { smooth.win.Os } {
+    if st.update.stage is .Failed(e) { 16.0 + fonts.measure(e, 12.5, 400, .Some(W - 2.0 * PAD)).1.ceil().min(68.0) } else { 0.0 }
+}
+
+pub fn size(st: smooth.shell.state.State, fonts: smooth.compose.Fonts, ctx: smooth.shell.ui.Ctx) -> (f32, f32) needs { smooth.shell.state.View } {
+    let notes = if st.update.release is .Some(r) { places(fonts, r, W - 2.0 * PAD).h } else { 0.0 }
+    let room = if notes > 0.0 { notes.min(NOTES) + 16.0 } else { 0.0 }
+    (W, (PAD + HEAD + room + trouble(st, fonts) + 18.0 + FOOT + PAD - 4.0).min(ctx.h - 24.0))
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let u = st.update.clone()
+    let a = ui.p.area().inset(PAD, PAD)
+    a.h += 4.0
+    let head = a.cut_top(HEAD)
+    ui.icon_button(smooth.shapes.rect(head.right() - 26.0, head.y - 4.0, 30.0, 30.0), smooth.shell.g.CLOSE, smooth.core.i18n.tr("Close"), .Close)
+    let _ = head.cut_right(34.0)
+    ui.mark(head.cut_left(40.0).center(38.0, 38.0))
+    let _ = head.cut_left(14.0)
+    let own = smooth.core.release.OWN
+    let newer = u.newer() is .Some(_)
+    let shown = if u.release is .Some(r) { r.version } else { own }
+    ui.text("Smooth $shown", smooth.shapes.rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text)
+    let sub = if newer {
+        smooth.core.i18n.tr("You have {}").replace("{}", "$own")
+    } else if u.stage is .Looking {
+        smooth.core.i18n.tr("Looking for a new version…")
+    } else {
+        smooth.core.i18n.tr("This is the newest version")
+    }
+    ui.text(sub, smooth.shapes.rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim)
+
+    let foot = a.cut_bottom(FOOT)
+    let _ = a.cut_bottom(18.0)
+    if u.stage is .Failed(e) {
+        let r = a.cut_bottom(trouble(st, ui.p.fonts()))
+        let _ = ui.para(e, smooth.shapes.rect(r.x, r.y + 16.0, r.w, r.h - 16.0), 12.5, c.bad)
+    }
+    if u.release is .Some(r) {
+        let _ = a.cut_top(16.0)
+        let h = places(ui.p.fonts(), r, a.w).h
+        if h > 0.0 { ui.out.body = .Some(smooth.shell.ui.Body { r: a, h }) }
+        if !u.busy() {
+            let label = smooth.core.i18n.tr("All changes")
+            let w = ui.p.measure(label, 13.0, 600) + 26.0
+            // The words, not the invisible button, line up with what is above.
+            foot.x -= 13.0
+            foot.w += 13.0
+            ui.button(foot.cut_left(w), .None, label, .Quiet, .Url(r.page.clone()))
+        }
+    }
+    match u.stage {
+        .Fetching(v) => working(mut ui, foot, v, smooth.core.i18n.tr("Fetching the new version"))
+        .Ready => working(mut ui, foot, 1.0, smooth.core.i18n.tr("Starting it"))
+        _ => {
+            if newer {
+                last(mut ui, mut foot, smooth.core.i18n.tr(if u.stage is .Failed(_) { "Try again" } else { "Update now" }), .Primary, .Update)
+                last(mut ui, mut foot, smooth.core.i18n.tr("Later"), .Quiet, .Close)
+            } else {
+                last(mut ui, mut foot, smooth.core.i18n.tr("Close"), .Normal, .Close)
+            }
+        }
+    }
+}
+/// The button has become as wide as the work is long, and fills up.
+priv fn working(mut ui: smooth.shell.ui.Ui, r: smooth.shapes.Rect, v: f32, label: str) needs { smooth.win.Os } {
+    let c = ui.c
+    let done = r.w * v
+    for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0f32, done, c.accent, c.on_accent)] {
+        ui.p.clip(smooth.shapes.rect(r.x + x, r.y, w, r.h))
+        ui.p.fill(r, 14.0, back)
+        ui.center(label, r, 13.0, 600, ink)
+        ui.p.unclip()
+    }
+    ui.out.spots.push(smooth.shell.ui.Spot { r, act: .None, label: label.clone() })
+}
+/// The next button from the right.
+priv fn last(mut ui: smooth.shell.ui.Ui, mut foot: smooth.shapes.Rect, label: str, kind: smooth.shell.ui.Kind, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
+    let w = (ui.p.measure(label, 13.0, 600) + 36.0).max(92.0)
+    ui.button(foot.cut_right(w), .None, label, kind, act)
+    let _ = foot.cut_right(6.0)
+}
+
+pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let .Some(r) = st.update.release else { return }
+    for p in places(ui.p.fonts(), r, ui.p.area().w).all {
+        match p.note {
+            .Head(t) => ui.text(t, p.r, 12.5, 600, c.dim)
+            .Text(t) => { let _ = ui.para(t, p.r, 13.0, c.text) }
+            .Item(t) => {
+                ui.p.circle(5.0, p.r.y + 9.0, 2.2, c.accent)
+                let _ = ui.para(t, p.r, 13.0, c.text)
+            }
+        }
+    }
+}

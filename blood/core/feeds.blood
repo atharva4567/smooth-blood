@@ -1,0 +1,182 @@
+/// Parsers for the few things that come from the network, and for Steam's own files.
+namespace smooth.core.feeds
+
+@derive(Eq, Show, std.Json)
+pub struct Town {
+    pub name: str
+    /// The state and the country, written out.
+    @std.Json(rename: "region")
+    pub area: str
+    pub lat: f64
+    pub lon: f64
+}
+
+/// Open-Meteo's geocoding answer: every town of that name, so the user can pick.
+pub fn towns(json: str) -> Vec<Town> {
+    let out: Vec<Town> = []
+    let .Some(v) = smooth.core.json.parse(json) else { return out }
+    let .Some(list) = v.get_view("results") else { return out }
+    for i in 0..smooth.core.json.count(v, "results") {
+        let .Some(t) = list.at_view(i) else { continue }
+        let .Some(lat) = smooth.core.json.number(t, "latitude") else { continue }
+        let .Some(lon) = smooth.core.json.number(t, "longitude") else { continue }
+        let area = smooth.core.json.text(t, "admin1")
+        let country = smooth.core.json.text(t, "country")
+        if !area.is_empty() && !country.is_empty() { area.push(", ") }
+        area.push(country)
+        out.push(Town { name: smooth.core.json.text(t, "name"), area, lat, lon })
+    }
+    out
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Sky { Clear, Partly, Cloudy, Fog, Rain, Snow, Storm }
+
+pub fn sky(code: i64) -> Sky {
+    if code == 0 || code == 1 { return .Clear }
+    if code == 2 { return .Partly }
+    if code == 45 || code == 48 { return .Fog }
+    if (code >= 51 && code <= 67) || (code >= 80 && code <= 82) { return .Rain }
+    if (code >= 71 && code <= 77) || code == 85 || code == 86 { return .Snow }
+    if code >= 95 { .Storm } else { .Cloudy }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Hour {
+    /// On the clock of that place.
+    pub hour: u8
+    pub temp: f32
+    pub sky: Sky
+    /// The chance of rain in per cent.
+    pub rain: f32
+}
+@derive(Copy, Eq, Show, std.Json)
+pub struct Day {
+    pub date: smooth.core.date.Date
+    pub low: f32
+    pub high: f32
+    pub sky: Sky
+}
+@derive(Eq, Show, std.Json)
+pub struct Weather {
+    pub temp: f32
+    pub feels: f32
+    pub wind: f32
+    pub humidity: f32
+    pub sky: Sky
+    pub day: bool
+    pub hours: Vec<Hour>
+    pub days: Vec<Day>
+}
+
+/// A number small enough for what it stands for: what is read may be anything.
+priv fn small(n: Option<f64>) -> f32 {
+    let x = n ?? 0.0
+    if x > -1e9 && x < 1e9 { x.to_f32() } else { 0.0 }
+}
+priv fn nth_sky(v: std.json.Value, i: u64) -> Option<Sky> {
+    let .Some(list) = v.get_view("weather_code") else { return .None }
+    let .Some(x) = list.at_view(i) else { return .None }
+    let .Some(code) = x.as_i64() else { return .None }
+    .Some(sky(code))
+}
+priv fn nth_text(v: std.json.Value, i: u64) -> str {
+    let .Some(list) = v.get_view("time") else { return "" }
+    let .Some(x) = list.at_view(i) else { return "" }
+    x.as_str() ?? ""
+}
+
+pub fn weather(json: str) -> Option<Weather> {
+    let .Some(v) = smooth.core.json.parse(json) else { return .None }
+    let .Some(c) = v.get_view("current") else { return .None }
+    let .Some(h) = v.get_view("hourly") else { return .None }
+    let .Some(d) = v.get_view("daily") else { return .None }
+    let now = smooth.core.json.text(c, "time")
+    let .Some(code) = smooth.core.json.whole(c, "weather_code") else { return .None }
+    if now.is_empty() || h.get_view("time") is .None || d.get_view("time") is .None { return .None }
+    let this_hour = now.clone()
+    if now.get_view(0, 13) is .Some(x) { this_hour = x.to_owned() }
+
+    let hours: Vec<Hour> = []
+    let seen: u64 = 0
+    for i in 0..smooth.core.json.count(h, "time") {
+        let t = nth_text(h, i)
+        if t < this_hour { continue }
+        seen += 1
+        if seen > 24 { break }
+        let .Some(digits) = t.get_view(11, 13) else { continue }
+        let hour = std.num.parse_u8(digits) catch { _ => continue }
+        let .Some(sky) = nth_sky(h, i) else { continue }
+        hours.push(Hour { hour, sky, temp: small(smooth.core.json.nth(h, "temperature_2m", i)), rain: small(smooth.core.json.nth(h, "precipitation_probability", i)) })
+    }
+    let days: Vec<Day> = []
+    for i in 0..smooth.core.json.count(d, "time") {
+        let .Some(date) = smooth.core.date.Date.parse(nth_text(d, i)) else { continue }
+        let .Some(sky) = nth_sky(d, i) else { continue }
+        days.push(Day { date, sky, low: small(smooth.core.json.nth(d, "temperature_2m_min", i)), high: small(smooth.core.json.nth(d, "temperature_2m_max", i)) })
+    }
+    .Some(Weather {
+        temp: small(smooth.core.json.number(c, "temperature_2m")),
+        feels: small(smooth.core.json.number(c, "apparent_temperature")),
+        wind: small(smooth.core.json.number(c, "wind_speed_10m")),
+        humidity: small(smooth.core.json.number(c, "relative_humidity_2m")),
+        sky: sky(code),
+        day: (smooth.core.json.whole(c, "is_day") ?? 1) != 0,
+        hours,
+        days,
+    })
+}
+
+/// A day of the contributions calendar: how dark it is, 0-4, and how many there were.
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub struct Busy {
+    pub date: smooth.core.date.Date
+    pub level: u8
+    pub count: u32
+}
+
+priv fn attr(tag: str, name: str) -> Option<str> {
+    let from = tag.find("$name=\"") catch { _ => return .None }
+    from += name.len() + 2
+    let to = tag.find_from("\"", from) catch { _ => tag.len() }
+    let out = tag[from..to].clone()
+    .Some(out)
+}
+priv fn until(s: str, mark: str) -> str {
+    let i = s.find(mark) catch { _ => return s.clone() }
+    let out = s[0..i].clone()
+    out
+}
+
+/// The public contributions calendar of a GitHub profile, oldest first.
+pub fn contributions(html: str) -> Vec<Busy> {
+    let counts: Map<str, u32> = Map.new()
+    let tips = html.split("<tool-tip")
+    for i in 1..std.num.max(tips.len(), 1) {
+        let parts = tips[i].split(">")
+        if parts.len() < 2 { continue }
+        let .Some(id) = attr(parts[0], "for") else { continue }
+        let word = until(parts[1].trim_start(), " ")
+        counts.insert(id, std.num.parse_u32(word.replace(",", "")) catch { _ => 0 })
+    }
+    let out: Vec<Busy> = []
+    let cells = html.split("<td")
+    for i in 1..std.num.max(cells.len(), 1) {
+        let tag = until(cells[i], ">")
+        let .Some(date) = smooth.core.date.Date.parse(attr(tag, "data-date") ?? "") else { continue }
+        let level = std.num.parse_u8(attr(tag, "data-level") ?? "") catch { _ => continue }
+        out.push(Busy { date, level, count: counts.lookup_str(attr(tag, "id") ?? "") ?? 0 })
+    }
+    out.sort()
+    out
+}
+
+/// The values of `"key" "value"` pairs anywhere in a Valve KeyValues file.
+pub fn vdf(text: str, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.lines() {
+        let q = l.split("\"")
+        if q.len() >= 4 && std.text.eq_ignore_ascii_case(q[1], key) { out.push(q[3].clone()) }
+    }
+    out
+}

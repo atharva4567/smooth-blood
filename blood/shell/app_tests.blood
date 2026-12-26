@@ -1,0 +1,15 @@
+namespace smooth.shell.app
+
+test "the name of a profile can be pasted as an address" {
+    for t in ["ada", " @ada ", "https://github.com/ada", "github.com/ada/"] { assert profile(t) == "ada" }
+    assert profile("") == ""
+}
+test "Windows decides about the language only when it is asked to" {
+    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: true }
+    let cfg = smooth.core.config.Config.default()
+    assert polish(cfg, look) && !polish(cfg, smooth.platform.util.SystemLook { polish: false, ..look })
+    cfg.general.language = .En
+    assert !polish(cfg, look)
+    cfg.general.language = .Pl
+    assert polish(cfg, smooth.platform.util.SystemLook { polish: false, ..look })
+}

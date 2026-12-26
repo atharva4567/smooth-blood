@@ -1,0 +1,40 @@
+/// Where pictures come from. A key is an app id, a path, or one of these prefixes.
+namespace smooth.shell.icons
+
+/// Pictures that came with notifications.
+pub const FACE: str = "face:"
+/// Pictures to look at closely: only a few of them are kept.
+pub const BIG: str = "big:"
+/// The longer side of such a picture.
+pub const LARGE: u32 = 720
+priv const PREVIEW: str = "preview:"
+priv const WALL: str = "wall:"
+
+priv fn from(path: str, max: u32) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os } {
+    let p = smooth.platform.image.load(path, max) catch { _ => return .None }
+    .Some(p)
+}
+/// Slow; runs on a worker thread.
+pub fn load(key: str) -> Option<smooth.platform.image.Pixels> needs { smooth.win.Os, std.sys.Fs } {
+    if key.is_empty() || key.starts_with("tray:") { return .None }
+    if key.starts_with(PREVIEW) { return smooth.platform.apps.preview(rest(key, PREVIEW), 256) }
+    if key.starts_with(BIG) {
+        let p = rest(key, BIG)
+        if from(p, LARGE) is .Some(x) { return .Some(x) }
+        return smooth.platform.apps.preview(p, 256)
+    }
+    if key.starts_with(WALL) { return from(rest(key, WALL), 280) }
+    if key.starts_with(FACE) { return from(rest(key, FACE), 128) }
+    if chosen(key) { return from(key, 96) }
+    let size = smooth.win.shared(smooth.shell.words.ICON).to_i32()
+    if smooth.platform.apps.icon(key, if size > 0 { size } else { 64 }) is .Some(p) { return .Some(p) }
+    smooth.platform.apps.sender_icon(key)
+}
+priv fn rest(key: str, prefix: str) -> str { std.text.strip_prefix(key, prefix) ?? "" }
+/// An icon chosen by the user: a picture somewhere on a disk.
+pub fn chosen(key: str) -> bool {
+    if !key.contains(":\\") && !key.contains(":/") { return false }
+    let k = key.lower()
+    for e in [".png", ".jpg", ".jpeg", ".ico", ".webp", ".bmp"] { if k.ends_with(e) { return true } }
+    false
+}

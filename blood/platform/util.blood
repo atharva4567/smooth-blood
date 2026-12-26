@@ -1,0 +1,347 @@
+/// Small helpers shared by the other modules.
+namespace smooth.platform.util
+
+pub extern service Calls {
+    @c_symbol("smooth_collect_windows") fn windows_p() -> std.ffi.CFn<fn(u64, u64) -> i32>;
+    @c_symbol("smooth_collect_monitors") fn monitors_p() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> i32>;
+}
+/// Windows hands these one thing after another; they write them down in memory that starts with
+/// how many there are.
+priv const ROOM: u64 = 8191
+priv fn note(h: u64, at: u64) -> i32 needs { std.Unsafe } {
+    let p = std.ffi.MutPtr.from_raw<u64>(at)
+    let n = p.read()
+    if n == ROOM { return 0 }
+    p.write_at(1 + n, h)
+    p.write(n + 1)
+    1
+}
+@c_fn("smooth_collect_windows")
+pub fn on_window(h: u64, at: u64) -> i32 { provide { std.Unsafe } { note(h, at) } }
+@c_fn("smooth_collect_monitors")
+pub fn on_monitor(m: u64, _dc: u64, _r: u64, at: u64) -> i32 { provide { std.Unsafe } { note(m, at) } }
+priv fn noted(at: u64) -> Vec<u64> needs { smooth.win.Os } {
+    let out: Vec<u64> = []
+    for i in 0..smooth.win.word(at, 0) { out.push(smooth.win.word(at, 1 + i)) }
+    out
+}
+/// All windows on the desktop, the front one first.
+pub fn top_windows() -> Vec<u64> needs { smooth.win.Os, Calls } {
+    let at = smooth.win.scratch((ROOM + 1) * 8)
+    let _ = smooth.win.enum_windows(Calls.windows_p().raw(), at.to_i64())
+    noted(at)
+}
+pub fn child_windows(parent: u64) -> Vec<u64> needs { smooth.win.Os, Calls } {
+    let at = smooth.win.scratch((ROOM + 1) * 8)
+    let _ = smooth.win.enum_child_windows(parent, Calls.windows_p().raw(), at.to_i64())
+    noted(at)
+}
+
+/// Take over a string allocated by COM.
+pub fn take(p: u64) -> str needs { smooth.win.Os } {
+    let s = smooth.win.text_at(p)
+    if p != 0 { smooth.win.co_task_mem_free(p) }
+    s
+}
+
+pub fn env(name: str) -> Option<str> needs { smooth.win.Os } {
+    // No variable is longer.
+    let b = smooth.win.scratch(65536)
+    if smooth.win.get_environment_variable_w(.Some(smooth.win.wide(name)), b, 32768) == 0 { return .None }
+    .Some(smooth.win.text_at(b))
+}
+/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use. With forward slashes.
+pub fn data_dir() -> str needs { smooth.win.Os } {
+    if env("SMOOTH_HOME") is .Some(p) { return forward(p) }
+    let base = env("LOCALAPPDATA") ?? (env("TEMP") ?? "C:/Windows/Temp")
+    "${forward(base)}/Smooth"
+}
+/// Paths inside the program have `/`, which Windows takes as well; what the user sees and what
+/// goes on a command line has `\`.
+pub fn forward(p: str) -> str { p.replace("\\", "/") }
+pub fn backward(p: str) -> str { p.replace("/", "\\") }
+
+priv const EPOCH: i64 = 11_644_473_600
+priv fn seconds(t: smooth.win.FILETIME) -> i64 {
+    ((t.dw_high_date_time.to_u64() << 32 | t.dw_low_date_time.to_u64()) / 10_000_000).to_i64() - EPOCH
+}
+/// Seconds since 1970.
+pub fn now() -> i64 needs { smooth.win.Os } {
+    let t = smooth.win.FILETIME {}
+    smooth.win.get_system_time_as_file_time(mut t)
+    seconds(t)
+}
+/// Seconds of local time for a moment in UTC, daylight saving included.
+pub fn to_local(utc: i64) -> i64 needs { smooth.win.Os } {
+    if utc < -EPOCH || utc > 900_000_000_000 { return utc }
+    let t = (utc + EPOCH).to_u64() * 10_000_000
+    let at = smooth.win.scratch(64)
+    smooth.win.set_word(at, 0, t)
+    let s = smooth.win.SYSTEMTIME {}
+    let l = smooth.win.SYSTEMTIME {}
+    let out = smooth.win.FILETIME {}
+    if !smooth.win.file_time_to_system_time(smooth.win.read<smooth.win.FILETIME>(at), mut s) { return utc }
+    if !smooth.win.system_time_to_tz_specific_local_time(0, s, mut l) { return utc }
+    if !smooth.win.system_time_to_file_time(l, mut out) { return utc }
+    seconds(out)
+}
+pub fn local_now() -> i64 needs { smooth.win.Os } { to_local(now()) }
+
+// The registry. `root` is `smooth.win.HKEY_CURRENT_USER` or another.
+
+pub fn reg_bytes(root: u64, path: str, name: str) -> Option<Vec<u8>> needs { smooth.win.Os } {
+    let (p, v) = (smooth.win.wide(path), smooth.win.wide(name))
+    let n = smooth.win.scratch(8)
+    if smooth.win.reg_get_value_w(root, .Some(p), .Some(v), smooth.win.RRF_RT_ANY, 0, 0, n) != 0 { return .None }
+    // It may have grown since; then there is nothing this time.
+    let at = smooth.win.scratch(smooth.win.word(n, 0) + 2)
+    if smooth.win.reg_get_value_w(root, .Some(p), .Some(v), smooth.win.RRF_RT_ANY, 0, at, n) != 0 { return .None }
+    .Some(smooth.win.bytes_at(at, smooth.win.word(n, 0) & 0xffff_ffff))
+}
+pub fn reg_u32(root: u64, path: str, name: str) -> Option<u32> needs { smooth.win.Os } {
+    let v = smooth.win.scratch(8)
+    let n = smooth.win.scratch(8)
+    smooth.win.set_word(n, 0, 4)
+    if smooth.win.reg_get_value_w(root, .Some(smooth.win.wide(path)), .Some(smooth.win.wide(name)), smooth.win.RRF_RT_REG_DWORD, 0, v, n) != 0 { return .None }
+    .Some(smooth.win.read<u32>(v))
+}
+pub fn reg_text(root: u64, path: str, name: str) -> Option<str> needs { smooth.win.Os } {
+    let .Some(b) = reg_bytes(root, path, name) else { return .None }
+    let units: Vec<u16> = []
+    for i in 0..b.len() / 2 { units.push(b[i * 2].to_u16() | b[i * 2 + 1].to_u16() << 8) }
+    .Some(smooth.win.text(units))
+}
+/// The names of the keys under a key.
+pub fn reg_keys(root: u64, path: str) -> Vec<str> needs { smooth.win.Os } {
+    let out: Vec<str> = []
+    let k: u64 = 0
+    if smooth.win.reg_open_key_ex_w(root, .Some(smooth.win.wide(path)), 0, smooth.win.KEY_READ, mut k) != 0 { return out }
+    // No key has a longer name.
+    let b = smooth.win.scratch(512)
+    let i: u32 = 0
+    loop {
+        let n: u32 = 256
+        if smooth.win.reg_enum_key_ex_w(k, i, b, mut n, 0, 0, 0, 0) != 0 { break }
+        out.push(smooth.win.text_at(b))
+        i += 1
+    }
+    let _ = smooth.win.reg_close_key(k)
+    out
+}
+priv fn done(code: u32) fails { smooth.win.Hr } { if code != 0 { fail smooth.win.Hr { code: (code & 0xffff).to_i32() - 2_147_024_896 } } }
+pub fn reg_set_text(root: u64, path: str, name: str, value: str) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let units = smooth.win.wide(value)
+    done(smooth.win.reg_set_key_value_w(root, .Some(smooth.win.wide(path)), .Some(smooth.win.wide(name)), smooth.win.REG_SZ, smooth.win.wide_at(value), units.len().to_u32() * 2))?
+}
+pub fn reg_set_u32(root: u64, path: str, name: str, value: u32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let at = smooth.win.scratch(8)
+    smooth.win.set_word(at, 0, value.to_u64())
+    done(smooth.win.reg_set_key_value_w(root, .Some(smooth.win.wide(path)), .Some(smooth.win.wide(name)), smooth.win.REG_DWORD, at, 4))?
+}
+pub fn reg_delete(root: u64, path: str, name: str) needs { smooth.win.Os } {
+    let _ = smooth.win.reg_delete_key_value_w(root, .Some(smooth.win.wide(path)), .Some(smooth.win.wide(name)))
+}
+/// Removes a key and everything in it.
+pub fn reg_delete_tree(root: u64, path: str) needs { smooth.win.Os } {
+    let _ = smooth.win.reg_delete_tree_w(root, .Some(smooth.win.wide(path)))
+}
+
+/// The old eight-letter form of a path, which has no spaces; the path itself where there is none.
+pub fn short_path(p: str) -> str needs { smooth.win.Os } {
+    if !p.contains(" ") { return p.clone() }
+    let b = smooth.win.scratch(2048)
+    let n = smooth.win.get_short_path_name_w(.Some(smooth.win.wide(p)), b, 1024)
+    if n == 0 || n >= 1024 { p.clone() } else { smooth.win.text_at(b) }
+}
+
+/// Choices the user made in Windows that the shell follows.
+@derive(Copy, Eq)
+pub struct SystemLook {
+    pub dark: bool
+    pub transparency: bool
+    pub animations: bool
+    pub h24: bool
+    pub polish: bool
+}
+pub fn system_look() -> SystemLook needs { smooth.win.Os } {
+    let personal = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    let user = smooth.win.HKEY_CURRENT_USER
+    let anim = smooth.win.scratch(8)
+    smooth.win.set_word(anim, 0, 1)
+    let _ = smooth.win.system_parameters_info_w(smooth.win.SPI_GETCLIENTAREAANIMATION, 0, anim, 0)
+    let lang: Vec<u16> = std.Vec.filled(85, 0)
+    let _ = smooth.win.get_user_default_locale_name(mut lang, 85)
+    let short = reg_text(user, r"Control Panel\International", "sShortTime")
+    SystemLook {
+        dark: (reg_u32(user, personal, "SystemUsesLightTheme") ?? 0) != 1
+        transparency: (reg_u32(user, personal, "EnableTransparency") ?? 1) != 0
+        animations: smooth.win.read<i32>(anim) != 0
+        h24: if short is .Some(f) { f.contains("H") } else { true }
+        polish: smooth.win.get_user_default_ui_language() & 0x3ff == 0x15 || smooth.win.text(lang).starts_with("pl")
+    }
+}
+
+@derive(Eq)
+pub struct Monitor {
+    pub id: u64
+    pub name: str
+    pub x: i32
+    pub y: i32
+    pub w: i32
+    pub h: i32
+    pub scale: f32
+    pub primary: bool
+}
+/// The primary one first, the others from left to right.
+pub fn monitors() -> Vec<Monitor> needs { smooth.win.Os, Calls } {
+    let at = smooth.win.scratch((ROOM + 1) * 8)
+    let _ = smooth.win.enum_display_monitors(0, 0, Calls.monitors_p().raw(), at.to_i64())
+    let out: Vec<Monitor> = []
+    for m in noted(at) {
+        let info = smooth.win.scratch(smooth.win.SIZEOF_MONITORINFOEXW.to_u64())
+        smooth.win.write(info, smooth.win.SIZEOF_MONITORINFOEXW)
+        if smooth.win.get_monitor_info_w_raw(m, info) == 0 { continue }
+        let i = smooth.win.read<smooth.win.MONITORINFOEXW>(info)
+        let dx: u32 = 96
+        let dy: u32 = 96
+        smooth.win.get_dpi_for_monitor(m, smooth.win.MDT_EFFECTIVE_DPI, mut dx, mut dy) catch { _ => () }
+        let r = i.monitor_info.rc_monitor
+        out.push(Monitor {
+            id: m
+            name: smooth.win.text(i.sz_device)
+            x: r.left
+            y: r.top
+            w: r.right - r.left
+            h: r.bottom - r.top
+            scale: dx.to_f32() / 96.0
+            primary: i.monitor_info.dw_flags & 1 != 0
+        })
+    }
+    out.sort_by { (a: Monitor, b: Monitor) -> Ordering => if a.primary != b.primary { if a.primary { .Less } else { .Greater } } else if a.x != b.x { a.x.cmp(b.x) } else { a.y.cmp(b.y) } }
+    out
+}
+pub fn cursor() -> (i32, i32) needs { smooth.win.Os } {
+    let p = smooth.win.POINT {}
+    let _ = smooth.win.get_cursor_pos(mut p)
+    (p.x, p.y)
+}
+/// Whether a key was pressed since this was last asked, whoever has the keyboard.
+pub fn pressed(key: u16) -> bool needs { smooth.win.Os } { smooth.win.get_async_key_state(key.to_i32()) != 0 }
+pub fn monitor_at(x: i32, y: i32) -> u64 needs { smooth.win.Os } {
+    smooth.win.monitor_from_point(smooth.win.POINT { x, y }, smooth.win.MONITOR_DEFAULTTONEAREST)
+}
+
+/// Open anything the shell can open: a path, a link, `ms-settings:` pages.
+pub fn open(target: str) -> bool needs { smooth.win.Os } { run(target, "", false) }
+pub fn run(target: str, args: str, admin: bool) -> bool needs { smooth.win.Os } {
+    // Programs expect to be started where they are.
+    let dir = ""
+    if (try std.path.parent(forward(target))) is .Ok(p) && is_dir(p) { dir = backward(p) }
+    let verb = if admin { "runas" } else { "open" }
+    smooth.win.shell_execute_w(0, .Some(smooth.win.wide(verb)), .Some(smooth.win.wide(target)), .Some(smooth.win.wide(args)), .Some(smooth.win.wide(dir)), smooth.win.SW_SHOWNORMAL) > 32
+}
+pub fn is_dir(p: str) -> bool needs { smooth.win.Os } {
+    if p.is_empty() { return false }
+    let a = smooth.win.get_file_attributes_w(.Some(smooth.win.wide(p)))
+    a != std.u32.MAX && a & 0x10 != 0
+}
+pub fn is_file(p: str) -> bool needs { smooth.win.Os } {
+    if p.is_empty() { return false }
+    let a = smooth.win.get_file_attributes_w(.Some(smooth.win.wide(p)))
+    a != std.u32.MAX && a & 0x10 == 0
+}
+/// Open a file with the program that changes such files.
+pub fn edit(path: str) -> bool needs { smooth.win.Os } {
+    smooth.win.shell_execute_w(0, .Some(smooth.win.wide("edit")), .Some(smooth.win.wide(path)), .None, .None, smooth.win.SW_SHOWNORMAL) > 32
+}
+/// Show a file selected in its folder.
+pub fn reveal(path: str) needs { smooth.win.Os } { let _ = run("explorer.exe", "/select,\"${backward(path)}\"", false) }
+
+/// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
+pub fn earn_foreground() needs { smooth.win.Os } {
+    let _ = smooth.win.send_input(1, [smooth.win.INPUT {}], smooth.win.SIZEOF_INPUT.to_i32())
+}
+
+pub fn process_path(pid: u32) -> Option<str> needs { smooth.win.Os } {
+    let p = smooth.win.open_process(smooth.win.PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    if p == 0 { return .None }
+    let b = smooth.win.scratch(2048)
+    let n: u32 = 1024
+    let ok = smooth.win.query_full_process_image_name_w(p, smooth.win.PROCESS_NAME_WIN32, b, mut n)
+    let _ = smooth.win.close_handle(p)
+    if ok { .Some(smooth.win.text_at(b)) } else { .None }
+}
+/// SHA-256 in small hexadecimal letters.
+pub fn sha256(b: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(b)) }
+/// The name of a file without its folder and its ending.
+pub fn file_stem(path: str) -> str {
+    let p = forward(path)
+    let name = std.path.file_name(p) ?? p
+    let dot = name.rfind(".") catch { _ => return name }
+    if dot == 0 { name } else { name[0..dot].clone() }
+}
+
+/// Seconds since the last key press or mouse move.
+pub fn idle_seconds() -> u32 needs { smooth.win.Os } {
+    let i = smooth.win.LASTINPUTINFO { cb_size: smooth.win.SIZEOF_LASTINPUTINFO }
+    let _ = smooth.win.get_last_input_info(mut i)
+    since(smooth.win.get_tick_count(), i.dw_time) / 1000
+}
+@overflow(wrap)
+priv fn since(now: u32, then: u32) -> u32 { now - then }
+
+pub fn user_name() -> str needs { smooth.win.Os } {
+    let b = smooth.win.scratch(512)
+    let n: u32 = 256
+    if smooth.win.get_user_name_ex_w(smooth.win.NameDisplay, b, mut n) && n > 0 { return smooth.win.text_at(b) }
+    env("USERNAME") ?? ""
+}
+
+/// Hand memory that was freed, but kept at hand by the heaps, back to the system.
+pub fn give_back() needs { smooth.win.Os } {
+    let how = smooth.win.scratch(8)
+    smooth.win.set_word(how, 0, 1)
+    let _ = smooth.win.heap_set_information(0, smooth.win.HeapOptimizeResources, how, 8)
+}
+
+// Lock, sleep, sign out, restart, shut down.
+
+pub fn lock() needs { smooth.win.Os } { let _ = smooth.win.lock_work_station() }
+pub fn sign_out() needs { smooth.win.Os } { leave(smooth.win.EWX_LOGOFF) }
+pub fn restart() needs { smooth.win.Os } {
+    allow()
+    leave(smooth.win.EWX_REBOOT | smooth.win.EWX_RESTARTAPPS)
+}
+pub fn shut_down() needs { smooth.win.Os } {
+    allow()
+    leave(smooth.win.EWX_POWEROFF | smooth.win.EWX_HYBRID_SHUTDOWN)
+}
+/// Returns when the computer wakes up again, so call it from a worker.
+pub fn sleep() needs { smooth.win.Os } {
+    allow()
+    let _ = smooth.win.set_suspend_state(false, false, false)
+}
+priv fn leave(how: u32) needs { smooth.win.Os } { let _ = smooth.win.exit_windows_ex(how, smooth.win.SHTDN_REASON_FLAG_PLANNED) }
+/// Asks for the right to do that.
+priv fn allow() needs { smooth.win.Os } {
+    let t: u64 = 0
+    if !smooth.win.open_process_token(smooth.win.get_current_process(), smooth.win.TOKEN_ADJUST_PRIVILEGES | smooth.win.TOKEN_QUERY, mut t) { return }
+    let p = smooth.win.TOKEN_PRIVILEGES { privilege_count: 1 }
+    let luid = smooth.win.LUID {}
+    if smooth.win.lookup_privilege_value_w(.None, .Some(smooth.win.wide("SeShutdownPrivilege")), mut luid) {
+        p.privileges[0] = smooth.win.LUID_AND_ATTRIBUTES { luid, attributes: smooth.win.SE_PRIVILEGE_ENABLED }
+        let at = smooth.win.scratch(64)
+        smooth.win.write(at, p)
+        let _ = smooth.win.adjust_token_privileges(t, 0, at, 0, 0, 0)
+    }
+    let _ = smooth.win.close_handle(t)
+}
+
+/// What Windows says about an error, in the language of the user.
+pub fn message(e: smooth.win.Hr) -> str needs { smooth.win.Os } {
+    let web = e.code + 2_145_845_248
+    if web >= 100 && web < 600 { return "HTTP $web" }
+    let b = smooth.win.scratch(2048)
+    let n = smooth.win.format_message_w_raw(smooth.win.FORMAT_MESSAGE_FROM_SYSTEM | smooth.win.FORMAT_MESSAGE_IGNORE_INSERTS, 0, e.code.to_u32(), 0, b, 1024, 0)
+    if n == 0 { "" } else { smooth.win.text_at(b).trim() }
+}

@@ -1,0 +1,35 @@
+/// Reading what other programs wrote: whatever is missing or of the wrong kind is simply not there.
+namespace smooth.core.json
+
+pub fn parse(text: str) -> Option<std.json.Value> {
+    let v = std.json.Value.parse(text) catch { _ => return .None }
+    .Some(v)
+}
+/// The text under a key, or an empty one.
+pub fn text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    x.as_str() ?? ""
+}
+pub fn number(v: std.json.Value, key: str) -> Option<f64> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_f64()
+}
+pub fn whole(v: std.json.Value, key: str) -> Option<i64> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    x.as_i64()
+}
+pub fn is_true(v: std.json.Value, key: str) -> bool {
+    let .Some(x) = v.get_view(key) else { return false }
+    x.as_bool() ?? false
+}
+/// The number at place `i` of the list under a key.
+pub fn nth(v: std.json.Value, key: str, i: u64) -> Option<f64> {
+    let .Some(list) = v.get_view(key) else { return .None }
+    let .Some(x) = list.at_view(i) else { return .None }
+    x.as_f64()
+}
+/// How long the list under a key is; anything else is no list.
+pub fn count(v: std.json.Value, key: str) -> u64 {
+    let .Some(x) = v.get_view(key) else { return 0 }
+    if x.is_array() { x.len() } else { 0 }
+}

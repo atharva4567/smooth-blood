@@ -1,0 +1,136 @@
+/// Hiding the Windows taskbar, and always being able to bring it back.
+///
+/// Before anything is hidden the original state is written to a file. As long as that file
+/// exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
+namespace smooth.platform.taskbar
+
+priv fn note() -> str needs { smooth.win.Os } { "${smooth.platform.util.data_dir()}/taskbar.txt" }
+
+/// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
+pub fn explorer_bars() -> Vec<u64> needs { smooth.win.Os } {
+    let out: Vec<u64> = []
+    let me = smooth.win.get_current_process_id()
+    for class in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+        let name = smooth.win.wide(class)
+        let h: u64 = 0
+        loop {
+            h = smooth.win.find_window_ex_w(0, h, .Some(name), .None)
+            if h == 0 { break }
+            let pid = smooth.platform.wins.pid(h)
+            if pid != me && (smooth.platform.util.process_path(pid) ?? "").lower().ends_with("\\explorer.exe") { out.push(h) }
+        }
+    }
+    out
+}
+
+priv fn data(h: u64) -> smooth.win.APPBARDATA { smooth.win.APPBARDATA { cb_size: smooth.win.SIZEOF_APPBARDATA, h_wnd: h } }
+/// `ABS_…`: whether the taskbar hides by itself.
+pub fn state() -> u32 needs { smooth.win.Os } {
+    let d = data(0)
+    smooth.win.sh_app_bar_message(smooth.win.ABM_GETSTATE, mut d).to_u32()
+}
+priv fn set_state(state: u32) needs { smooth.win.Os } {
+    let bars = explorer_bars()
+    if bars.is_empty() { return }
+    let d = data(bars[0])
+    d.l_param = state.to_i64()
+    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_SETSTATE, mut d)
+}
+
+pub fn hidden() -> bool needs { smooth.win.Os } { smooth.platform.util.is_file(note()) }
+pub fn hide() needs { smooth.win.Os, std.sys.Fs } fails { std.sys.IoError } {
+    if !hidden() {
+        smooth.core.store.write_atomic(note(), "${state()}")?
+        set_state(smooth.win.ABS_AUTOHIDE)
+    }
+    cover()
+}
+/// Hide what Explorer has shown again.
+pub fn cover() needs { smooth.win.Os } {
+    if !hidden() { return }
+    for h in explorer_bars() {
+        // Not waiting: if Explorer hangs, the bar must not hang with it.
+        if smooth.win.is_window_visible(h) { let _ = smooth.win.show_window_async(h, smooth.win.SW_HIDE) }
+    }
+}
+/// After Explorer restarted: its new taskbar knows nothing of the old one.
+pub fn cover_again() needs { smooth.win.Os } {
+    if hidden() {
+        set_state(smooth.win.ABS_AUTOHIDE)
+        cover()
+    }
+}
+/// Put everything back. Safe to call at any time, from any process.
+pub fn restore() needs { smooth.win.Os, std.sys.Fs } {
+    let was = std.sys.Fs.read(note()) catch { _ => return }
+    let bars = explorer_bars()
+    // Explorer is not running; it will start with a visible taskbar and the note stays for later.
+    if bars.is_empty() { return }
+    // Forget first: the watcher must not hide it again.
+    std.sys.Fs.remove(note()) catch { _ => () }
+    for h in bars { let _ = smooth.win.show_window(h, smooth.win.SW_SHOWNA) }
+    set_state(noted(std.text.from_utf8_lossy(was)))
+}
+/// The state in the file; one that hides nothing if it makes no sense.
+pub fn noted(text: str) -> u32 { std.num.parse_u32(text.trim()) catch { _ => smooth.win.ABS_ALWAYSONTOP } }
+
+/// Whether most of the window `r` is on the screen `s`.
+pub fn mostly_on(r: smooth.win.RECT, s: smooth.win.RECT) -> bool {
+    // Not in whole numbers: a window may claim to be of any size.
+    let w = std.num.min(r.right, s.right).to_f64() - std.num.max(r.left, s.left).to_f64()
+    let h = std.num.min(r.bottom, s.bottom).to_f64() - std.num.max(r.top, s.top).to_f64()
+    let all = (r.right.to_f64() - r.left.to_f64()) * (r.bottom.to_f64() - r.top.to_f64())
+    w.max(0.0) * h.max(0.0) * 2.0 > all
+}
+priv fn stuck(h: u64) -> bool needs { smooth.win.Os } {
+    let r = smooth.win.RECT {}
+    if !smooth.win.is_window_visible(h) || !smooth.win.get_window_rect(h, mut r) { return false }
+    let .Some(m) = smooth.platform.wins.monitor_info(smooth.win.monitor_from_window(h, smooth.win.MONITOR_DEFAULTTONEAREST)) else { return false }
+    let (x, y) = smooth.platform.util.cursor()
+    // In use, or meant to be there: not stuck.
+    mostly_on(r, m.rc_monitor) && !(x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+}
+/// A taskbar that hides itself can come back stuck in view, until the pointer passes over it.
+/// Called once things have calmed down after `restore`.
+pub fn settle() needs { smooth.win.Os } {
+    let s = state()
+    if s & smooth.win.ABS_AUTOHIDE == 0 || hidden() { return }
+    for h in explorer_bars() {
+        if stuck(h) {
+            set_state(smooth.win.ABS_ALWAYSONTOP)
+            set_state(s)
+            return
+        }
+    }
+}
+
+/// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
+/// `drop` gives it back.
+@derive(Copy, Eq)
+pub struct Strip {
+    priv hwnd: u64
+    pub message: u32
+}
+pub fn Strip.new(h: u64, message: u32) -> Strip needs { smooth.win.Os } {
+    let d = data(h)
+    d.u_callback_message = message
+    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_NEW, mut d)
+    Strip { hwnd: h, message }
+}
+/// The part of a monitor that is taken.
+pub fn strip_of(m: smooth.platform.util.Monitor, top: bool, height: i32) -> smooth.win.RECT {
+    let r = smooth.win.RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h }
+    if top { r.bottom = m.y + height } else { r.top = m.y + m.h - height }
+    r
+}
+pub fn Strip.set(s: Strip, m: smooth.platform.util.Monitor, top: bool, height: i32) needs { smooth.win.Os } {
+    let d = data(s.hwnd)
+    d.u_edge = if top { smooth.win.ABE_TOP } else { smooth.win.ABE_BOTTOM }
+    d.rc = strip_of(m, top, height)
+    // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
+    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_SETPOS, mut d)
+}
+pub fn Strip.drop(s: Strip) needs { smooth.win.Os } {
+    let d = data(s.hwnd)
+    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_REMOVE, mut d)
+}

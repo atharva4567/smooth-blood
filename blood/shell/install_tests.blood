@@ -1,0 +1,54 @@
+namespace smooth.shell.install_tests
+
+test "the status line of Claude Code comes and goes" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let dir = "${smooth.platform.util.forward(smooth.platform.util.env("TEMP") ?? "C:/Windows/Temp")}/smooth-claude-${smooth.win.get_current_process_id()}"
+            let (p, before) = ("$dir/settings.json", "$dir/line.txt")
+            let r = ""
+            smooth.shell.install.setup(p, before, "s.exe --claude-statusline") catch { e => { r = e.text } }
+            assert r == "Claude Code was not found on this computer"
+            std.sys.Fs.make_dir_all(dir)?
+
+            // There was a line, and other things nobody may touch.
+            let first = "{\"model\":\"x\",\"statusLine\":{\"type\":\"command\",\"command\":\"my line\",\"padding\":2},\"n\":1.50}"
+            std.sys.Fs.write(p, std.bytes.of_str(first))?
+            smooth.shell.install.setup(p, before, "s.exe --claude-statusline")?
+            // Twice is as good as once.
+            smooth.shell.install.setup(p, before, "t.exe --claude-statusline")?
+            let v = std.json.Value.parse(std.sys.Fs.read_text(p)?)?
+            assert std.json.encode(v) == "{\"model\":\"x\",\"statusLine\":{\"type\":\"command\",\"command\":\"t.exe --claude-statusline\",\"padding\":2},\"n\":1.50}"
+            assert std.sys.Fs.read_text("$p.before-smooth")? == first
+            assert std.sys.Fs.read_text(before)? == "my line"
+            smooth.shell.install.undo(p, before)?
+            assert std.json.encode(std.json.Value.parse(std.sys.Fs.read_text(p)?)?) == first
+
+            // There was none.
+            std.sys.Fs.write(p, std.bytes.of_str("{\"a\":[]}"))?
+            smooth.shell.install.setup(p, before, "s.exe --claude-statusline")?
+            smooth.shell.install.undo(p, before)?
+            assert std.json.encode(std.json.Value.parse(std.sys.Fs.read_text(p)?)?) == "{\"a\":[]}"
+
+            // A file that makes no sense stays as it is.
+            std.sys.Fs.write(p, std.bytes.of_str("{ // mine"))?
+            smooth.shell.install.setup(p, before, "s.exe --claude-statusline") catch { e => { r = e.text } }
+            assert r == "This file cannot be read"
+            assert std.sys.Fs.read_text(p)? == "{ // mine"
+            assert smooth.shell.install.unused(p) && smooth.shell.install.unused("$dir/none")
+            assert !smooth.shell.install.unused(smooth.shell.process.exe())
+            for f in [p.clone(), before.clone(), "$p.before-smooth"] { std.sys.Fs.remove(f) catch { _ => () } }
+            std.sys.Fs.remove_tree(dir)?
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "a status line of our own" {
+    let ai = smooth.core.config.Config.default().ai
+    assert smooth.shell.install.own_line("", .None, ai) == "Claude"
+    let w = smooth.core.usage.Window { label: "", used: 41.6, resets_at: 0, length: 18000 }
+    let long = smooth.core.usage.Window { label: "", used: 10.0, resets_at: 0, length: 604800 }
+    let plan = smooth.core.usage.Plan { windows: [w, long] }
+    ai.count = .Left
+    assert smooth.shell.install.own_line("{\"model\":{\"display_name\":\"Opus\"}}", .Some(plan), ai) == "Opus · 5h 58% left · 7d 90% left"
+}

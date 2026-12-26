@@ -1,0 +1,472 @@
+/// Windows and their messages. A window procedure only writes down what happened; the program
+/// reads it later, so nothing is ever called back in the middle of something else.
+namespace smooth.shell.win
+
+@derive(Copy, Eq)
+pub enum Button { Left, Right, Middle }
+@derive(Copy, Eq)
+pub enum Call { Show, Quit }
+
+/// What happened, in the order it happened. The first number is the window, points are its pixels.
+@derive(Eq)
+pub enum Ev {
+    Move(u64, i32, i32),
+    Leave(u64),
+    Press(u64, Button, i32, i32),
+    Release(u64, Button, i32, i32),
+    /// The mouse was taken away in the middle of a drag.
+    Lost,
+    Wheel(u64, i32, i32, i32),
+    Key(u16),
+    /// A character, by its number.
+    Char(u32),
+    Active(u64, bool),
+    /// The shell hook: code and window.
+    Shell(u32, u64),
+    Clipboard,
+    Settings(u32),
+    Display,
+    /// Woke up from sleep.
+    Resumed,
+    /// The screen went on or off, or the session was locked or unlocked.
+    Visible(bool),
+    Power,
+    Explorer,
+    /// The session ends; keep what must be kept.
+    Ending,
+    /// Another instance was started with this request.
+    Call(Call),
+    /// Files or text dragged over a window; `None` when it leaves.
+    Drag(u64, Option<(i32, i32)>),
+    /// What was dropped: files, one in each line, or else a text.
+    Drop(u64, bool, str),
+    /// A screen reader or another tool wants something from the place with this number.
+    /// What it wants, and the number and text that belong to it, are explained in `uia`.
+    Ask(u64, u64, u32, f32, str),
+}
+
+// The list of events is memory of its own, because a window procedure knows nothing of the program.
+
+/// Word of the shared memory with the address of the list.
+priv const LIST: u64 = 64
+priv const ROOM: u64 = 1024
+/// Words of one event: the kind, four numbers, a text.
+priv const EACH: u64 = 6
+// Words before the events.
+priv const FIRST: u64 = 0
+priv const COUNT: u64 = 1
+priv const CALLED: u64 = 2
+priv const WATCHED: u64 = 3
+priv const HIGH: u64 = 4
+priv const TEXT_CURSOR: u64 = 5
+priv const SHELL: u64 = 6
+priv const EXPLORER: u64 = 7
+priv const CALL: u64 = 8
+/// Screen readers may ask on other threads.
+priv const LOCK: u64 = 9
+priv const HEAD: u64 = 16
+
+priv fn list() -> u64 needs { smooth.win.Mem } {
+    if smooth.win.shared(LIST) == 0 { smooth.win.set_shared(LIST, smooth.win.alloc((HEAD + ROOM * EACH) * 8)) }
+    smooth.win.shared(LIST)
+}
+priv fn bits(v: i32) -> u64 { v.to_u64() }
+priv fn back(v: u64) -> i32 { v.to_i32() }
+priv fn yes(v: bool) -> u64 { if v { 1 } else { 0 } }
+priv fn which(b: Button) -> u64 { match b { .Left => 0, .Right => 1, .Middle => 2 } }
+priv fn button(n: u64) -> Button { if n == 0 { .Left } else if n == 1 { .Right } else { .Middle } }
+
+priv fn place(l: u64, i: u64) -> u64 { l + (HEAD + i % ROOM * EACH) * 8 }
+priv fn note(kind: u64, a: u64, b: u64, c: u64, d: u64, text: u64) needs { smooth.win.Mem } {
+    let l = list()
+    smooth.win.Base.lock(l + LOCK * 8)
+    let n = smooth.win.word(l, COUNT)
+    let first = smooth.win.word(l, FIRST)
+    let last = place(l, first + n + ROOM - 1)
+    // Of several moves in a row only the last matters.
+    let again = n > 0 && kind == 0 && smooth.win.word(last, 0) == 0 && smooth.win.word(last, 1) == a
+    if !again && n == ROOM {
+        smooth.win.Base.unlock(l + LOCK * 8)
+        smooth.win.free(text)
+        return
+    }
+    let at = if again { last } else { place(l, first + n) }
+    smooth.win.set_word(at, 0, kind)
+    smooth.win.set_word(at, 1, a)
+    smooth.win.set_word(at, 2, b)
+    smooth.win.set_word(at, 3, c)
+    smooth.win.set_word(at, 4, d)
+    smooth.win.set_word(at, 5, text)
+    if !again { smooth.win.set_word(l, COUNT, n + 1) }
+    smooth.win.Base.unlock(l + LOCK * 8)
+}
+/// A text of any length, with its length before it.
+priv fn stored(s: str) -> u64 needs { smooth.win.Mem } {
+    let at = smooth.win.alloc(8 + s.len())
+    smooth.win.set_word(at, 0, s.len())
+    smooth.win.put_bytes(at + 8, std.bytes.of_str(s))
+    at
+}
+priv fn taken(at: u64) -> str needs { smooth.win.Mem } {
+    if at == 0 { return "" }
+    let s = std.text.from_utf8_lossy(smooth.win.bytes_at(at + 8, smooth.win.word(at, 0)))
+    smooth.win.free(at)
+    s
+}
+
+pub fn push(e: Ev) needs { smooth.win.Mem, smooth.win.Win } {
+    match e {
+        .Move(w, x, y) => note(0, w, bits(x), bits(y), 0, 0)
+        .Leave(w) => note(1, w, 0, 0, 0, 0)
+        .Press(w, b, x, y) => note(2, w, which(b), bits(x), bits(y), 0)
+        .Release(w, b, x, y) => note(3, w, which(b), bits(x), bits(y), 0)
+        .Lost => note(4, 0, 0, 0, 0, 0)
+        .Wheel(w, by, x, y) => note(5, w, bits(by), bits(x), bits(y), 0)
+        .Key(k) => note(6, k.to_u64(), 0, 0, 0, 0)
+        .Char(c) => note(7, c.to_u64(), 0, 0, 0, 0)
+        .Active(w, on) => note(8, w, yes(on), 0, 0, 0)
+        .Shell(code, w) => note(9, code.to_u64(), w, 0, 0, 0)
+        .Clipboard => note(10, 0, 0, 0, 0, 0)
+        .Settings(n) => note(11, n.to_u64(), 0, 0, 0, 0)
+        .Display => note(12, 0, 0, 0, 0, 0)
+        .Resumed => note(13, 0, 0, 0, 0, 0)
+        .Visible(on) => note(14, yes(on), 0, 0, 0, 0)
+        .Power => note(15, 0, 0, 0, 0, 0)
+        .Explorer => note(16, 0, 0, 0, 0, 0)
+        .Ending => note(17, 0, 0, 0, 0, 0)
+        .Call(c) => note(18, yes(c == .Quit), 0, 0, 0, 0)
+        .Drag(w, .None) => note(19, w, 0, 0, 0, 0)
+        .Drag(w, .Some((x, y))) => note(19, w, 1, bits(x), bits(y), 0)
+        .Drop(w, files, text) => note(20, w, yes(files), 0, 0, stored(text))
+        .Ask(w, n, what, value, text) => note(21, w, n, what.to_u64(), value.to_bits().to_u64(), stored(text))
+    }
+    // Many messages are sent, not posted, and `GetMessageW` handles those without returning. A
+    // posted one makes it return, so that the event is not left until something else happens.
+    let l = list()
+    if smooth.win.word(l, CALLED) == 0 {
+        smooth.win.set_word(l, CALLED, 1)
+        let _ = smooth.win.Win.post_thread_message_w(smooth.win.Win.get_current_thread_id(), smooth.win.WM_NULL, 0, 0)
+    }
+}
+pub fn next() -> Option<Ev> needs { smooth.win.Mem } {
+    let l = list()
+    smooth.win.Base.lock(l + LOCK * 8)
+    let n = smooth.win.word(l, COUNT)
+    if n == 0 {
+        smooth.win.Base.unlock(l + LOCK * 8)
+        smooth.win.set_word(l, CALLED, 0)
+        return .None
+    }
+    let first = smooth.win.word(l, FIRST)
+    let at = place(l, first)
+    let a = smooth.win.word(at, 1)
+    let b = smooth.win.word(at, 2)
+    let c = smooth.win.word(at, 3)
+    let d = smooth.win.word(at, 4)
+    let kind = smooth.win.word(at, 0)
+    let text = taken(smooth.win.word(at, 5))
+    smooth.win.set_word(l, FIRST, (first + 1) % ROOM)
+    smooth.win.set_word(l, COUNT, n - 1)
+    smooth.win.Base.unlock(l + LOCK * 8)
+    .Some(match kind {
+        0 => .Move(a, back(b), back(c))
+        1 => .Leave(a)
+        2 => .Press(a, button(b), back(c), back(d))
+        3 => .Release(a, button(b), back(c), back(d))
+        4 => .Lost
+        5 => .Wheel(a, back(b), back(c), back(d))
+        6 => .Key(a.to_u16())
+        7 => .Char(a.to_u32())
+        8 => .Active(a, b != 0)
+        9 => .Shell(a.to_u32(), b)
+        10 => .Clipboard
+        11 => .Settings(a.to_u32())
+        12 => .Display
+        13 => .Resumed
+        14 => .Visible(a != 0)
+        15 => .Power
+        16 => .Explorer
+        17 => .Ending
+        18 => .Call(if a != 0 { .Quit } else { .Show })
+        19 => .Drag(a, if b != 0 { .Some((back(c), back(d))) } else { .None })
+        20 => .Drop(a, b != 0, text)
+        _ => .Ask(a, b, c.to_u32(), std.f32.from_bits(d.to_u32()), text)
+    })
+}
+
+pub const WAKE: u32 = 0x8001
+/// Callback of the reserved strips.
+pub const STRIP: u32 = 0x8002
+
+priv const ARROW: u64 = 32512
+priv const IBEAM: u64 = 32513
+priv fn show_cursor(text: bool) needs { smooth.win.Mem, smooth.win.Win } {
+    let c = smooth.win.Win.load_cursor_w_raw(0, if text { IBEAM } else { ARROW })
+    if c != 0 { let _ = smooth.win.Win.set_cursor(c) }
+}
+/// The pointer over text: a text cursor.
+pub fn text_cursor(on: bool) needs { smooth.win.Os } {
+    let l = list()
+    if (smooth.win.word(l, TEXT_CURSOR) != 0) != on {
+        smooth.win.set_word(l, TEXT_CURSOR, yes(on))
+        show_cursor(on)
+    }
+}
+
+pub extern service Calls {
+    @c_symbol("smooth_window") fn window_p() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
+}
+/// The two halves of a number as signed ones.
+priv fn low(l: u64) -> i32 { signed(l & 0xffff) }
+priv fn high(l: u64) -> i32 { signed(l >> 16 & 0xffff) }
+priv fn signed(n: u64) -> i32 { n.to_i16().to_i32() }
+
+@c_fn("smooth_window")
+pub fn on_message(h: u64, m: u32, w: u64, l: i64) -> i64 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        // WM_ENDSESSION: after this the program is simply gone, so the taskbar comes back now.
+        if m == 0x0016 && w != 0 {
+            provide { std.sys.SystemFs, smooth.win.Com } {
+                let at = smooth.win.pool_new()
+                provide { smooth.win.Pooled(at) } { smooth.platform.taskbar.restore() }
+                smooth.win.pool_free(at)
+            }
+            return 0
+        }
+        // WM_GETOBJECT: somebody wants to know what the window shows.
+        if m == 0x003D {
+            let said = provide { smooth.win.Com, smooth.shell.uia.Calls } {
+                let at = smooth.win.pool_new()
+                let r = provide { smooth.win.Pooled(at) } { smooth.shell.uia.answer(h, w, l) }
+                smooth.win.pool_free(at)
+                r
+            }
+            if said is .Some(r) { return r }
+        }
+        if heard(h, m, w, l) is .Some(r) { r } else { smooth.win.Win.def_window_proc_w(h, m, w, l) }
+    } }
+}
+/// `None`: Windows shall do what it does with such a message.
+priv fn heard(h: u64, m: u32, w: u64, l: i64) -> Option<i64> needs { smooth.win.Mem, smooth.win.Win } {
+    let (x, y) = (low(l.to_u64()), high(l.to_u64()))
+    let own = list()
+    match m {
+        // WM_MOUSEMOVE
+        0x0200 => {
+            if smooth.win.word(own, WATCHED) != h {
+                smooth.win.set_word(own, WATCHED, h)
+                let t = smooth.win.TRACKMOUSEEVENT { cb_size: smooth.win.SIZEOF_TRACKMOUSEEVENT, dw_flags: smooth.win.TME_LEAVE, hwnd_track: h }
+                let _ = smooth.win.Win.track_mouse_event(mut t)
+            }
+            push(.Move(h, x, y))
+        }
+        // WM_MOUSELEAVE
+        0x02A3 => {
+            smooth.win.set_word(own, WATCHED, 0)
+            push(.Leave(h))
+        }
+        // Buttons down, a double click of the left one too; then up.
+        0x0201 | 0x0203 => push(.Press(h, .Left, x, y))
+        0x0204 => push(.Press(h, .Right, x, y))
+        0x0207 => push(.Press(h, .Middle, x, y))
+        0x0202 => push(.Release(h, .Left, x, y))
+        0x0205 => push(.Release(h, .Right, x, y))
+        0x0208 => push(.Release(h, .Middle, x, y))
+        // WM_CAPTURECHANGED
+        0x0215 => push(.Lost)
+        // WM_MOUSEWHEEL
+        0x020A => {
+            let p = smooth.win.POINT { x, y }
+            let _ = smooth.win.Win.screen_to_client(h, mut p)
+            push(.Wheel(h, high(w), p.x, p.y))
+        }
+        // WM_SETCURSOR
+        0x0020 => {
+            show_cursor(smooth.win.word(own, TEXT_CURSOR) != 0)
+            return .Some(1)
+        }
+        // WM_MOUSEACTIVATE: MA_NOACTIVATE
+        0x0021 => return .Some(3)
+        // WM_KEYDOWN, WM_SYSKEYDOWN. Alt+F4 must reach nobody, F10 must not open a menu.
+        0x0100 | 0x0104 => push(.Key((w & 0xffff).to_u16()))
+        // WM_SYSCOMMAND, WM_CLOSE
+        0x0112 | 0x0010 => ()
+        // WM_CHAR, in halves for what does not fit into one.
+        0x0102 => {
+            let u = w & 0xffff
+            let before = smooth.win.word(own, HIGH)
+            smooth.win.set_word(own, HIGH, 0)
+            if u >= 0xD800 && u < 0xDC00 {
+                smooth.win.set_word(own, HIGH, u)
+            } else if u >= 0xDC00 && u < 0xE000 {
+                if before != 0 { push(.Char((0x10000 + ((before - 0xD800) << 10) + u - 0xDC00).to_u32())) }
+            } else {
+                push(.Char(u.to_u32()))
+            }
+        }
+        // WM_ACTIVATE. What Windows does then gives the window the keyboard.
+        0x0006 => {
+            push(.Active(h, w & 0xffff != 0))
+            return .None
+        }
+        // WM_CLIPBOARDUPDATE
+        0x031D => push(.Clipboard)
+        // WM_SETTINGCHANGE
+        0x001A => push(.Settings(w.to_u32()))
+        // WM_DISPLAYCHANGE, WM_DPICHANGED
+        0x007E | 0x02E0 => push(.Display)
+        // WM_POWERBROADCAST
+        0x0218 => match w {
+            // PBT_APMRESUMEAUTOMATIC
+            0x12 => push(.Resumed)
+            // PBT_POWERSETTINGCHANGE: which one, how long the value is, the value.
+            0x8013 => {
+                let at = l.to_u64()
+                if at != 0 && smooth.win.read<smooth.win.Guid>(at) == smooth.win.GUID_CONSOLE_DISPLAY_STATE { push(.Visible(smooth.win.read<u8>(at + 20) != 0)) }
+            }
+            _ => push(.Power)
+        }
+        // WM_WTSSESSION_CHANGE: locked, unlocked.
+        0x02B1 => {
+            if w == 7 { push(.Visible(false)) }
+            if w == 8 { push(.Visible(true)) }
+        }
+        // WM_QUERYENDSESSION
+        0x0011 => {
+            push(.Ending)
+            return .Some(1)
+        }
+        // ABN_FULLSCREENAPP and friends: look at the windows again.
+        0x8002 => push(.Shell(4, 0))
+        _ => {
+            let id = m.to_u64()
+            // Registered messages; zero while they are not.
+            if id < 0xC000 { return .None }
+            if id == smooth.win.word(own, SHELL) {
+                push(.Shell(w.to_u32(), l.to_u64()))
+            } else if id == smooth.win.word(own, EXPLORER) {
+                push(.Explorer)
+            } else if id == smooth.win.word(own, CALL) {
+                push(.Call(if w == 2 { .Quit } else { .Show }))
+            } else {
+                return .None
+            }
+        }
+    }
+    .Some(0)
+}
+
+pub const CLASS: str = "SmoothShell"
+priv const HOST: str = "SmoothShellHost"
+priv fn registered(name: str) -> u64 needs { smooth.win.Os } { smooth.win.register_window_message_w(.Some(smooth.win.wide(name))).to_u64() }
+priv fn call_message() -> u32 needs { smooth.win.Os } { registered("SmoothShellCall").to_u32() }
+
+pub fn register() needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    let l = list()
+    smooth.win.set_word(l, SHELL, registered("SHELLHOOK"))
+    smooth.win.set_word(l, EXPLORER, registered("TaskbarCreated"))
+    smooth.win.set_word(l, CALL, registered("SmoothShellCall"))
+    for name in [CLASS, HOST] {
+        let wc = smooth.win.WNDCLASSW {
+            style: smooth.win.CS_DBLCLKS
+            lpfn_wnd_proc: Calls.window_p().raw()
+            h_instance: smooth.win.get_module_handle_w(.None)
+            lpsz_class_name: smooth.win.wide_at(name)
+            h_cursor: smooth.win.Win.load_cursor_w_raw(0, ARROW)
+        }
+        if smooth.win.register_class_w(wc) == 0 { fail smooth.win.last() }
+    }
+}
+
+/// Instances with different data are different programs.
+priv fn home() -> Vec<u16> needs { smooth.win.Os } { smooth.win.wide(smooth.platform.util.data_dir()) }
+priv fn create(style: u32, class: str, title: Vec<u16>, x: i32, y: i32, w: i32, h: i32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let hi = smooth.win.get_module_handle_w(.None)
+    let made = smooth.win.create_window_ex_w(style, .Some(smooth.win.wide(class)), .Some(title), smooth.win.WS_POPUP, x, y, w, h, 0, 0, hi, 0)
+    if made == 0 { fail smooth.win.last() }
+    made
+}
+/// The window that hears about the system. Never shown.
+pub fn host() -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let h = create(smooth.win.WS_EX_TOOLWINDOW | smooth.win.WS_EX_NOACTIVATE, HOST, home(), 0, 0, 0, 0)?
+    let _ = smooth.win.register_shell_hook_window(h)
+    let _ = smooth.win.register_power_setting_notification(h, smooth.win.GUID_CONSOLE_DISPLAY_STATE, 0)
+    let _ = smooth.win.wts_register_session_notification(h, smooth.win.NOTIFY_FOR_THIS_SESSION)
+    // Another instance may run without our rights, or with more.
+    let _ = smooth.win.change_window_message_filter_ex(h, call_message(), smooth.win.MSGFLT_ALLOW, 0)
+    let _ = smooth.win.add_clipboard_format_listener(h)
+    h
+}
+
+/// A pair of windows covering one screen: one that shows things and lets every click through,
+/// and one that is invisible and takes the clicks, but only where something is shown.
+pub fn pair(x: i32, y: i32, w: i32, h: i32) -> (u64, u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let common = smooth.win.WS_EX_NOREDIRECTIONBITMAP | smooth.win.WS_EX_TOOLWINDOW | smooth.win.WS_EX_NOACTIVATE | smooth.win.WS_EX_TOPMOST
+    let show = create(common | smooth.win.WS_EX_TRANSPARENT | smooth.win.WS_EX_LAYERED, CLASS, smooth.win.wide(""), x, y, w, h)?
+    let _ = smooth.win.set_layered_window_attributes(show, 0, 255, smooth.win.LWA_ALPHA)
+    let input = create(common, CLASS, smooth.win.wide("Smooth"), x, y, w, h) catch { e => {
+        destroy(show)
+        fail e
+    } }
+    let _ = smooth.win.set_window_rgn(input, smooth.win.create_rect_rgn(0, 0, 0, 0), 0)
+    let on = smooth.win.scratch(8)
+    smooth.win.set_word(on, 0, 1)
+    for one in [show, input] {
+        smooth.win.dwm_set_window_attribute(one, smooth.win.DWMWA_USE_HOSTBACKDROPBRUSH.to_u32(), on, 4) catch { _ => () }
+        // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
+        smooth.win.dwm_set_window_attribute(one, smooth.win.DWMWA_EXCLUDED_FROM_PEEK.to_u32(), on, 4) catch { _ => () }
+    }
+    (show, input)
+}
+/// Let the window take clicks in these rounded boxes (`left, top, right, bottom, radius`) only.
+pub fn clickable(input: u64, boxes: [(i32, i32, i32, i32, i32)]) needs { smooth.win.Os } {
+    let all = smooth.win.create_rect_rgn(0, 0, 0, 0)
+    for (l, t, r, b, q) in boxes {
+        let one = smooth.win.create_round_rect_rgn(l, t, r + 1, b + 1, q * 2, q * 2)
+        let _ = smooth.win.combine_rgn(all, all, one, smooth.win.RGN_OR)
+        let _ = smooth.win.delete_object(one)
+    }
+    let _ = smooth.win.set_window_rgn(input, all, 0)
+}
+pub fn visible(h: u64, on: bool) needs { smooth.win.Os } { let _ = smooth.win.show_window(h, if on { smooth.win.SW_SHOWNOACTIVATE } else { smooth.win.SW_HIDE }) }
+pub fn raise(h: u64) needs { smooth.win.Os } {
+    let _ = smooth.win.set_window_pos(h, smooth.win.HWND_TOPMOST, 0, 0, 0, 0, smooth.win.SWP_NOMOVE | smooth.win.SWP_NOSIZE | smooth.win.SWP_NOACTIVATE | smooth.win.SWP_NOOWNERZORDER)
+}
+pub fn destroy(h: u64) needs { smooth.win.Os } { let _ = smooth.win.destroy_window(h) }
+/// Make the thread that owns a window look at the list of events.
+pub fn nudge(h: u64) needs { smooth.win.Os } { let _ = smooth.win.post_message_w(h, smooth.win.WM_NULL, 0, 0) }
+/// Does one of our windows hold the mouse?
+pub fn captured() -> bool needs { smooth.win.Os } { smooth.win.get_capture() != 0 }
+pub fn capture(h: Option<u64>) needs { smooth.win.Os } {
+    if h is .Some(h) { let _ = smooth.win.set_capture(h) } else { let _ = smooth.win.release_capture() }
+}
+/// Take the keyboard.
+pub fn focus(h: u64) needs { smooth.win.Os } {
+    smooth.platform.util.earn_foreground()
+    let _ = smooth.win.set_foreground_window(h)
+    let _ = smooth.win.set_focus(h)
+}
+pub fn held(k: u16) -> bool needs { smooth.win.Os } { smooth.win.get_key_state(k.to_i32()) < 0 }
+/// Tell the input method where the caret is, so its window opens next to it.
+pub fn caret(h: u64, x: i32, y: i32, height: i32) needs { smooth.win.Os } {
+    let c = smooth.win.imm_get_context(h)
+    if c == 0 { return }
+    let p = smooth.win.POINT { x, y }
+    let _ = smooth.win.imm_set_composition_window(c, smooth.win.COMPOSITIONFORM { dw_style: smooth.win.CFS_POINT, pt_current_pos: p })
+    let _ = smooth.win.imm_set_candidate_window(c, smooth.win.CANDIDATEFORM { dw_index: 0, dw_style: smooth.win.CFS_EXCLUDE, pt_current_pos: p, rc_area: smooth.win.RECT { left: x, top: y, right: x + 1, bottom: y + height } })
+    let _ = smooth.win.imm_release_context(h, c)
+}
+
+priv fn running() -> u64 needs { smooth.win.Os } { smooth.win.find_window_w(.Some(smooth.win.wide(HOST)), .Some(home())) }
+/// Whether an instance is running and has come far enough to be spoken to.
+pub fn there() -> bool needs { smooth.win.Os } { running() != 0 }
+/// Send a request to the instance that is already running. Returns its process.
+pub fn call(c: Call) -> Option<u32> needs { smooth.win.Os } {
+    let h = running()
+    if h == 0 { return .None }
+    let _ = smooth.win.allow_set_foreground_window(smooth.win.ASFW_ANY)
+    let pid = smooth.win.scratch(8)
+    let _ = smooth.win.get_window_thread_process_id(h, pid)
+    if !smooth.win.post_message_w(h, call_message(), if c == .Quit { 2 } else { 1 }, 0) { return .None }
+    .Some(smooth.win.read<u32>(pid))
+}

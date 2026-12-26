@@ -1,0 +1,38 @@
+namespace smooth.core.search
+
+priv const APPS: [str; 9] = ["Visual Studio Code", "Discord", "Disk Cleanup", "Microsoft Edge", "Settings", "Źródło", "Paint 3D", "Notepad++", "Steam"]
+
+priv fn best(q: str) -> str {
+    let name = "nothing"
+    let most: i64 = std.i64.MIN
+    for a in APPS {
+        if score(q, a) is .Some(s) && s >= most {
+            most = s
+            name = a.clone()
+        }
+    }
+    name
+}
+
+test "ranks" {
+    assert best("disc") == "Discord"
+    assert best("vsc") == "Visual Studio Code"
+    assert best("code") == "Visual Studio Code"
+    assert best("zrodlo") == "Źródło"
+    assert best("edge mic") == "Microsoft Edge"
+    assert best("dscrd") == "Discord"
+    assert best("qqq") == "nothing"
+    assert best("") == "nothing"
+    let .Some(whole) = score("steam", "Steam") else { fail NotFound {} }
+    let .Some(part) = score("steam", "Steam Support Center") else { fail NotFound {} }
+    assert whole > part
+}
+
+test "urls and shortcuts" {
+    assert as_url("github.com/x") == .Some("https://github.com/x")
+    assert as_url("notes.txt") is .None
+    assert as_url("hello world.com") is .None
+    let .Some(s) = shortcut("yt lo fi") else { fail NotFound {} }
+    assert s.url == "https://www.youtube.com/results?search_query=lo%20fi"
+    assert encode("zażółć") == "za%C5%BC%C3%B3%C5%82%C4%87"
+}

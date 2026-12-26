@@ -1,0 +1,198 @@
+/// What typing in Start finds.
+namespace smooth.shell.search
+
+/// A page of Windows settings people look for, with words they might type.
+priv struct Page {
+    name: str
+    url: str
+    glyph: u16
+}
+priv const PAGES: [Page; 24] = [
+    Page { name: "Display", url: "ms-settings:display", glyph: smooth.shell.g.SCREEN },
+    Page { name: "Sound", url: "ms-settings:sound", glyph: smooth.shell.g.SPEAKER },
+    Page { name: "Bluetooth and devices", url: "ms-settings:bluetooth", glyph: smooth.shell.g.BLUETOOTH },
+    Page { name: "Wi-Fi", url: "ms-settings:network-wifi", glyph: 0xE701 },
+    Page { name: "Network and internet", url: "ms-settings:network", glyph: smooth.shell.g.NETWORK },
+    Page { name: "Wallpaper", url: "ms-settings:personalization-background", glyph: smooth.shell.g.PICTURE },
+    Page { name: "Colours", url: "ms-settings:personalization-colors", glyph: smooth.shell.g.BRUSH },
+    Page { name: "Installed apps", url: "ms-settings:appsfeatures", glyph: smooth.shell.g.APPS },
+    Page { name: "Default apps", url: "ms-settings:defaultapps", glyph: smooth.shell.g.APPS },
+    Page { name: "Startup apps", url: "ms-settings:startupapps", glyph: smooth.shell.g.APPS },
+    Page { name: "Windows Update", url: "ms-settings:windowsupdate", glyph: smooth.shell.g.RESTART },
+    Page { name: "Power and sleep", url: "ms-settings:powersleep", glyph: smooth.shell.g.POWER },
+    Page { name: "Storage", url: "ms-settings:storagesense", glyph: smooth.shell.g.DISK },
+    Page { name: "Mouse", url: "ms-settings:mousetouchpad", glyph: smooth.shell.g.SETTINGS },
+    Page { name: "Keyboard", url: "ms-settings:easeofaccess-keyboard", glyph: smooth.shell.g.KEYBOARD },
+    Page { name: "Language and region", url: "ms-settings:regionlanguage", glyph: smooth.shell.g.GLOBE },
+    Page { name: "Date and time", url: "ms-settings:dateandtime", glyph: smooth.shell.g.CLOCK },
+    Page { name: "Printers and scanners", url: "ms-settings:printers", glyph: smooth.shell.g.FILE },
+    Page { name: "Accounts", url: "ms-settings:yourinfo", glyph: smooth.shell.g.PERSON },
+    Page { name: "Privacy and security", url: "ms-settings:privacy", glyph: smooth.shell.g.SHIELD },
+    Page { name: "Windows Security", url: "windowsdefender:", glyph: smooth.shell.g.SHIELD },
+    Page { name: "Night light", url: "ms-settings:nightlight", glyph: smooth.shell.g.NIGHT },
+    Page { name: "Taskbar", url: "ms-settings:taskbar", glyph: smooth.shell.g.APPS },
+    Page { name: "About this PC", url: "ms-settings:about", glyph: smooth.shell.g.INFO },
+]
+
+priv fn hit(title: str, sub: str, move icon: smooth.shell.state.IconRef, kind: str, move act: smooth.shell.state.Act, score: i64) -> smooth.shell.state.Hit needs { smooth.core.i18n.Lang } {
+    smooth.shell.state.Hit { title: title.clone(), sub: sub.clone(), icon, act, kind: smooth.core.i18n.tr(kind), score: score.to_i32() }
+}
+priv fn more(glyph: u16, name: str, move act: smooth.shell.state.Act) -> smooth.shell.state.More needs { smooth.core.i18n.Lang } {
+    smooth.shell.state.More { glyph, name: smooth.core.i18n.tr(name), act }
+}
+
+pub fn app_hit(st: smooth.shell.state.State, id: str, score: i64) -> smooth.shell.state.Hit needs { smooth.core.i18n.Lang } {
+    let key = st.cfg.bar.icons.lookup_str(id) ?? id.clone()
+    let h = hit(st.app_name(id), "", .App(key), if id.starts_with("steam:") { "Game" } else { "App" }, .Launch(id.clone()), score)
+    h.more = with_app(st, id).all()
+    h
+}
+/// Where the program of an app is.
+pub fn place(st: smooth.shell.state.State, id: str) -> Option<smooth.shell.state.More> needs { smooth.core.i18n.Lang } {
+    let act: smooth.shell.state.Act = if st.app(id) is .Some(a) {
+        if a.target.contains(":\\") { .Reveal(a.target.clone()) } else if !a.place.is_empty() { .Url(a.place.clone()) } else { return .None }
+    } else {
+        // A pinned program goes by its path.
+        if id.contains(":\\") { .Reveal(id.clone()) } else { return .None }
+    }
+    .Some(more(smooth.shell.g.FOLDER, "Open file location", act))
+}
+/// What else can be done with an app: to run it, to have it at hand, to be rid of it.
+pub struct Ways {
+    pub run: Vec<smooth.shell.state.More>
+    pub pins: Vec<smooth.shell.state.More>
+    pub gone: Vec<smooth.shell.state.More>
+}
+pub fn Ways.all(w: Ways) -> Vec<smooth.shell.state.More> {
+    let out = w.run.clone()
+    out.append_move(w.pins.clone())
+    out.append_move(w.gone.clone())
+    out
+}
+pub fn with_app(st: smooth.shell.state.State, id: str) -> Ways needs { smooth.core.i18n.Lang } {
+    let run: Vec<smooth.shell.state.More> = []
+    if !id.starts_with("steam:") { run.push(more(smooth.shell.g.SHIELD, "Run as administrator", .Admin(id.clone()))) }
+    if place(st, id) is .Some(p) { run.push(p) }
+    if (try id.split_once("!")) is .Ok(p) { run.push(more(smooth.shell.g.SETTINGS, "App settings", .Url("ms-settings:appsfeatures-app?${p.before}"))) }
+    let start = smooth.shell.views.start.pinned(st).contains(id)
+    let bar = st.pins().contains(id)
+    let pins: Vec<smooth.shell.state.More> = [
+        if start { more(smooth.shell.g.UNPIN, "Unpin from Start", .StartPin(id.clone(), false)) } else { more(smooth.shell.g.PIN, "Pin to Start", .StartPin(id.clone(), true)) },
+        if bar { more(smooth.shell.g.UNPIN, "Unpin from the bar", .Unpin(id.clone())) } else { more(smooth.shell.g.PIN, "Pin to the bar", .Pin(id.clone())) },
+    ]
+    let gone: Vec<smooth.shell.state.More> = []
+    if st.app(id) is .Some(a) {
+        let act: Option<smooth.shell.state.Act> = match a.remove {
+            .No => .None
+            // Steam asks by itself, and the list of Windows has a button of its own.
+            .Steam(_) => .Some(.Uninstall(id.clone()))
+            .List => .Some(.Url("ms-settings:appsfeatures"))
+            .Package(_) | .Entry(_) => .Some(.Open(.Menu(.Uninstall(id.clone()))))
+        }
+        if act is .Some(x) { gone.push(more(smooth.shell.g.DELETE, "Uninstall…", x.clone())) }
+    }
+    Ways { run, pins, gone }
+}
+/// After something was pinned or unpinned, with the results still on the screen.
+pub fn pins_changed(mut st: smooth.shell.state.State) needs { smooth.core.i18n.Lang } {
+    for i in 0..st.results.len() {
+        let id = if st.results[i].act is .Launch(id) { id.clone() } else { continue }
+        let ways = with_app(st, id).all()
+        st.results[i].more = ways
+    }
+}
+/// The folder a file is in.
+priv fn folder(path: str) -> str {
+    let back = path.rfind("\\") ?? 0
+    let at = std.num.max(back, path.rfind("/") ?? 0)
+    // The root of a drive keeps its stroke.
+    if at == 2 && path.byte(1) == ':' { path[0..3].clone() } else { path[0..at].clone() }
+}
+pub fn file_hit(f: smooth.platform.files.Hit) -> smooth.shell.state.Hit needs { smooth.core.i18n.Lang } {
+    let h = hit(f.name, folder(f.path), .File(f.path.clone()), if f.folder { "Folder" } else { "File" }, .Url(f.path.clone()), 60)
+    h.more = [more(smooth.shell.g.FOLDER, "Show in folder", .Reveal(f.path.clone())), more(smooth.shell.g.COPY, "Copy the path", .Copy(f.path.clone()))]
+    h
+}
+
+/// By its name in either language.
+priv fn named(q: str, name: str) -> Option<i64> needs { smooth.core.i18n.Lang } {
+    let own = smooth.core.search.score(q, smooth.core.i18n.tr(name))
+    let english = smooth.core.search.score(q, name)
+    match (own, english) {
+        (.Some(a), .Some(b)) => .Some(std.num.max(a, b))
+        (.Some(a), .None) => .Some(a)
+        (.None, b) => b
+    }
+}
+priv struct Command {
+    name: str
+    glyph: u16
+    act: smooth.shell.state.Act
+}
+priv fn command(name: str, glyph: u16, move act: smooth.shell.state.Act) -> Command { Command { name: name.clone(), glyph, act } }
+priv fn commands(st: smooth.shell.state.State) -> Vec<Command> {
+    let v: Vec<Command> = [
+        command("Settings", smooth.shell.g.SETTINGS, .Open(.Settings(.General))),
+        command("Lock", smooth.shell.g.LOCK, .Session(.Lock)),
+        command("Sleep", smooth.shell.g.MOON, .Session(.Sleep)),
+        command("Restart", smooth.shell.g.RESTART, .Session(.Restart)),
+        command("Shut down", smooth.shell.g.POWER, .Session(.ShutDown)),
+        command("Sign out", smooth.shell.g.SIGN_OUT, .Session(.SignOut)),
+        command("Focus", smooth.shell.g.FOCUS, .Focus),
+        command("Quick settings", smooth.shell.g.SETTINGS, .Open(.Quick(.Main))),
+        command("Screenshot", smooth.shell.g.PICTURE, .Url("ms-screenclip:")),
+        command("Clipboard", smooth.shell.g.STASH, .Open(.Clips)),
+        command("Colour picker", smooth.shell.g.PICKER, .ColorPicker),
+        command("Task Manager", smooth.shell.g.SPEED, .Url("taskmgr.exe")),
+    ]
+    if st.weather is .Some(_) { v.push(command("Weather", smooth.shell.g.SUN, .Open(.Weather))) }
+    v
+}
+
+/// Everything that can be answered at once. Files arrive later, from `file_hit`.
+pub fn results(st: smooth.shell.state.State, query: str) -> Vec<smooth.shell.state.Hit> needs { smooth.core.i18n.Lang } {
+    let q = query.trim()
+    let v: Vec<smooth.shell.state.Hit> = []
+    if q.is_empty() { return v }
+    if smooth.core.calc.eval(q) is .Some(x) {
+        let s = smooth.core.calc.show(x)
+        v.push(hit(s, q, .Glyph(smooth.shell.g.CALC), "Result", .Copy(s.replace(" ", "")), 1000))
+    }
+    let words = q.split_whitespace()
+    let rest = std.text.join(words.slice(1, words.len()), " ")
+    let first = words[0].lower()
+    if words.len() > 1 && (first == "timer" || first == "minutnik") && smooth.core.quickadd.duration(rest) is .Some(s) {
+        v.push(hit("${smooth.core.i18n.tr("Timer")} ${smooth.core.date.exact(s)}", "", .Glyph(smooth.shell.g.TIMER), "Command", .Timer(s), 990))
+    }
+    if smooth.core.search.shortcut(q) is .Some(s) { v.push(hit("${s.name}: $rest", "", .Glyph(smooth.shell.g.GLOBE), "Web", .Url(s.url.clone()), 950)) }
+    for a in st.apps {
+        if smooth.core.search.score(q, a.name) is .Some(s) {
+            // Something already open or pinned is more likely to be meant.
+            let known = if (st.tasks.any { t => t.id == a.id }) { 25 } else { 0 }
+            v.push(app_hit(st, a.id, s + known))
+        }
+    }
+    for c in commands(st) {
+        if named(q, c.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(c.name), "Smooth", .Glyph(c.glyph), "Command", c.act.clone(), s - 30)) }
+    }
+    for p in PAGES {
+        if named(q, p.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(p.name), smooth.core.i18n.tr("Windows settings"), .Glyph(p.glyph), "Settings", .Url(p.url.clone()), s - 45)) }
+    }
+    if q.char_count() >= 3 {
+        for w in st.wins {
+            if smooth.core.search.score(q, w.title) is .Some(s) && s > 100 {
+                let id = st.owner.lookup(w.hwnd) ?? ""
+                v.push(hit(w.title, st.app_name(id), .App(id), "Open window", .Window(w.hwnd), s - 70))
+            }
+        }
+    }
+    if smooth.core.search.as_url(q) is .Some(u) { v.push(hit(q, smooth.core.i18n.tr("Open in the browser"), .Glyph(smooth.shell.g.GLOBE), "Web", .Url(u), 940)) }
+    let e = st.cfg.search.engine
+    v.push(hit(q, "${smooth.core.i18n.tr("Search with")} ${e.name()}", .Glyph(smooth.shell.g.GLOBE), "Web", .Url(e.url(q)), 40))
+    sort(mut v)
+    v
+}
+/// The best first, and of two equally good ones the shorter.
+pub fn sort(mut v: Vec<smooth.shell.state.Hit>) {
+    v.sort_by { (a: smooth.shell.state.Hit, b: smooth.shell.state.Hit) -> Ordering => if a.score != b.score { b.score.cmp(a.score) } else { a.title.len().cmp(b.title.len()) } }
+}

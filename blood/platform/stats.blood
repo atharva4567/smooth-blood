@@ -1,0 +1,164 @@
+/// Processor, memory, disks, network traffic. Read only while something shows them.
+namespace smooth.platform.stats
+
+@derive(Eq, std.Json)
+pub struct Disk {
+    pub letter: str
+    pub label: str
+    pub free: u64
+    pub total: u64
+}
+@derive(Eq, std.Json)
+pub struct Stats {
+    /// 0–1.
+    pub cpu: f32
+    pub mem_used: u64
+    pub mem_total: u64
+    pub disks: Vec<Disk>
+    /// Bytes per second.
+    pub down: f64
+    pub up: f64
+}
+@derive(Eq, std.Json)
+pub struct Process {
+    pub exe: str
+    pub cpu: f32
+    pub memory: u64
+}
+
+/// Received, sent, and when that was.
+@derive(Copy)
+struct Traffic {
+    down: u64
+    up: u64
+    at: u64
+}
+pub struct Sampler {
+    priv idle: u64
+    priv total: u64
+    priv net: Option<Traffic>
+    priv per_process: Map<u32, u64>
+    priv process_total: u64
+}
+pub fn Sampler.new() -> Sampler { Sampler { idle: 0, total: 0, net: .None, per_process: Map.new(), process_total: 0 } }
+
+/// Idle and all, in units of 100 nanoseconds.
+priv fn cpu_times() -> (u64, u64) needs { smooth.win.Os } {
+    let at = smooth.win.scratch(24)
+    let _ = smooth.win.get_system_times(at, at + 8, at + 16)
+    // Kernel time includes idle time.
+    (smooth.win.word(at, 0), smooth.win.word(at, 1) + smooth.win.word(at, 2))
+}
+
+pub fn Sampler.sample(mut s: Sampler) -> Stats needs { smooth.win.Os } {
+    let (idle, total) = cpu_times()
+    let di = idle.saturating_sub(s.idle)
+    let dt = total.saturating_sub(s.total)
+    let first = s.total == 0
+    s.idle = idle
+    s.total = total
+    let m = smooth.win.MEMORYSTATUSEX { dw_length: smooth.win.SIZEOF_MEMORYSTATUSEX }
+    let _ = smooth.win.global_memory_status_ex(mut m)
+    let (rx, tx) = traffic()
+    let now = smooth.win.now()
+    let (down, up) = (0.0f64, 0.0f64)
+    if s.net is .Some(old) {
+        let t = (now.saturating_sub(old.at).to_f64() / 1e9).max(0.001)
+        down = rx.saturating_sub(old.down).to_f64() / t
+        up = tx.saturating_sub(old.up).to_f64() / t
+    }
+    s.net = .Some(Traffic { down: rx, up: tx, at: now })
+    Stats {
+        cpu: if first || dt == 0 { 0.0 } else { 1.0 - di.to_f32() / dt.to_f32() }
+        mem_used: m.ull_total_phys.saturating_sub(m.ull_avail_phys)
+        mem_total: m.ull_total_phys
+        disks: disks()
+        down
+        up
+    }
+}
+
+/// The hungriest programs, processes of one program added together.
+pub fn Sampler.top(mut s: Sampler, n: u64, by_memory: bool) -> Vec<Process> needs { smooth.win.Os } {
+    let out: Vec<Process> = []
+    let seen: Map<u32, u64> = Map.new()
+    let (_, total) = cpu_times()
+    let dt = std.num.max(total.saturating_sub(s.process_total), 1)
+    let snapshot = smooth.win.create_toolhelp32_snapshot(smooth.win.TH32CS_SNAPPROCESS, 0)
+    if snapshot == std.u64.MAX { return out }
+    let e = smooth.win.PROCESSENTRY32W { dw_size: smooth.win.SIZEOF_PROCESSENTRY32W }
+    let more = smooth.win.process32_first_w(snapshot, mut e)
+    // One piece of memory for all of them: four times, then the counters.
+    let at = smooth.win.scratch(32 + smooth.win.SIZEOF_PROCESS_MEMORY_COUNTERS_EX.to_u64())
+    while more {
+        let pid = e.th32_process_id
+        // The first ones are Windows itself.
+        if pid > 4 {
+            if measure(pid, at) is .Some((exe, used, memory)) {
+                let cpu: f32 = if s.per_process.lookup(pid) is .Some(old) { used.saturating_sub(old).to_f32() / dt.to_f32() } else { 0.0 }
+                seen.insert(pid, used)
+                if !exe.is_empty() {
+                    if out.find_index({ p => p.exe == exe }) is .Some(i) {
+                        out[i].cpu += cpu
+                        out[i].memory += memory
+                    } else {
+                        out.push(Process { exe, cpu, memory })
+                    }
+                }
+            }
+        }
+        more = smooth.win.process32_next_w(snapshot, mut e)
+    }
+    let _ = smooth.win.close_handle(snapshot)
+    s.per_process = move seen
+    s.process_total = total
+    if by_memory {
+        out.sort_by { (a: Process, b: Process) -> Ordering => b.memory.cmp(a.memory) }
+    } else {
+        out.sort_by { (a: Process, b: Process) -> Ordering => if a.cpu > b.cpu { .Less } else if a.cpu < b.cpu { .Greater } else { b.memory.cmp(a.memory) } }
+    }
+    out.truncate(n)
+    out
+}
+/// The program of a process, the time it has used and its memory.
+priv fn measure(pid: u32, at: u64) -> Option<(str, u64, u64)> needs { smooth.win.Os } {
+    let p = smooth.win.open_process(smooth.win.PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    if p == 0 { return .None }
+    let size = smooth.win.SIZEOF_PROCESS_MEMORY_COUNTERS_EX
+    for i in 0..(32 + size.to_u64()) / 8 { smooth.win.set_word(at, i, 0) }
+    let _ = smooth.win.get_process_memory_info_raw(p, at + 32, size)
+    let _ = smooth.win.get_process_times_raw(p, at, at + 8, at + 16, at + 24)
+    let _ = smooth.win.close_handle(p)
+    let c = smooth.win.read<smooth.win.PROCESS_MEMORY_COUNTERS_EX>(at + 32)
+    .Some((smooth.platform.util.process_path(pid) ?? "", smooth.win.word(at, 2) + smooth.win.word(at, 3), c.private_usage))
+}
+
+priv fn traffic() -> (u64, u64) needs { smooth.win.Os } {
+    // Only the interface that leads to the internet; virtual ones would count twice.
+    let i: u32 = 0
+    if smooth.win.get_best_interface(0x01010101, mut i) != 0 { return (0, 0) }
+    let row = smooth.win.MIB_IF_ROW2 { interface_index: i }
+    if smooth.win.get_if_entry2(mut row) != 0 { return (0, 0) }
+    (row.in_octets, row.out_octets)
+}
+
+pub fn disks() -> Vec<Disk> needs { smooth.win.Os } {
+    let mask = smooth.win.get_logical_drives()
+    let out: Vec<Disk> = []
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let at = smooth.win.scratch(16)
+    let name = smooth.win.scratch(128)
+    for i in 0u64..26 {
+        if mask & (1u32 << i.to_u32()) == 0 { continue }
+        let letter = letters[i..i + 1].clone()
+        let root = smooth.win.wide("$letter:\\")
+        // Only the ones that are built in.
+        if smooth.win.get_drive_type_w(.Some(root)) != 3 { continue }
+        if !smooth.win.get_disk_free_space_ex_w(.Some(root), at, at + 8, 0) { continue }
+        let (free, total) = (smooth.win.word(at, 0), smooth.win.word(at, 1))
+        if total == 0 { continue }
+        let label = if smooth.win.get_volume_information_w_raw(smooth.win.wide_at("$letter:\\"), name, 64, 0, 0, 0, 0, 0) != 0 { smooth.win.text_at(name) } else { "" }
+        out.push(Disk { letter, label, free, total })
+    }
+    out
+}

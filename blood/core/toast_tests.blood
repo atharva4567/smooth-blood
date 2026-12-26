@@ -1,0 +1,25 @@
+namespace smooth.core.toast
+
+test "finds who wrote" {
+    let a = face(r#"<toast><image placement="hero" src="C:\a.png"/><image placement="appLogoOverride" hint-crop="circle" src="C:\b &amp; c.png"/></toast>"#)
+    assert a == .Some(Face { path: r"C:\b & c.png", round: true })
+    let b = face("<image src='file:///C%3A%5CTemp%5Cz%C4%85b.png' placement = 'appLogoOverride'/>")
+    assert b == .Some(Face { path: r"C:\Temp\ząb.png", round: false })
+    let c = face(r#"<image id="1" placement="appLogoOverride" src="C:\Temp/x"/>"#)
+    assert c == .Some(Face { path: r"C:\Temp\x", round: false })
+}
+
+test "leaves the rest alone" {
+    let all: Vec<str> = [
+        "",
+        "<image",
+        "<image >",
+        r#"<image src="C:\a.png"/>"#,
+        r#"<image placement="appLogoOverride" src="https://example.com/a.png"/>"#,
+        r#"<image placement="appLogoOverride" src="ms-appx:///a.png"/>"#,
+        r#"<image placement="appLogoOverride" src="\\server\a.png"/>"#,
+        r#"<image placement="appLogoOverride" xsrc="C:\a.png"/>"#,
+        "<image placement=\"appLogoOverride\" src=\"ą",
+    ]
+    for x in all { assert face(x) is .None }
+}

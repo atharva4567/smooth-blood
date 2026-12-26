@@ -1,0 +1,73 @@
+namespace smooth.shell.layout_tests
+
+priv fn state() -> smooth.shell.state.State {
+    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
+    smooth.shell.state.State.new(smooth.core.config.Config.default(), look, 1_790_000_000)
+}
+priv fn screen(w: f32, h: f32) -> smooth.shell.ui.Ctx { smooth.shell.ui.Ctx { w, h } }
+
+test "neighbours make room for an open panel" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(false) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let fonts = smooth.compose.fonts()?
+            let st = state()
+            let sizes: Vec<(f32, f32)> = [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)]
+            let all: Vec<Option<smooth.shell.layout.Grown>> = [.None, .Some(smooth.shell.layout.Grown { island: .Pill, w: 456.0, h: 700.0 }), .Some(smooth.shell.layout.Grown { island: .Status, w: 384.0, h: 500.0 })]
+            for (w, h) in sizes {
+                for grown in all {
+                    let ctx = screen(w, h)
+                    let v = smooth.shell.layout.islands(st, fonts, mut ctx, grown)
+                    assert (v.any { p => p.island == .Pill })
+                    for p in v {
+                        assert p.r.x >= 0.0 && p.r.right() <= w && p.r.y >= 0.0 && p.r.bottom() <= h
+                        assert p.r.w > 20.0
+                        if grown is .Some(g) { if g.island == p.island { assert p.r.w == g.w && p.r.h == g.h } }
+                    }
+                }
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "a full bar gives up widgets before apps" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(true) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let fonts = smooth.compose.fonts()?
+            let st = state()
+            st.cfg.bar.order = [.Memory, .Cpu, .Disk, .Status, .Pill, .Apps, .Network, .Ai, .Github, .ScreenTime, .Wallpaper]
+            let widths: Vec<f32> = [1920.0, 1366.0, 1080.0, 800.0]
+            for w in widths {
+                let ctx = screen(w, 900.0)
+                let v = smooth.shell.layout.islands(st, fonts, mut ctx, .None)
+                let must: Vec<smooth.core.config.Island> = [.Pill, .Status, .Apps]
+                for m in must { assert (v.any { p => p.island == m }) }
+                let (first, last) = (v[0].r, v[v.len() - 1].r)
+                assert first.x >= smooth.shell.layout.MARGIN && (first.x - (w - last.right())).abs() <= 1.0
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "panels and menus stay on the screen" {
+    let (ctx, st) = (screen(1366.0, 768.0), state())
+    let m = smooth.shell.layout.MARGIN
+    let xs: Vec<f32> = [0.0, 700.0, 1366.0]
+    for x in xs {
+        let r = smooth.shell.layout.above(st, ctx, smooth.shapes.rect(x, 720.0, 40.0, 40.0), (400.0, 600.0), 10.0)
+        assert r.x >= m && r.right() <= ctx.w - m && r.y >= m && r.bottom() < 720.0
+        let r = smooth.shell.layout.at(st, ctx, x, 767.0, (200.0, 300.0))
+        assert r.x >= m && r.right() <= ctx.w - m && r.bottom() <= ctx.h
+    }
+}
+test "codes are split in half" {
+    assert smooth.shell.views.bar.spaced("482913") == "482 913"
+    assert smooth.shell.views.bar.spaced("1234") == "1234"
+    assert smooth.shell.views.bar.spaced("AB-12-CD") == "AB-12-CD"
+}
+test "the newest values of a chart" {
+    let v: Vec<f32> = [1.0, 2.0, 3.0]
+    assert smooth.shell.views.bar.last(v, 2) == [2.0, 3.0]
+    assert smooth.shell.views.bar.last(v, 5) == [0.0, 0.0, 1.0, 2.0, 3.0]
+}

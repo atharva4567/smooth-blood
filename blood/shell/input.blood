@@ -1,0 +1,1013 @@
+/// The mouse and the keyboard.
+namespace smooth.shell.app
+
+/// What the held mouse button is doing. Screens are given by their input window.
+pub enum Grab {
+    None
+    /// Pressed on a place; it counts when released on the same one.
+    Press(Pressed)
+    Slide(Sliding)
+    Text(smooth.shell.state.Field, smooth.shell.ui.Slot)
+    /// An app being moved along the bar.
+    App(str, u64)
+    Island(smooth.core.config.Island)
+    /// A window hanging on the pointer by its picture.
+    Window
+}
+pub struct Pressed {
+    win: u64
+    slot: smooth.shell.ui.Slot
+    place: smooth.shell.ui.Place
+    label: str
+    button: smooth.shell.win.Button
+    x: f32
+    y: f32
+    drag: Option<str>
+    take: Option<u64>
+}
+/// The slider and its box, and whether it is one of the thick ones.
+pub struct Sliding {
+    pub what: smooth.shell.state.Slide
+    r: smooth.shapes.Rect
+    thick: bool
+}
+
+/// Pointer travel that turns a click into a drag.
+const APP_DRAG: f32 = 5.0
+const ISLAND_DRAG: f32 = 9.0
+const TAKE_DRAG: f32 = 6.0
+/// A click on a preview may be a hurried one.
+const WINDOW_DRAG: f32 = 14.0
+/// How far one notch of the wheel scrolls.
+const NOTCH: f32 = 92.0
+
+pub fn App.index(a: App, win: u64) -> Option<u64> { a.screens.find_index { s => s.input == win } }
+/// The place something is about, if it is still there.
+pub fn App.spot_at(a: App, h: Spotted) -> Option<smooth.shell.ui.Spot> {
+    let n: u64 = if a.index(h.win) is .Some(n) { n } else { return .None }
+    if h.place is .Some(p) { a.screens[n].spot(h.slot, p) } else { .None }
+}
+
+pub fn App.input(mut a: App, e: smooth.shell.win.Ev) needs { World } {
+    match e {
+        .Move(h, x, y) => a.moved(h, x, y)
+        .Leave(h) => {
+            // Automatic checks only pretend to have a pointer, so Windows says it is not here.
+            if a.grab is .None && !a.run.hands_off && a.index(h) is .Some(n) { a.point(n, .None) }
+        }
+        .Press(h, b, x, y) => a.press(h, b, x, y)
+        .Release(h, b, x, y) => a.release(h, b, x, y)
+        // Letting go ourselves also reports this, perhaps after the next press.
+        .Lost => { if !smooth.shell.win.captured() { a.let_go() } }
+        .Wheel(h, d, x, y) => a.wheel(h, d, x, y)
+        .Key(k) => a.key_down(k)
+        .Char(c) => a.typed(c)
+        _ => ()
+    }
+}
+
+// The mouse.
+
+/// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
+pub fn App.at_the_edge(mut a: App, n: u64) needs { World } {
+    // What is full screen has the edge to itself: a video has buttons there, and in a game the
+    // pointer goes anywhere without being seen.
+    if a.screens[n].side is .Here || a.waiting(.Reveal) || a.covered.contains(a.screens[n].m.id) { return }
+    let x = a.screens[n].point(a.last.0 - a.screens[n].m.x, 0).0
+    a.screens[n].touched(a.st, a.motion, x)
+    a.after(.Reveal, 30)
+}
+pub fn App.moved(mut a: App, h: u64, px: i32, py: i32) needs { World } {
+    let n: u64 = if a.index(h) is .Some(n) { n } else { return }
+    a.last = (a.screens[n].m.x + px, a.screens[n].m.y + py)
+    if a.grab is .Window { return a.haul() }
+    a.at_the_edge(n)
+    let (x, y) = a.screens[n].point(px, py)
+    let grab = a.grab.clone()
+    match grab {
+        .None => {
+            a.point(n, .Some((x, y)))
+            a.point_clip()
+        }
+        .Press(p) => a.pulled(n, p, x, y)
+        .Slide(s) => a.slide(s, x)
+        .Text(f, slot) => a.place_caret(n, slot, f, x, true)
+        .App(id, _) => a.drag_app(n, id, x)
+        .Island(i) => a.drag_island(n, i, x)
+        .Window => ()
+    }
+}
+/// The pointer moves with the button held: far enough, and it is a drag.
+pub fn App.pulled(mut a: App, n: u64, p: Pressed, x: f32, y: f32) needs { World } {
+    if p.button != .Left { return }
+    let far = ((x - p.x) * (x - p.x) + (y - p.y) * (y - p.y)).sqrt()
+    if p.take is .Some(id) {
+        if far > TAKE_DRAG {
+            let scale = a.screens[n].scale
+            a.grab = .None
+            a.squeeze(n, p.slot, false)
+            a.feel(n, p.slot, p.place, .None)
+            a.point(n, .None)
+            a.take_out(id, scale)
+        }
+        return
+    }
+    if p.drag is .Some(key) {
+        if p.slot == .Bar(.Apps) && far > APP_DRAG {
+            a.hide_tip()
+            a.feel(n, p.slot, p.place, .None)
+            a.grab = .App(key.clone(), p.win)
+            a.drag_app(n, key, x)
+        }
+        return
+    }
+    if p.slot is .Bar(i) {
+        if far > ISLAND_DRAG && i != .Pill && a.shown.panel is .None {
+            a.hide_tip()
+            a.squeeze(n, p.slot, false)
+            a.feel(n, p.slot, p.place, .None)
+            a.grab = .Island(i)
+            a.drag_island(n, i, x)
+        }
+        return
+    }
+    let previews = if a.panel() is .Some(w) { w is .Windows(_) } else { false }
+    if !(p.slot is .Pop) || far <= WINDOW_DRAG || !previews { return }
+    let win: u64 = if a.screens[n].spot(.Pop, p.place) is .Some(s) && s.act is .Window(w) { w } else { return }
+    let r: smooth.shapes.Rect = if a.screens[n].place(.Pop, p.place) is .Some(r) { r } else { return }
+    let home = a.screens[n].nest(a.st) ?? smooth.shapes.Rect {}
+    a.feel(n, .Pop, p.place, .None)
+    a.close(false)
+    a.point(n, .None)
+    // An earlier press does not count.
+    let _ = smooth.platform.util.pressed(smooth.win.VK_ESCAPE)
+    a.grab = .Window
+    a.shown.cargo = .Some(smooth.shell.overlay.Cargo { win, at: a.last, grip: (p.x - r.x, p.y - r.y), home, to: .None })
+    a.haul()
+}
+
+/// The window on the pointer follows it, and where it would go is marked.
+pub fn App.haul(mut a: App) needs { World } {
+    let c: smooth.shell.overlay.Cargo = if a.shown.cargo is .Some(c) { c } else { return }
+    // The keyboard belongs to another program, so nobody tells us about its keys.
+    a.later(.Haul, 60)
+    if smooth.platform.util.pressed(smooth.win.VK_ESCAPE) || !smooth.platform.wins.exists(c.win) {
+        smooth.shell.win.capture(.None)
+        return a.let_go()
+    }
+    let (x, y) = a.last
+    let back = c.home.contains(x.to_f32(), y.to_f32())
+    for s in a.screens {
+        let (ux, uy) = s.point(x - s.m.x, y - s.m.y)
+        if s.hit(a.st, ux, uy) is .Some(_) { back = true }
+    }
+    let to: Option<smooth.platform.wins.Landing> = if back { .None } else { smooth.platform.wins.landing(c.win, x, y) }
+    let now = smooth.shell.overlay.Cargo { at: a.last, to, ..c }
+    a.shown.cargo = .Some(now)
+    if a.dirty == 0 {
+        // Nothing else has changed, so there is no need to look at everything.
+        a.aside()
+        let failed = false
+        for s in mut a.screens { s.haul(a.st, a.motion, .Some(now), 0) catch { _ => { failed = true } } }
+        if failed { a.dirty |= smooth.shell.views.VIEW }
+    }
+}
+pub fn App.drop_window(mut a: App) needs { World } {
+    a.dirty |= smooth.shell.views.VIEW
+    let c: smooth.shell.overlay.Cargo = if a.shown.cargo is .Some(c) { c } else { return }
+    a.shown.cargo = .None
+    let to: smooth.platform.wins.Landing = if c.to is .Some(t) { t } else { return }
+    if smooth.platform.wins.move_to(c.win, to) {
+        if !a.run.hands_off { smooth.platform.wins.front(c.win) }
+        a.after(.Windows, 200)
+    } else { a.say(smooth.core.i18n.tr("This window stays where it is"), smooth.core.i18n.tr("It runs as administrator, so Windows does not let others move it.")) }
+}
+
+/// The pointer is at a point of screen `n`, or has left it.
+pub fn App.point(mut a: App, n: u64, at: Option<(f32, f32)>) needs { World } {
+    let win = a.screens[n].input
+    let hit: Option<Spotted> = .None
+    a.pointer = .None
+    if at is .Some((x, y)) {
+        a.pointer = .Some(Pointed { win, x, y })
+        if a.screens[n].hit(a.st, x, y) is .Some(h) { hit = .Some(Spotted { win, slot: h.slot, place: h.place }) }
+    }
+    let over_apps = if hit is .Some(h) { h.slot == .Bar(.Apps) } else { false }
+    if hit == a.hover {
+        if over_apps && at is .Some((x, _)) { a.screens[n].lens_to(x) }
+        return
+    }
+    let was = a.hover
+    a.hover = hit
+    // Is it the same surface as before?
+    let same = if was is .Some(w) && hit is .Some(h) { w.win == h.win && w.slot == h.slot } else { false }
+    // Another one: that one loses its highlight.
+    if !same && was is .Some(w) && a.index(w.win) is .Some(k) {
+        let _ = a.on(k, w.slot, { st, cx, mut s => s.page.point(cx, st, .None) catch { _ => () } })
+        if w.slot is .Bar(i) {
+            a.screens[k].lift(a.st, i, false, a.motion)
+            if i == .Apps { a.screens[k].magnify(.None, a.motion) }
+        }
+    }
+    let spot: Option<smooth.shell.ui.Spot> = .None
+    if hit is .Some(h) {
+        let _ = a.on(n, h.slot, { st, cx, mut s => s.page.point(cx, st, h.place) catch { _ => () } })
+        if !same && h.slot is .Bar(i) {
+            a.screens[n].lift(a.st, i, true, a.motion)
+            if over_apps && at is .Some((x, _)) { a.screens[n].magnify(.Some(x), a.motion) }
+        }
+        spot = a.spot_at(h)
+    }
+    smooth.shell.win.text_cursor(if spot is .Some(s) { s.role is .Field } else { false })
+    // Pointing chooses in the switcher.
+    if a.shows(.Switcher) && spot is .Some(s) && s.act is .Window(w) {
+        if (a.st.switch.find_index { x => x == w }) is .Some(i) && i != a.st.selected {
+            a.st.selected = i
+            a.dirty |= smooth.shell.views.VIEW
+        }
+    }
+    a.previews(hit, spot)
+}
+
+/// Tooltips, and pictures of an app's windows when pointing at it.
+pub fn App.previews(mut a: App, hit: Option<Spotted>, spot: Option<smooth.shell.ui.Spot>) needs { World } {
+    a.hide_tip()
+    // Whoever has just called the bar is still looking for something, not pointing at it.
+    let calling = a.revealed is .Some(_) && (a.screens.any { s => at_edge(a.depth(s)) })
+    let rest: u64 = if calling { 1000 } else { 450 }
+    let on_bar = if hit is .Some(h) { h.slot is .Bar(_) } else { false }
+    let tip = if spot is .Some(s) { s.tip is .Some(_) } else { false }
+    let app = ""
+    if on_bar && spot is .Some(s) && s.act is .App(id) && !a.windows_of(id).is_empty() { app = id.clone() }
+    if a.soft {
+        let over_it = false
+        if hit is .Some(h) {
+            over_it = h.slot is .Pop
+            if h.slot is .Bar(i) && a.shown.panel is .Some(p) && smooth.shell.overlay.grows_from(p.what) == .Some(i) { over_it = true }
+        }
+        let open: Option<str> = if a.panel() is .Some(w) && w is .Windows(id) { .Some(id.clone()) } else { .None }
+        if !app.is_empty() && open is .Some(id) {
+            a.cancel(.Unhover)
+            // From one app to the next without waiting.
+            if id != app { a.after(.Tip, 60) }
+        } else if over_it { a.cancel(.Unhover) } else { a.after(.Unhover, 260) }
+        if app.is_empty() && tip { a.after(.Tip, rest) }
+        return
+    }
+    let free = a.shown.panel is .None
+    let shot = if spot is .Some(s) { s.act is .Open(w) && w is .Shot } else { false }
+    // Long enough for a pointer that only passes by.
+    if free && shot { a.after(.Tip, 140) } else if !app.is_empty() && free || app.is_empty() && tip { a.after(.Tip, rest) }
+}
+pub fn App.hide_tip(mut a: App) {
+    a.cancel(.Tip)
+    if a.shown.tip is .Some(_) {
+        a.shown.tip = .None
+        a.dirty |= smooth.shell.views.VIEW
+    }
+}
+/// The pointer has rested on something long enough.
+pub fn App.show_tip(mut a: App) needs { World } {
+    let h: Spotted = if a.hover is .Some(h) { h } else { return }
+    let place: smooth.shell.ui.Place = if h.place is .Some(p) { p } else { return }
+    let n: u64 = if a.index(h.win) is .Some(n) { n } else { return }
+    if !(a.grab is .None) || a.shown.menu is .Some(_) { return }
+    let .Some(s) = a.screens[n].spot(h.slot, place) else { return }
+    let r: smooth.shapes.Rect = if a.screens[n].place(h.slot, place) is .Some(r) { r } else { return }
+    let mon = a.screens[n].m.id
+    if s.act is .App(id) && h.slot is .Bar(_) && !a.windows_of(id).is_empty() {
+        if a.soft || a.shown.panel is .None { a.open_soft(.Windows(id.clone()), mon, r) }
+        return
+    }
+    if s.act is .Open(w) && w is .Shot && a.shown.panel is .None { return a.open_soft(.Shot, mon, r) }
+    if s.tip is .Some(t) && !t.is_empty() {
+        if a.soft { a.close(false) }
+        a.shown.tip = .Some(smooth.shell.overlay.Panel { what: .Tip(t.clone()), monitor: mon, from: r })
+        a.dirty |= smooth.shell.views.VIEW
+    }
+}
+
+pub fn App.press(mut a: App, h: u64, button: smooth.shell.win.Button, px: i32, py: i32) needs { World } {
+    let n: u64 = if a.index(h) is .Some(n) { n } else { return }
+    if a.grab is .Window {
+        // Any other button means "never mind".
+        smooth.shell.win.capture(.None)
+        return a.let_go()
+    }
+    let (x, y) = a.screens[n].point(px, py)
+    a.point(n, .Some((x, y)))
+    a.hide_tip()
+    a.show_focus(.None)
+    let hit = a.screens[n].hit(a.st, x, y)
+    let in_menu = if hit is .Some(t) { t.slot is .Menu } else { false }
+    if a.shown.menu is .Some(_) && !in_menu {
+        a.close_menu()
+        // The menu was in the way of whatever is under it: this click only closed it.
+        return
+    }
+    let t: smooth.shell.overlay.Hit = if hit is .Some(t) { t } else { return }
+    let slot = t.slot
+    let spot: Option<smooth.shell.ui.Spot> = if t.place is .Some(p) { a.screens[n].spot(slot, p) } else { .None }
+    let r: Option<smooth.shapes.Rect> = if t.place is .Some(p) { a.screens[n].place(slot, p) } else { .None }
+    let (.Some(spot), .Some(r), .Some(place)) = (spot, r, t.place) else {
+        // On an empty part of the bar the right button still means the bar's menu.
+        if a.is_island(n, slot) && button == .Right { a.open_menu(.Bar, a.screens[n].m.id, x, y) } else { a.set_field(a.home_field()) }
+        return
+    }
+    let left = button == .Left
+    // Using a panel that opened by itself makes it stay, and gives it the keyboard.
+    if a.soft && left && spot.act is .Field(_) { a.keep_open(h) }
+    smooth.shell.win.capture(.Some(h))
+    if left && spot.act is .Slide(s) {
+        let grip = Sliding { what: s.clone(), r, thick: spot.r.h > 26.0 }
+        a.grab = .Slide(grip.clone())
+        a.slide(grip, x)
+    } else if left && spot.act is .Field(f) {
+        a.set_field(.Some(f))
+        a.place_caret(n, slot, f, x, smooth.shell.win.held(smooth.win.VK_SHIFT))
+        a.grab = .Text(f, slot)
+    } else {
+        if left && slot is .Bar(_) { a.squeeze(n, slot, true) }
+        a.feel(n, slot, place, .Some((x, y)))
+        a.grab = .Press(Pressed { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take })
+    }
+}
+/// What was pressed gives way and lights up at that point; `None` when it is let go.
+pub fn App.feel(mut a: App, n: u64, slot: smooth.shell.ui.Slot, place: smooth.shell.ui.Place, at: Option<(f32, f32)>) needs { World } {
+    let _ = a.on(n, slot, { st, cx, mut s =>
+        let local: Option<(f32, f32)> = if at is .Some((x, y)) { .Some((x - s.rect.x, y - s.rect.y)) } else { .None }
+        let ok = true
+        s.page.press(cx, st, place, local) catch { _ => { ok = false } }
+        if ok && s.page.spot(place) is .Some(p) && p.pic is .Some(key) { s.page.poke(cx, st, key, if at is .Some(_) { .Down } else { .Up }) catch { _ => () } }
+    })
+}
+/// The island a slot of the bar shows. A panel that has grown out of one takes its place, but is not the bar.
+pub fn App.island_in(a: App, n: u64, slot: smooth.shell.ui.Slot) -> Option<smooth.core.config.Island> {
+    (a.screens[n].look(slot, { s => {
+        let i: Option<smooth.core.config.Island> = if s.what is .Island(i) { .Some(i) } else { .None }
+        i
+    } })) ?? .None
+}
+pub fn App.is_island(a: App, n: u64, slot: smooth.shell.ui.Slot) -> bool { slot is .Bar(_) && a.island_in(n, slot) is .Some(_) }
+/// The glass gives way a little under the finger.
+pub fn App.squeeze(mut a: App, n: u64, slot: smooth.shell.ui.Slot, down: bool) needs { World } {
+    let spring = if down { a.motion.feedback() } else { a.motion.bounce() }
+    let island = if a.island_in(n, slot) is .Some(i) { i != .Apps } else { false }
+    // Letting go always counts, whatever the island has become since.
+    if !down || island && !a.motion.reduced { let _ = a.on(n, slot, { _, _, mut s => s.glass.press(down, spring) catch { _ => () } }) }
+}
+
+pub fn App.release(mut a: App, h: u64, button: smooth.shell.win.Button, px: i32, py: i32) needs { World } {
+    let n: u64 = if a.index(h) is .Some(n) { n } else { return }
+    if a.grab is .Window { a.moved(h, px, py) }
+    let (x, y) = a.screens[n].point(px, py)
+    let grab = std.mem.replace(mut a.grab, .None)
+    smooth.shell.win.capture(.None)
+    match grab {
+        .Press(p) => {
+            // The screens may have been built anew, but a press belongs to one of them.
+            if a.index(p.win) is .Some(k) {
+                a.squeeze(k, p.slot, false)
+                a.feel(k, p.slot, p.place, .None)
+            }
+            if p.win == h && p.button == button && !a.clicked(n, p, x, y) { return }
+        }
+        .Slide(s) => a.slide_end(s.what)
+        .App(_, _) => a.drop_app(n)
+        .Island(_) => a.drop_island()
+        .Window => a.drop_window()
+        _ => ()
+    }
+    // The click may have changed which screens there are.
+    if a.index(h) is .Some(k) { a.point(k, .Some((x, y))) }
+}
+/// Pressed and released: does what the place is for, if it is still the same one.
+pub fn App.clicked(mut a: App, n: u64, p: Pressed, x: f32, y: f32) -> bool needs { World } {
+    let hit = a.screens[n].hit(a.st, x, y)
+    let .Some(spot) = a.screens[n].spot(p.slot, p.place) else { return false }
+    let from: smooth.shapes.Rect = if a.screens[n].place(p.slot, p.place) is .Some(r) { r } else { return false }
+    // The page may have changed in the meantime; then this is a different button.
+    let same = if hit is .Some(t) { t.slot == p.slot && t.place == .Some(p.place) } else { false }
+    if !same || spot.label != p.label { return false }
+    let at = At { monitor: a.screens[n].m.id, slot: p.slot, from, x, y }
+    match p.button {
+        .Left => a.act(spot.act, at)
+        .Right => {
+            // The menu is about this one, so the card next to the results should be too.
+            if spot.act is .Result(i) {
+                a.st.selected = i
+                a.dirty |= smooth.shell.views.SEARCH
+            }
+            if spot.alt is .None && a.is_island(n, p.slot) { a.act(.Open(.Menu(.Bar)), at) } else {
+                let owner: u32 = 0
+                if spot.alt is .TrayMenu(i) && smooth.shell.win.held(smooth.win.VK_SHIFT) && i < a.st.tray.len() { owner = smooth.platform.tray.owner_pid(a.st.tray[i]) }
+                if owner != 0 && !smooth.platform.wins.is_shell(owner) { a.act(.Open(.Menu(.Tray(owner))), at) } else { a.act(spot.alt, at) }
+            }
+        }
+        .Middle => { if spot.act is .App(id) { a.act(.NewWindow(id.clone()), at) } else if spot.act is .Window(w) { a.act(.CloseWindow(w), at) } }
+    }
+    true
+}
+pub fn App.drop_island(mut a: App) {
+    a.shown.held = .None
+    a.dirty |= smooth.shell.views.VIEW
+}
+/// The button was released where we could not see it.
+pub fn App.let_go(mut a: App) needs { World } {
+    let grab = std.mem.replace(mut a.grab, .None)
+    match grab {
+        .None | .Text(_, _) => ()
+        .Press(p) => {
+            if a.index(p.win) is .Some(n) {
+                a.squeeze(n, p.slot, false)
+                a.feel(n, p.slot, p.place, .None)
+            }
+        }
+        .Slide(s) => a.slide_end(s.what)
+        .App(_, win) => { if a.index(win) is .Some(n) { a.drop_app(n) } }
+        .Island(_) => a.drop_island()
+        .Window => {
+            a.shown.cargo = .None
+            a.dirty |= smooth.shell.views.VIEW
+        }
+    }
+}
+
+pub fn App.slide(mut a: App, s: Sliding, x: f32) needs { World } {
+    let r = s.r
+    let v = if s.thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w }
+    a.slide_to(s.what, v.clamp(0.0, 1.0))
+}
+pub fn App.slide_to(mut a: App, s: smooth.shell.state.Slide, v: f32) needs { World } {
+    match s {
+        .Volume => {
+            if a.st.sound.muted && v > 0.0 { a.to.audio.send(.ToggleMute) }
+            a.st.sound.volume = v
+            a.st.sound.muted = false
+            a.to.audio.send(.Volume(v))
+            a.dirty |= smooth.shell.views.SOUND
+        }
+        .App(exe) => {
+            for x in mut a.st.sound.sessions { if x.exe == exe { x.volume = v } }
+            a.to.audio.send(.Session(exe.clone(), v))
+            a.dirty |= smooth.shell.views.SOUND
+        }
+        .Brightness(m) => {
+            for x in mut a.st.screens { if x.monitor == m { x.level = v } }
+            a.to.light.send(.Set(m, v))
+            a.dirty |= smooth.shell.views.SOUND
+        }
+        .Seek => {
+            if a.st.track is .Some(t) {
+                a.st.track = .Some(smooth.platform.media.Track { position: t.duration * v.to_f64(), at: smooth.win.now(), ..t.clone() })
+                a.dirty |= smooth.shell.views.MEDIA
+            }
+        }
+        .Tint => a.set({ mut c => { c.look.tint = 0.3 + 0.65 * v } })
+    }
+}
+pub fn App.slide_end(mut a: App, s: smooth.shell.state.Slide) needs { World } {
+    // A song is moved once, when the finger lifts.
+    if s is .Seek && a.st.track is .Some(t) { a.to.media.send(.Seek(t.position)) }
+}
+
+priv struct Centre { id: str, x: f32 }
+pub fn App.drag_app(mut a: App, n: u64, id: str, x: f32) needs { World } {
+    let scale = a.screens[n].scale
+    let _ = a.on(n, .Bar(.Apps), { _, _, mut s =>
+        s.page.held = .Some(id.clone())
+        s.page.carry(id, x - s.rect.x, scale) catch { _ => () }
+    })
+    // The others make room.
+    let centres: Vec<Centre> = []
+    let _ = a.screens[n].look(.Bar(.Apps), { s => for p in s.page.out.spots { if p.drag is .Some(d) { centres.push(Centre { id: d.clone(), x: p.r.cx() + s.rect.x }) } } })
+    let from: u64 = if (centres.find_index { c => c.id == id }) is .Some(i) { i } else { return }
+    let xs: Vec<f32> = []
+    for c in centres { xs.push(c.x) }
+    let to = smooth.core.layout.drop_index(xs, from, x)
+    if to == from { return }
+    let other = centres[to].id.clone()
+    if (a.st.order.find_index { o => o == id }) is .Some(i) && (a.st.order.find_index { o => o == other }) is .Some(j) {
+        smooth.core.layout.move_item(mut a.st.order, i, j)
+        a.windows()
+    }
+}
+pub fn App.drop_app(mut a: App, n: u64) needs { World } {
+    let _ = a.on(n, .Bar(.Apps), { _, _, mut s => { s.page.held = .None } })
+    a.dirty |= smooth.shell.views.APPS
+    let had = a.st.pins()
+    let pins: Vec<str> = []
+    for o in a.st.order { if had.contains(o) { pins.push(o.clone()) } }
+    if pins != had { a.set({ mut c => { c.bar.pins = .Some(pins.clone()) } }) }
+}
+pub fn App.drag_island(mut a: App, n: u64, i: smooth.core.config.Island, x: f32) needs { World } {
+    a.shown.held = .Some(smooth.shell.overlay.HeldIsland { island: i, x })
+    a.dirty |= smooth.shell.views.VIEW
+    // The first island to the right of the pointer comes after it.
+    let next: Option<smooth.core.config.Island> = .None
+    let best: f32 = 1.0e9
+    for b in a.screens[n].bar {
+        if b.island != i && b.s.rect.cx() > x && b.s.rect.x < best {
+            best = b.s.rect.x
+            next = .Some(b.island)
+        }
+    }
+    let order: Vec<smooth.core.config.Island> = []
+    for o in a.st.cfg.bar.order {
+        if o == i { continue }
+        if next == .Some(o) { order.push(i) }
+        order.push(o)
+    }
+    if !order.contains(i) { order.push(i) }
+    if order != a.st.cfg.bar.order { a.set({ mut c => { c.bar.order = order.clone() } }) }
+}
+
+pub fn App.wheel(mut a: App, h: u64, delta: i32, px: i32, py: i32) needs { World } {
+    let n: u64 = if a.index(h) is .Some(n) { n } else { return }
+    let (x, y) = a.screens[n].point(px, py)
+    let slot: smooth.shell.ui.Slot = if a.screens[n].hit(a.st, x, y) is .Some(t) { t.slot } else { return }
+    if a.island_in(n, slot) is .Some(i) && i is .Pill | .Status {
+        // Fine wheels send many small steps.
+        a.turned += delta
+        let steps = a.turned / 60
+        if steps != 0 {
+            a.turned -= steps * 60
+            a.volume(steps)
+        }
+        return
+    }
+    let by = delta.to_f32() / -120.0 * NOTCH
+    let _ = a.on(n, slot, { st, cx, mut s => { let _ = s.page.scroll(cx, st, s.what.clone(), by) catch { _ => false } } })
+    a.hover = .None
+    a.point(n, .Some((x, y)))
+    a.point_clip()
+}
+/// Louder or quieter, and show how much.
+pub fn App.volume(mut a: App, steps: i32) needs { World } {
+    a.to.audio.send(.Step(steps))
+    a.st.sound.volume = (a.st.sound.volume + steps.to_f32() / 100.0).clamp(0.0, 1.0)
+    if steps > 0 { a.st.sound.muted = false }
+    a.volume_shown()
+}
+pub fn App.volume_shown(mut a: App) needs { World } {
+    a.st.volume_until = .Some(smooth.win.now() + 1500 * MS)
+    a.dirty |= smooth.shell.views.SOUND | smooth.shell.views.PILL
+}
+
+// Text.
+
+/// The field that has the caret when nothing else does.
+pub fn App.home_field(a: App) -> Option<smooth.shell.state.Field> { if a.shows(.Start) { .Some(.Search) } else if a.shows(.Clips) { .Some(.Clips) } else { .None } }
+pub fn App.set_field(mut a: App, f: Option<smooth.shell.state.Field>) needs { World } {
+    if a.st.field == f { return }
+    a.commit_field()
+    a.st.field = f
+    if f is .Some(x) { a.st.set_box(x, a.st.box_of(x)) }
+    a.dirty |= smooth.shell.views.EDIT
+}
+pub fn App.place_caret(mut a: App, n: u64, slot: smooth.shell.ui.Slot, f: smooth.shell.state.Field, x: f32, select: bool) needs { World } {
+    let found: Option<(f32, f32)> = .None
+    let _ = a.screens[n].look(slot, { s => { if s.page.edit(f) is .Some((r, size)) { found = .Some((r.x + s.rect.x, size)) } } })
+    let (left, size): (f32, f32) = if found is .Some(t) { t } else { return }
+    let t = a.st.box_of(f)
+    let shown = if f is .WifiPassword { "•".repeat(t.len()) } else { t.text.clone() }
+    t.place(a.gfx.fonts.char_at(shown, size, 400, x - left), select)
+    a.st.set_box(f, t)
+    a.dirty |= smooth.shell.views.EDIT
+}
+/// Typing into a field; `true` when it changed the text.
+pub fn App.edit_key(mut a: App, f: smooth.shell.state.Field, k: u16, ctrl: bool, shift: bool) -> bool needs { World } {
+    let t = a.st.box_of(f)
+    let before = t.text.clone()
+    if k == smooth.win.VK_LEFT { t.go(if ctrl { .WordLeft } else { .Left }, shift) } else if k == smooth.win.VK_RIGHT { t.go(if ctrl { .WordRight } else { .Right }, shift) } else if k == smooth.win.VK_HOME {
+        t.go(.Start, shift)
+    } else if k == smooth.win.VK_END { t.go(.End, shift) } else if k == smooth.win.VK_BACK { t.delete(if ctrl { .WordLeft } else { .Left }) } else if k == smooth.win.VK_DELETE {
+        t.delete(if ctrl { .WordRight } else { .Right })
+    } else if ctrl && k == smooth.win.VK_A { t.select_all() } else if ctrl && (k == smooth.win.VK_C || k == smooth.win.VK_X || k == smooth.win.VK_INSERT) {
+        let s = t.selected()
+        // A password is never copied out.
+        if !s.is_empty() && f != .WifiPassword {
+            let _ = a.put_text(s)
+            if k == smooth.win.VK_X { t.insert("") }
+        }
+    } else if ctrl && k == smooth.win.VK_V {
+        if smooth.platform.clipboard.read(a.host) is .Some(c) && c is .Text(s) { t.insert(s) }
+    } else { return false }
+    let changed = t.text != before
+    a.st.set_box(f, t)
+    a.dirty |= smooth.shell.views.EDIT
+    changed
+}
+pub fn App.typed(mut a: App, c: u32) needs { World } {
+    if c < 32 || c >= 127 && c < 160 || smooth.shell.win.held(smooth.win.VK_CONTROL) && !smooth.shell.win.held(smooth.win.VK_MENU) { return }
+    if a.shown.menu is .Some(_) { return }
+    if a.st.field is .None { a.set_field(a.home_field()) }
+    let f: smooth.shell.state.Field = if a.st.field is .Some(f) { f } else { return }
+    a.show_focus(.None)
+    let s = ""
+    s.push_scalar(c)
+    let t = a.st.box_of(f)
+    t.insert(s)
+    a.st.set_box(f, t)
+    a.dirty |= smooth.shell.views.EDIT
+    a.edited(f)
+}
+/// The text of a field is different now.
+pub fn App.edited(mut a: App, f: smooth.shell.state.Field) needs { World } {
+    match f {
+        .Search => {
+            a.st.results = smooth.shell.search.results(a.st, a.st.draft(f))
+            a.st.selected = 0
+            a.later(.Files, 120)
+            a.dirty |= smooth.shell.views.SEARCH
+        }
+        .Town => a.later(.Towns, 350)
+        .Filter => a.filter_switcher()
+        .Clips => a.first_clip()
+        _ => ()
+    }
+}
+
+// The keyboard.
+
+pub fn App.key_down(mut a: App, k: u16) needs { World } {
+    let (ctrl, shift) = (smooth.shell.win.held(smooth.win.VK_CONTROL), smooth.shell.win.held(smooth.win.VK_SHIFT))
+    let menu = a.shown.menu is .Some(_)
+    if a.shown.panel is .None && !menu { return }
+    let searching = a.shows(.Start) && !a.st.draft(.Search).trim().is_empty()
+    let (up, down) = (k == smooth.win.VK_UP, k == smooth.win.VK_DOWN)
+    if k == smooth.win.VK_ESCAPE {
+        if menu { return a.close_menu() }
+        if a.st.field is .Some(f) {
+            if f is .Search | .Filter | .Clips && !a.st.draft(f).is_empty() {
+                a.st.set_draft(f, "")
+                a.dirty |= smooth.shell.views.EDIT
+                return a.edited(f)
+            }
+            if f is .WifiPassword {
+                a.set_field(.None)
+                a.forget_password()
+                a.dirty |= smooth.shell.views.VIEW
+                return
+            }
+        }
+        return a.close(true)
+    }
+    if a.clips_key(k, ctrl) { return }
+    if k == smooth.win.VK_TAB { return a.step(shift) }
+    if (up || down) && menu { return a.step(up) }
+    if (up || down) && searching && a.focus is .None {
+        let n = std.num.min(a.st.results.len(), smooth.shell.views.start.ROWS)
+        if n > 0 {
+            a.st.selected = (a.st.selected + (if up { n - 1 } else { 1 })) % n
+            a.dirty |= smooth.shell.views.SEARCH
+        }
+        return
+    }
+    if k == smooth.win.VK_RETURN && a.focus is .None {
+        if searching {
+            if a.st.selected < a.st.results.len() {
+                let h = a.st.results[a.st.selected].clone()
+                let act = h.act
+                if ctrl && (h.more.find { m => m.act is .Admin(_) }) is .Some(m) { act = m.act.clone() }
+                a.act(act, a.keyboard())
+            }
+        } else if a.st.field is .Some(f) { a.submit(f) } else if a.panel() is .Some(w) && w is .Welcome(n) { a.act(if n < 2 { .Open(.Welcome(n + 1)) } else { .Close }, a.keyboard()) }
+        return
+    }
+    if (k == smooth.win.VK_RETURN || k == smooth.win.VK_SPACE) && a.focus is .Some(_) { return a.press_focus() }
+    if a.focus is .None && a.st.field is .Some(f) {
+        if a.edit_key(f, k, ctrl, shift) { a.edited(f) }
+        if !up && !down { return }
+    }
+    if k == smooth.win.VK_LEFT { if !a.nudge(-0.05) { a.go(-1.0, 0.0) } } else if k == smooth.win.VK_RIGHT { if !a.nudge(0.05) { a.go(1.0, 0.0) } } else if up { a.go(0.0, -1.0) } else if down { a.go(0.0, 1.0) }
+}
+/// An action started from the keyboard happens on the open panel.
+pub fn App.keyboard(a: App) -> At {
+    let monitor = if a.shown.panel is .Some(p) { p.monitor } else { a.st.monitor }
+    let r = smooth.shapes.Rect {}
+    if a.screen_of(monitor) is .Some(n) { r = a.screens[n].island(.Pill) ?? r }
+    At { monitor, slot: .Pop, from: r, x: r.cx(), y: r.y }
+}
+/// The surface that has the keyboard.
+pub fn App.front(a: App) -> Option<(u64, smooth.shell.ui.Slot)> {
+    let p: Option<smooth.shell.overlay.Panel> = if a.shown.menu is .Some(_) { a.shown.menu.clone() } else { a.shown.panel.clone() }
+    let .Some(p) = p else { return .None }
+    let n: u64 = if a.screen_of(p.monitor) is .Some(n) { n } else { return .None }
+    let slots: Vec<smooth.shell.ui.Slot> = [.Menu, .Sheet, .Pop]
+    for s in slots { if a.screens[n].look(s, { _ => true }) is .Some(_) { return .Some((n, s)) } }
+    if smooth.shell.overlay.grows_from(p.what) is .Some(i) { .Some((n, .Bar(i))) } else { .None }
+}
+/// Where the focus is, if it is in this slot.
+pub fn App.focus_in(a: App, slot: smooth.shell.ui.Slot) -> Option<smooth.shell.ui.Place> { if a.focus is .Some(f) && f.slot == slot { .Some(f.place) } else { .None } }
+/// Move the focus along the reading order.
+pub fn App.step(mut a: App, back: bool) needs { World } {
+    let (n, slot): (u64, smooth.shell.ui.Slot) = if a.front() is .Some(t) { t } else { return }
+    let all = (a.screens[n].look(slot, { s => s.page.order() })) ?? []
+    let count = all.len()
+    if count == 0 { return }
+    let now: Option<u64> = if a.focus_in(slot) is .Some(p) { all.find_index { x => x == p } } else { .None }
+    let next: u64 = 0
+    if now is .Some(i) { next = (i + (if back { count - 1 } else { 1 })) % count } else if back { next = count - 1 } else if a.st.field is .Some(f) {
+        // From a field to what comes after it.
+        for i in 0..count { if a.screens[n].spot(slot, all[i]) is .Some(s) && s.act is .Field(g) && g == f { next = (i + 1) % count } }
+    }
+    a.focus_on(n, slot, all[next])
+}
+/// Move the focus to the nearest place in a direction.
+pub fn App.go(mut a: App, dx: f32, dy: f32) needs { World } {
+    let (n, slot): (u64, smooth.shell.ui.Slot) = if a.front() is .Some(t) { t } else { return }
+    let from: Option<smooth.shapes.Rect> = .None
+    let best: Option<smooth.shell.ui.Place> = .None
+    let least: f32 = 1.0e9
+    let focus = a.focus_in(slot)
+    let field = a.st.field
+    let _ = a.screens[n].look(slot, { s => {
+        if focus is .Some(p) { from = s.page.place(p) }
+        if from is .None && field is .Some(f) && s.page.edit(f) is .Some((r, _)) { from = .Some(r) }
+        if from is .Some(here) {
+            for p in s.page.order() {
+                if s.page.place(p) is .Some(r) {
+                    let (ox, oy) = (r.cx() - here.cx(), r.cy() - here.cy())
+                    let level = dx != 0.0
+                    let along = if level { ox * dx } else { oy * dy }
+                    let across = (if level { oy.abs() - (r.h + here.h) / 2.0 } else { ox.abs() - (r.w + here.w) / 2.0 }).max(0.0)
+                    let edge = along - (if level { r.w + here.w } else { r.h + here.h }) / 2.0
+                    let far = edge.max(0.0) + across * 3.0 + (if level { oy.abs() } else { ox.abs() }) * 0.2
+                    if edge > -4.0 && along > 1.0 && far < least {
+                        least = far
+                        best = .Some(p)
+                    }
+                }
+            }
+        }
+    } })
+    if from is .None { return a.step(false) }
+    if best is .Some(p) { a.focus_on(n, slot, p) }
+}
+pub fn App.focus_on(mut a: App, n: u64, slot: smooth.shell.ui.Slot, p: smooth.shell.ui.Place) needs { World } {
+    if a.screens[n].spot(slot, p) is .Some(s) && s.act is .Field(f) {
+        // A field shows its own caret.
+        a.show_focus(.None)
+        return a.set_field(.Some(f))
+    }
+    if a.st.field is .Some(_) && a.st.field != a.home_field() { a.set_field(.None) }
+    a.show_focus(.Some(Focused { win: a.screens[n].input, slot, place: p }))
+}
+pub fn App.show_focus(mut a: App, f: Option<Focused>) needs { World } {
+    let was = a.focus
+    if f is .None && was is .None { return }
+    let same = if was is .Some(o) && f is .Some(x) { o.win == x.win && o.slot == x.slot } else { false }
+    if !same && was is .Some(o) && a.index(o.win) is .Some(n) { let _ = a.on(n, o.slot, { st, cx, mut s => s.page.focus_on(cx, st, s.what.clone(), .None) catch { _ => () } }) }
+    a.focus = f
+    if f is .Some(x) && a.index(x.win) is .Some(n) {
+        let _ = a.on(n, x.slot, { st, cx, mut s => s.page.focus_on(cx, st, s.what.clone(), .Some(x.place)) catch { _ => () } })
+        // Whoever listens is told once the new copy is out; see `publish`.
+        if was != f { a.told = false }
+    }
+}
+pub fn App.press_focus(mut a: App) needs { World } {
+    let f: Focused = if a.focus is .Some(f) { f } else { return }
+    let n: u64 = if a.index(f.win) is .Some(n) { n } else { return }
+    a.act_on(n, f.slot, f.place)
+}
+/// Do what a place is for, as if it had been clicked.
+pub fn App.act_on(mut a: App, n: u64, slot: smooth.shell.ui.Slot, p: smooth.shell.ui.Place) needs { World } {
+    let .Some(s) = a.screens[n].spot(slot, p) else { return }
+    let r: smooth.shapes.Rect = if a.screens[n].place(slot, p) is .Some(r) { r } else { return }
+    a.act(s.act, At { monitor: a.screens[n].m.id, slot, from: r, x: r.x, y: r.bottom() })
+}
+/// Arrow keys on a slider change it.
+pub fn App.nudge(mut a: App, by: f32) -> bool needs { World } {
+    let f: Focused = if a.focus is .Some(f) { f } else { return false }
+    let .Some(s) = a.spot_at(Spotted { win: f.win, slot: f.slot, place: .Some(f.place) }) else { return false }
+    if s.act is .Slide(x) {
+        a.slide_to(x, (s.value + by).clamp(0.0, 1.0))
+        a.slide_end(x)
+        return true
+    }
+    false
+}
+/// After repainting: places have new numbers or are gone, and pages may be new.
+pub fn App.check_focus(mut a: App) needs { World } {
+    if a.focus is .Some(f) {
+        let there = a.spot_at(Spotted { win: f.win, slot: f.slot, place: .Some(f.place) }) is .Some(_)
+        a.show_focus(if there { .Some(f) } else { .None })
+    }
+    if a.grab is .None && a.pointer is .Some(p) && a.index(p.win) is .Some(n) {
+        let hit: Option<Spotted> = if a.screens[n].hit(a.st, p.x, p.y) is .Some(h) { .Some(Spotted { win: p.win, slot: h.slot, place: h.place }) } else { .None }
+        if hit != a.hover { a.point(n, .Some((p.x, p.y))) } else if hit is .Some(h) {
+            let _ = a.on(n, h.slot, { st, cx, mut s => s.page.point(cx, st, h.place) catch { _ => () } })
+        }
+    }
+    if a.st.field is .Some(_) && a.front() is .Some((n, slot)) {
+        let at: Option<smooth.shapes.Rect> = .None
+        let _ = a.screens[n].look(slot, { s => { if s.page.caret_at() is .Some(r) { at = .Some(r.offset(s.rect.x, s.rect.y)) } } })
+        if at is .Some(r) {
+            let c = smooth.shell.surface.px(r, a.screens[n].scale)
+            smooth.shell.win.caret(a.screens[n].input, c.x.to_i32(), c.y.to_i32(), c.h.to_i32())
+        }
+    }
+}
+
+// Keys pressed anywhere, from the hook.
+
+pub fn App.toggle(mut a: App, w: smooth.shell.state.What) needs { World } { if a.shows(w) && !a.soft { a.close(true) } else { a.open(w, .Some(a.here()), .None) } }
+pub fn App.key(mut a: App, k: smooth.platform.keys.Key) needs { World } {
+    match k {
+        .Win => { if a.shown.panel is .Some(_) && !a.soft && !a.shows(.Start) { a.close(true) } else { a.toggle(.Start) } }
+        .Search => a.toggle(.Start)
+        .Clips => a.toggle(.Clips)
+        .Quick | .Tray => a.toggle(.Quick(.Main))
+        .App(n, new) => {
+            if n < a.st.tasks.len() {
+                let id = a.st.tasks[n].id.clone()
+                a.act(if new { .NewWindow(id) } else { .App(id) }, a.keyboard())
+            }
+        }
+        .VolumeUp => a.volume(2)
+        .VolumeDown => a.volume(-2)
+        .Mute => {
+            a.to.audio.send(.ToggleMute)
+            a.st.sound.muted = !a.st.sound.muted
+            a.volume_shown()
+        }
+        .Switch(back) => {
+            if a.st.switch.is_empty() {
+                a.windows()
+                a.switch_all.clear()
+                for w in a.st.wins { a.switch_all.push(w.hwnd) }
+                a.st.switch = a.switch_all.clone()
+                a.st.selected = 0
+                a.st.no_draft(.Filter)
+                // A quick press switches at once, without showing anything.
+                a.after(.Switcher, 90)
+            }
+            a.choose(back)
+        }
+        .SwitchKey(v) => a.switch_key(v)
+        .SwitchDone => {
+            let i = a.st.selected
+            let to: u64 = if i < a.st.switch.len() { a.st.switch[i] } else { 0 }
+            a.end_switch()
+            if to != 0 { smooth.platform.wins.activate(to) }
+        }
+    }
+}
+pub fn App.choose(mut a: App, back: bool) {
+    let n = a.st.switch.len()
+    if n > 0 {
+        a.st.selected = (a.st.selected + (if back { n - 1 } else { 1 })) % n
+        a.dirty |= smooth.shell.views.VIEW
+    }
+}
+pub fn App.open_switcher(mut a: App) needs { World } {
+    if smooth.platform.keys.is_on(smooth.platform.keys.SWITCHING) && !a.switch_all.is_empty() { a.open(.Switcher, .Some(a.here()), .None) }
+}
+pub fn App.end_switch(mut a: App) needs { World } {
+    a.cancel(.Switcher)
+    smooth.platform.keys.set(smooth.platform.keys.SWITCHING, false)
+    a.st.switch.clear()
+    a.switch_all.clear()
+    if a.shows(.Switcher) { a.close(false) }
+}
+pub fn App.switch_key(mut a: App, k: u16) needs { World } {
+    if k == smooth.win.VK_ESCAPE { return a.end_switch() }
+    if k == smooth.win.VK_LEFT { return a.choose(true) }
+    if k == smooth.win.VK_RIGHT { return a.choose(false) }
+    if k == smooth.win.VK_UP { return a.go_switcher(-1.0) }
+    if k == smooth.win.VK_DOWN { return a.go_switcher(1.0) }
+    if k == smooth.win.VK_RETURN { return a.key(.SwitchDone) }
+    if k == smooth.win.VK_DELETE {
+        if a.st.selected < a.st.switch.len() {
+            let h = a.st.switch[a.st.selected]
+            smooth.platform.wins.close(h)
+            a.st.switch.retain { x => x != h }
+            a.switch_all.retain { x => x != h }
+            a.st.selected = std.num.min(a.st.selected, a.st.switch.len().saturating_sub(1))
+            a.dirty |= smooth.shell.views.VIEW
+        }
+        return
+    }
+    let t = a.st.box_of(.Filter)
+    if k >= 0x31 && k <= 0x39 && t.is_empty() {
+        let i = (k - 0x31).to_u64()
+        if i < a.st.switch.len() {
+            a.st.selected = i
+            a.key(.SwitchDone)
+        }
+        return
+    }
+    if k == smooth.win.VK_BACK { t.delete(.Left) } else {
+        let c = smooth.win.map_virtual_key_w(k.to_u32(), smooth.win.MAPVK_VK_TO_CHAR) & 0xffff
+        let s = ""
+        if c != 0 { s.push_scalar(c) }
+        let counts = s == " "
+        for x in s.chars() { if std.text.is_alphanumeric(x) { counts = true } }
+        if !counts { return }
+        t.insert(s.lower())
+    }
+    a.st.set_box(.Filter, t)
+    a.filter_switcher()
+}
+/// One row up or down.
+pub fn App.go_switcher(mut a: App, dy: f32) needs { World } {
+    let (n, slot): (u64, smooth.shell.ui.Slot) = if a.front() is .Some(t) { t } else { return }
+    let at = a.st.selected
+    let best: Option<u64> = .None
+    let least: f32 = 1.0e9
+    let _ = a.screens[n].look(slot, { s => {
+        let spots = s.page.out.spots
+        if at < spots.len() {
+            let here = spots[at].r
+            for i in 0..spots.len() {
+                let r = spots[i].r
+                let far = (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs()
+                if (r.y - here.y) * dy > 1.0 && far < least {
+                    least = far
+                    best = .Some(i)
+                }
+            }
+        }
+    } })
+    if best is .Some(i) {
+        a.st.selected = i
+        a.dirty |= smooth.shell.views.VIEW
+    }
+}
+pub fn App.filter_switcher(mut a: App) needs { World } {
+    let q = a.st.draft(.Filter).trim()
+    let v: Vec<u64> = []
+    for h in a.switch_all {
+        if a.st.win(h) is .Some(w) {
+            let app = if a.st.owner.lookup(h) is .Some(o) { a.st.app_name(o) } else { "" }
+            if q.is_empty() || smooth.core.search.score(q, app) is .Some(_) || smooth.core.search.score(q, w.title) is .Some(_) { v.push(h) }
+        }
+    }
+    a.st.switch = v
+    a.st.selected = 0
+    a.dirty |= smooth.shell.views.VIEW | smooth.shell.views.EDIT
+    if a.waiting(.Switcher) { a.later(.Switcher, 0) }
+}
+
+/// Put a panel that opened by itself under the user's control.
+pub fn App.keep_open(mut a: App, h: u64) needs { World } {
+    a.soft = false
+    a.cancel(.Unhover)
+    if !a.run.hands_off { smooth.shell.win.focus(h) }
+}
+
+// Dragging from other programs.
+
+pub fn App.dragged(mut a: App, h: u64, at: Option<(i32, i32)>) needs { World } {
+    let n: u64 = if a.index(h) is .Some(n) { n } else { return }
+    if at is .Some((px, py)) {
+        a.at_the_edge(n)
+        let (x, y) = a.screens[n].point(px, py)
+        let on_pill = if a.screens[n].hit(a.st, x, y) is .Some(t) { t.slot == .Bar(.Pill) } else { false }
+        if on_pill && a.shown.panel is .None && a.st.cfg.home.stash {
+            a.st.tab = .Stash
+            a.st.day = a.st.today()
+            if a.screens[n].island(.Pill) is .Some(r) { a.open_soft(.Home, a.screens[n].m.id, r) }
+        }
+        a.cancel(.Unhover)
+    } else { a.after(.Unhover, 350) }
+}
+/// Files come one in each line.
+pub fn App.dropped(mut a: App, files: bool, text: str) needs { World } {
+    if files {
+        let v: Vec<str> = []
+        for p in text.split("\n") { if !p.is_empty() { v.push(p.clone()) } }
+        if !v.is_empty() { a.keep(.Files(v)) }
+    } else if !text.trim().is_empty() { a.keep(.Text(text.clone())) }
+    a.after(.Unhover, 1200)
+}
+/// Asked for by a screen reader.
+pub fn App.asked(mut a: App, h: u64, id: u64, what: u32, value: f32, text: str) needs { World } {
+    let (slot, place): (smooth.shell.ui.Slot, smooth.shell.ui.Place) = if smooth.shell.uia.decode(id) is .Some(t) { t } else { return }
+    let n: u64 = if a.index(h) is .Some(n) { n } else { return }
+    let .Some(s) = a.screens[n].spot(slot, place) else { return }
+    if what == smooth.shell.uia.FOCUS { return a.focus_on(n, slot, place) }
+    if what == smooth.shell.uia.VALUE && s.act is .Slide(x) {
+        a.slide_to(x, value)
+        return a.slide_end(x)
+    }
+    if what == smooth.shell.uia.TEXT && s.act is .Field(f) {
+        a.set_field(.Some(f))
+        a.st.set_draft(f, text)
+        a.dirty |= smooth.shell.views.EDIT
+        return a.edited(f)
+    }
+    a.act_on(n, slot, place)
+}
+
+/// Beside the pointer, far enough for its shadow not to change the colour being picked.
+pub fn App.cursor_tip(mut a: App, text: str) needs { World } {
+    let (x, y) = smooth.platform.util.cursor()
+    let id = smooth.platform.util.monitor_at(x, y)
+    let n: u64 = if a.screen_of(id) is .Some(n) { n } else { return }
+    let (ux, uy) = a.screens[n].point(x - a.screens[n].m.x, y - a.screens[n].m.y)
+    let side: f32 = if ux + 180.0 > a.screens[n].ctx.w { -90.0 } else { 90.0 }
+    a.shown.tip = .Some(smooth.shell.overlay.Panel { what: .Tip(text.clone()), monitor: id, from: smooth.shapes.rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) })
+    a.dirty |= smooth.shell.views.VIEW
+}

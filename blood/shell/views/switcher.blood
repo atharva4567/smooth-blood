@@ -1,0 +1,76 @@
+/// Alt+Tab: live pictures of every window, numbered, filtered by typing.
+namespace smooth.shell.views.switcher
+
+priv const PAD: f32 = 16.0
+priv const HEAD: f32 = 32.0
+
+@derive(Copy)
+priv struct Grid { cols: u64, w: f32, h: f32 }
+/// Rows for `n` tiles, `cols` of them in each.
+priv fn rows(n: u64, cols: u64) -> u64 { (n + cols - 1) / cols }
+/// How wide a tile can be with so many columns.
+priv fn tile(n: u64, ctx: smooth.shell.ui.Ctx, cols: u64) -> f32 {
+    let (w, h) = (ctx.w * 0.86 - 2.0 * PAD, ctx.h * 0.74 - 2.0 * PAD)
+    (w / cols.to_f32()).min(330.0).min((h / rows(n, cols).to_f32() - HEAD) * 1.6)
+}
+/// Columns and tile size for `n` windows on this screen.
+priv fn grid(windows: u64, ctx: smooth.shell.ui.Ctx) -> Grid {
+    let n = std.num.max(windows, 1)
+    let widest = std.num.min(n, 9)
+    let most: f32 = 0.0
+    for cols in 1..=widest { most = most.max(tile(n, ctx, cols)) }
+    // As big as possible while everything fits. Several ways to do that: rather wide than tall, and full rows.
+    let best: Option<(u64, f32)> = .None
+    for cols in 1..=widest {
+        if tile(n, ctx, cols) <= most - 0.5 { continue }
+        let r = rows(n, cols)
+        let wide = cols.to_f32() * most / (r.to_f32() * (most / 1.6 + HEAD))
+        let shape = (wide / 2.2).ln().abs() + 0.3 * (cols * r - n).to_f32()
+        if best is .Some(b) && b.1 <= shape { continue }
+        best = .Some((cols, shape))
+    }
+    Grid { cols: if best is .Some(b) { b.0 } else { 1 }, w: most, h: most / 1.6 + HEAD }
+}
+
+pub fn size(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx) -> (f32, f32) {
+    let n = st.switch.len()
+    let filter = if st.draft(.Filter).is_empty() { 0.0 } else { 40.0 }
+    if n == 0 { return (380.0, 130.0 + filter) }
+    let g = grid(n, ctx)
+    ((g.cols.to_f32() * g.w + 2.0 * PAD).max(260.0), rows(n, g.cols).to_f32() * g.h + 2.0 * PAD + filter)
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = ui.p.area().inset(PAD, PAD)
+    let filtered = !st.draft(.Filter).is_empty()
+    if filtered {
+        let f = a.cut_top(34.0)
+        let _ = a.cut_top(6.0)
+        ui.p.icon(smooth.shell.g.SEARCH, f.cut_left(28.0), 14.0, c.dim)
+        ui.edit(st, f, .Filter, "", 14.0)
+    }
+    if st.switch.is_empty() { return ui.empty(a, smooth.shell.g.WINDOW, smooth.core.i18n.tr("No windows"), if filtered { smooth.core.i18n.tr("Nothing matches") } else { "" }) }
+    let g = grid(st.switch.len(), ui.ctx)
+    let left = a.cx() - g.cols.to_f32() * g.w / 2.0
+    for i in 0..st.switch.len() {
+        let .Some(win) = st.win(st.switch[i]) else { continue }
+        let r = smooth.shapes.rect(left + (i % g.cols).to_f32() * g.w, a.y + (i / g.cols).to_f32() * g.h, g.w, g.h).inset(4.0, 4.0)
+        window(mut ui, st, win, i, r)
+    }
+}
+priv fn window(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, win: smooth.platform.wins.Win, i: u64, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let id = st.owner.lookup(win.hwnd) ?? ""
+    let on = i == st.selected
+    if on { ui.out.ring = .Some(smooth.shell.ui.Ring { r, radius: 16.0 }) }
+    ui.out.spots.push(smooth.shell.ui.Spot { r, act: .Window(win.hwnd), label: win.title.clone(), role: .Radio(on) })
+    let t = smooth.shapes.rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0)
+    ui.picture(st, .App(id.clone()), t.cut_left(18.0).center(17.0, 17.0))
+    let _ = t.cut_left(7.0)
+    if i < 9 { ui.center("${i + 1}", t.cut_right(18.0), 11.0, 600, c.faint) }
+    ui.text(win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim })
+    let shot = smooth.shapes.rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0)
+    ui.p.fill(shot, 11.0, c.card)
+    if win.minimized { ui.picture(st, .App(id), shot.center(48.0, 48.0)) } else { ui.out.thumbs.push(smooth.shell.ui.Thumb { window: win.hwnd, r: shot }) }
+}

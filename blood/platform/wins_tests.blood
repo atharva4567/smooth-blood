@@ -1,0 +1,107 @@
+/// Nothing here touches a window: it looks at those that are open, and calls the functions Windows
+/// would call. Titles stay out of the checks, because a failed one is printed.
+namespace smooth.platform.wins_tests
+
+test "a dropped window keeps its size and its edges" {
+    let work = smooth.shapes.rect(0.0, 0.0, 1920.0, 1040.0)
+    // Seven pixels to grab at the sides and below, none above.
+    let place = smooth.shapes.rect(100.0, 100.0, 814.0, 607.0)
+    let seen = smooth.shapes.rect(107.0, 100.0, 800.0, 600.0)
+    let (s, p) = smooth.platform.wins.drop_at(place, seen, 1.0, (960.0, 520.0), work)
+    assert s == smooth.shapes.rect(560.0, 220.0, 800.0, 600.0)
+    assert p == smooth.shapes.rect(553.0, 220.0, 814.0, 607.0)
+    // Onto a screen with twice the scale: everything doubles, and it stays on the screen.
+    let big = smooth.shapes.rect(1920.0, 0.0, 3840.0, 2080.0)
+    let (s, p) = smooth.platform.wins.drop_at(place, seen, 2.0, (1921.0, 5.0), big)
+    assert s == smooth.shapes.rect(1920.0, 0.0, 1600.0, 1200.0)
+    assert p == smooth.shapes.rect(1906.0, 0.0, 1628.0, 1214.0)
+    // A frame that reports more than the window has no edges.
+    let (s, p) = smooth.platform.wins.drop_at(seen, place, 1.0, (960.0, 520.0), work)
+    assert s == p && s.w == 800.0
+}
+
+test "the windows that are open" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.platform.util.Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let me = smooth.win.get_current_process_id()
+            let l = smooth.platform.wins.Lister.new()
+            let known: u64 = 0
+            let whole = true
+            for w in l.list() {
+                // One may close while we look.
+                if !smooth.platform.wins.exists(w.hwnd) { continue }
+                known += 1
+                whole = whole && !w.title.is_empty() && w.pid != 0 && w.monitor != 0
+                if !w.minimized && smooth.platform.wins.fullscreen(w.hwnd) is .Some(m) { whole = whole && m != 0 }
+                let _ = smooth.platform.wins.hung(w.hwnd)
+                whole = whole && smooth.platform.wins.root_owner(w.hwnd) != 0
+                // Only asks where it would go.
+                if smooth.platform.wins.landing(w.hwnd, 10, 10) is .Some(to) { whole = whole && to.monitor != 0 && to.seen.w > 0.0 }
+                let _ = smooth.platform.wins.reaches(w.hwnd, w.monitor, (0, 0, 10, 10))
+            }
+            assert whole
+            // What is remembered gives the same owners.
+            let again = l.list()
+            let fresh = smooth.platform.wins.Lister.new()
+            for w in fresh.list() {
+                for o in again { if o.hwnd == w.hwnd { whole = whole && o.pid == w.pid && o.aumid == w.aumid && o.exe == w.exe } }
+            }
+            assert whole
+            assert smooth.platform.wins.landing(1, 0, 0) is .None && smooth.platform.wins.fullscreen(0) is .None
+            assert !smooth.platform.wins.exists(1) && smooth.platform.wins.pid(1) == 0
+            assert smooth.platform.wins.is_shell(0) && !smooth.platform.wins.is_shell(me)
+            // The desktop is never ended.
+            assert !smooth.platform.wins.end_task(0)
+            assert smooth.platform.wins.elevated(0)
+            let _ = smooth.platform.wins.elevated(me)
+            let _ = smooth.platform.wins.game_running()
+            let _ = smooth.platform.wins.foreground()
+            assert smooth.platform.wins.describe(r"C:\Windows\explorer.exe").len() > 0
+            assert smooth.platform.wins.describe(r"C:\Windows\explorer.exe") != "explorer"
+            assert smooth.platform.wins.describe(r"C:\no such\thing.exe") == "thing"
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+
+test "what is told about windows" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            // The desktop itself; it is always there and never moves.
+            let h = smooth.win.get_shell_window()
+            let end = smooth.win.EVENT_SYSTEM_MOVESIZEEND
+            let place = smooth.win.EVENT_OBJECT_LOCATIONCHANGE
+            let show = smooth.win.EVENT_OBJECT_SHOW
+            assert smooth.platform.wins.meaning(smooth.win.EVENT_OBJECT_CLOAKED, h) is .Some(.List)
+            assert smooth.platform.wins.meaning(end, h) is .None
+            smooth.platform.wins.follow(true)
+            assert smooth.platform.wins.meaning(end, h) is .Some(.Moved)
+            assert smooth.platform.wins.meaning(place, h) is .Some(.Moved)
+            // Not again right away.
+            assert smooth.platform.wins.meaning(place, h) is .None
+            smooth.win.Base.pause(70)
+            assert smooth.platform.wins.meaning(place, h) is .Some(.Moved)
+            assert smooth.platform.wins.meaning(show, h) is .None
+            for bar in smooth.platform.taskbar.explorer_bars() { assert smooth.platform.wins.meaning(show, bar) is .Some(.Taskbar) }
+
+            // The way Windows calls it. Changes of a part of a window are nobody's business.
+            smooth.platform.wins.on_event(0, smooth.win.EVENT_OBJECT_CLOAKED, h, 0, 1, 0, 0)
+            smooth.platform.wins.on_event(0, smooth.win.EVENT_OBJECT_CLOAKED, h, -4, 0, 0, 0)
+            smooth.platform.wins.on_event(0, smooth.win.EVENT_OBJECT_CLOAKED, 0, 0, 0, 0, 0)
+            assert smooth.win.main_queue().next() is .None
+            smooth.platform.wins.on_event(0, smooth.win.EVENT_OBJECT_CLOAKED, h, 0, 0, 0, 0)
+            let .Some((kind, text)) = smooth.win.main_queue().next() else { fail smooth.win.Hr { code: -1 } }
+            let c: smooth.platform.wins.Change = std.json.decode(text)?
+            assert kind == smooth.platform.wins.CHANGE && c == .List
+            // Follows the thread of that window, and lets go of it.
+            smooth.platform.wins.on_event(0, smooth.win.EVENT_SYSTEM_FOREGROUND, h, 0, 0, 0, 0)
+            assert smooth.win.shared(41) != 0
+            smooth.platform.wins.follow(false)
+            smooth.platform.wins.on_event(0, smooth.win.EVENT_SYSTEM_FOREGROUND, h, 0, 0, 0, 0)
+            assert smooth.win.shared(41) == 0
+        }
+        smooth.win.pool_free(at)
+    } }
+}

@@ -1,0 +1,283 @@
+/// Small things that move on top of painted content. The compositor runs all of them; once
+/// started they cost the program nothing. Sizes are physical pixels.
+namespace smooth.compose
+
+priv fn v3(x: f32, y: f32) -> smooth.win.Vector3 { smooth.win.Vector3 { x, y } }
+
+/// Move a visual to a place, on a spring or at once.
+pub fn glide(o: u64, x: f32, y: f32, on: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if on is .None { visual(o)?.set_offset(v3(x, y))? }
+    go(o, "Offset.X", .None, x, on, 0)?
+    go(o, "Offset.Y", .None, y, on, 0)?
+}
+
+/// A rounded outline or highlight that glides from place to place.
+pub struct Frame {
+    pub visual: smooth.win.IShapeVisual
+    geo: smooth.win.ICompositionRoundedRectangleGeometry
+    shape: smooth.win.ICompositionSpriteShape
+    line: f32
+    place: Option<smooth.shapes.Rect>
+}
+
+/// `line`: thickness of the outline; 0 for a filled highlight.
+pub fn Frame.new(gfx: Gfx, w: f32, h: f32, line: f32, col: smooth.shapes.Color) -> Frame needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = smooth.win.ICompositor5.of(gfx.compositor.p)?
+    let v = c.create_shape_visual()?
+    let me = visual(v.p)?
+    me.set_size(v2(w, h))?
+    me.set_opacity(0.0)?
+    let geo = c.create_rounded_rectangle_geometry()?
+    let shape = c.create_sprite_shape_with_geometry(geometry(geo.p)?)?
+    if line > 0.0 { shape.set_stroke_thickness(line)? }
+    add_shape(v, shape.p)?
+    let f = Frame { visual: v, geo, shape, line, place: .None }
+    f.color(gfx, col)?
+    let _ = (v.keep(), geo.keep(), shape.keep())
+    f
+}
+pub fn Frame.drop(f: Frame) needs { smooth.win.Os } {
+    take_out(f.visual.p)
+    f.let_go()
+}
+/// Nobody moves it any more, but it stays on the screen.
+pub fn Frame.let_go(f: Frame) needs { smooth.win.Os } {
+    f.visual.drop()
+    f.geo.drop()
+    f.shape.drop()
+}
+priv fn plain(c: smooth.win.ICompositor, col: smooth.shapes.Color) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    brush_of(c.create_color_brush_with_color(ui_color(col))?.p)?
+}
+pub fn Frame.color(f: Frame, gfx: Gfx, col: smooth.shapes.Color) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = plain(gfx.compositor, col)?
+    if f.line > 0.0 { f.shape.set_stroke_brush(b)? } else { f.shape.set_fill_brush(b)? }
+}
+pub fn Frame.at(f: Frame) -> Option<smooth.shapes.Rect> { f.place }
+/// Glides when it is already showing, otherwise appears in place.
+pub fn Frame.go(mut f: Frame, r: smooth.shapes.Rect, radius: f32, on: Option<smooth.motion.Spring>, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let was = f.place
+    if was is .Some(w) && w == r { return }
+    f.place = .Some(r)
+    let i = f.line / 2.0
+    let a = r.inset(i, i)
+    let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0)
+    f.geo.set_corner_radius(v2(q, q))?
+    if was is .Some(_) && on is .Some(_) { f.head_for(a, on)? } else {
+        f.geo.set_offset(v2(a.x, a.y))?
+        f.geo.set_size(v2(a.w, a.h))?
+        f.head_for(a, .None)?
+    }
+    if was is .None { fade(f.visual.p, .None, 1.0, time, 0)? }
+}
+pub fn Frame.head_for(f: Frame, a: smooth.shapes.Rect, on: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    go(f.geo.p, "Offset.X", .None, a.x, on, 0)?
+    go(f.geo.p, "Offset.Y", .None, a.y, on, 0)?
+    go(f.geo.p, "Size.X", .None, a.w, on, 0)?
+    go(f.geo.p, "Size.Y", .None, a.h, on, 0)?
+}
+/// Draw in by `by` under a finger, and out again with 0.
+pub fn Frame.squeeze(f: Frame, by: f32, on: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let i = f.line / 2.0 + by
+    if f.place is .Some(r) && on is .Some(_) { f.head_for(r.inset(i, i), on)? }
+}
+pub fn Frame.hide(mut f: Frame, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if f.place is .Some(_) {
+        f.place = .None
+        fade(f.visual.p, .None, 0.0, time, 0)?
+    }
+}
+
+/// Bars that dance to the music.
+pub struct Wave {
+    pub visual: smooth.win.IShapeVisual
+    props: smooth.win.ICompositionPropertySet
+    shapes: Vec<smooth.win.ICompositionSpriteShape>
+}
+priv fn bars() -> Vec<str> { ["a", "b", "c", "d", "e"] }
+
+pub fn Wave.new(gfx: Gfx, r: smooth.shapes.Rect, col: smooth.shapes.Color) -> Wave needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = gfx.compositor
+    let c5 = smooth.win.ICompositor5.of(c.p)?
+    let v = c5.create_shape_visual()?
+    let me = visual(v.p)?
+    me.set_size(v2(r.w, r.h))?
+    me.set_offset(v3(r.x, r.y))?
+    let props = c.create_property_set()?
+    let step = r.w / 5.0
+    let w = (step * 0.62).round().max(2.0)
+    let shapes: Vec<smooth.win.ICompositionSpriteShape> = []
+    let i: u64 = 0
+    for n in bars() {
+        props.insert_scalar(n, 0.0)?
+        let geo = c5.create_rounded_rectangle_geometry()?
+        geo.set_corner_radius(v2(w / 2.0, w / 2.0))?
+        let x = (i.to_f32() * step + (step - w) / 2.0).round()
+        let tall = "($w + (${r.h} - $w) * p.$n)"
+        animate(geo.p, "Size", formula(c, "Vector2($w, $tall)", "p", props.p)?)?
+        animate(geo.p, "Offset", formula(c, "Vector2($x, (${r.h} - $tall) / 2)", "p", props.p)?)?
+        let s = c5.create_sprite_shape_with_geometry(geometry(geo.p)?)?
+        add_shape(v, s.p)?
+        shapes.push(s)
+        i += 1
+    }
+    let made = Wave { visual: v.keep(), props: props.keep(), shapes: move shapes }
+    for s in made.shapes { let _ = s.keep() }
+    made.color(gfx, col)?
+    made
+}
+pub fn Wave.drop(w: Wave) needs { smooth.win.Os } {
+    take_out(w.visual.p)
+    w.visual.drop()
+    w.props.drop()
+    for s in w.shapes { s.drop() }
+}
+pub fn Wave.color(w: Wave, gfx: Gfx, col: smooth.shapes.Color) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = plain(gfx.compositor, col)?
+    for s in w.shapes { s.set_fill_brush(b)? }
+}
+priv fn linear_ease(c: smooth.win.ICompositor) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { easing(c.create_linear_easing_function()?.p)? }
+/// Loudness of each of the five bars, 0–1; it is reached in `time`.
+pub fn Wave.set(w: Wave, levels: [f32], time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = compositor_of(w.props.p)?
+    let names = bars()
+    for i in 0..std.num.min(names.len(), levels.len) {
+        animate(w.props.p, names[i], keyed(c, [(1.0, levels[i].clamp(0.0, 1.0), linear_ease(c)?)], span(time))?)?
+    }
+}
+
+priv fn forever(a: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IKeyFrameAnimation.of(a)?.set_iteration_behavior(smooth.win.AnimationIterationBehavior_Forever)?
+}
+priv fn masked(c: smooth.win.ICompositor, source: u64, mask: u64) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = smooth.win.ICompositor2.of(c.p)?.create_mask_brush()?
+    b.set_source(brush_of(source)?)?
+    b.set_mask(brush_of(mask)?)?
+    brush_of(b.p)?
+}
+
+/// A line of text too long for its place, passing by with soft edges.
+pub struct Marquee {
+    pub visual: smooth.win.ISpriteVisual
+    text: Layer
+    mask: Layer
+}
+/// The edge on the left lies before the text, so its first letter is whole at rest.
+priv const SOFT: f32 = 8.0
+
+pub fn Marquee.new(gfx: Gfx, place: smooth.shapes.Rect, k: f32, text: str, style: TextStyle) -> Marquee needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = gfx.compositor
+    let r = smooth.shapes.rect(place.x - SOFT * k, place.y, place.w + SOFT * k, place.h)
+    let one = gfx.fonts.measure(text, style.size, style.weight, .None).0.ceil() + 36.0
+    let (w, h) = (r.w / k, r.h / k)
+    let line = gfx.layer()?
+    line.paint(one + w, h, k, { mut p =>
+        p.text(text, smooth.shapes.rect(SOFT, 0.0, one, h), style)
+        p.text(text, smooth.shapes.rect(SOFT + one, 0.0, one, h), style)
+    })?
+    let mask = gfx.layer()?
+    let white = smooth.shapes.WHITE
+    mask.paint(w, h, k, { mut p =>
+        p.fill_gradient(p.area(), 0.0, [(0.0, white.alpha(0.0)), (SOFT / w, white), (0.9, white), (1.0, white.alpha(0.0))], true)
+    })?
+    let v = c.create_sprite_visual()?
+    let me = visual(v.p)?
+    me.set_size(v2(r.w, r.h))?
+    me.set_offset(v3(r.x, r.y))?
+    v.set_brush(masked(c, line.brush().p, mask.brush().p)?)?
+    // Rest, pass by, rest again.
+    let rest: f32 = 3.0
+    let pass = one / 32.0
+    let a = keyed(c, [(0.0, 0.0, 0), (rest / (rest + pass), 0.0, 0), (1.0, -(one * k).round(), linear_ease(c)?)], span(((rest + pass) * 1_000_000_000.0).to_u64()))?
+    forever(a)?
+    animate(line.brush().p, "Offset.X", a)?
+    Marquee { visual: v.keep(), text: line.keep(), mask: mask.keep() }
+}
+pub fn Marquee.drop(m: Marquee) needs { smooth.win.Os } {
+    take_out(m.visual.p)
+    m.visual.drop()
+    m.text.drop()
+    m.mask.drop()
+}
+
+/// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
+/// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
+pub fn soft_edges(gfx: Gfx, strip: Layer, scroller: u64, y: f32, view_h: f32, total: f32, soft: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let c = gfx.compositor
+    let g = smooth.win.ICompositor4.of(c.p)?.create_linear_gradient_brush()?
+    smooth.win.ICompositionGradientBrush2.of(g.p)?.set_mapping_mode(smooth.win.CompositionMappingMode_Absolute)?
+    g.set_start_point(v2(0.0, 0.0))?
+    g.set_end_point(v2(0.0, view_h))?
+    let clear = smooth.shapes.WHITE.alpha(0.0)
+    // Nothing fades at an end that has been reached.
+    let _ = stop(c, g.p, 0.0, clear)?
+    let top = stop(c, g.p, 0.0, smooth.shapes.WHITE)?
+    animate(top, "Offset", formula(c, "Clamp(-s.Offset.Y, 0, $soft) / $view_h", "s", scroller)?)?
+    let bottom = stop(c, g.p, 0.0, smooth.shapes.WHITE)?
+    animate(bottom, "Offset", formula(c, "1 - Clamp($total - $view_h + s.Offset.Y, 0, $soft) / $view_h", "s", scroller)?)?
+    let _ = stop(c, g.p, 1.0, clear)?
+    animate(g.p, "Offset", formula(c, "Vector2(0, -s.Offset.Y - $y)", "s", scroller)?)?
+    strip.visual().set_brush(masked(c, strip.brush().p, g.p)?)?
+}
+
+/// The blinking line in a text field.
+@derive(Copy)
+pub struct Caret { pub visual: smooth.win.ISpriteVisual }
+pub fn Caret.new(gfx: Gfx, col: smooth.shapes.Color) -> Caret needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let v = gfx.compositor.create_sprite_visual()?
+    v.set_brush(plain(gfx.compositor, col)?)?
+    Caret { visual: v.keep() }
+}
+pub fn Caret.drop(c: Caret) needs { smooth.win.Os } {
+    take_out(c.visual.p)
+    c.visual.drop()
+}
+/// Every move starts the blink over, so it is always visible while typing.
+pub fn Caret.place(k: Caret, r: smooth.shapes.Rect) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let me = visual(k.visual.p)?
+    me.set_offset(v3(r.x.round(), r.y.round()))?
+    me.set_size(v2(r.w.max(1.0).round(), r.h.round()))?
+    let c = compositor_of(k.visual.p)?
+    let step = easing(smooth.win.ICompositor2.of(c.p)?.create_step_easing_function_with_step_count(1)?.p)?
+    let a = keyed(c, [(0.0, 1.0, 0), (0.5, 0.0, step), (1.0, 1.0, step)], span(1060 * smooth.motion.MS))?
+    forever(a)?
+    animate(k.visual.p, "Opacity", a)?
+}
+
+/// How far the pointer reaches: icons near it grow. One per bar.
+@derive(Copy)
+pub struct Lens { pub props: smooth.win.ICompositionPropertySet }
+pub fn Lens.new(gfx: Gfx) -> Lens needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let props = gfx.compositor.create_property_set()?
+    props.insert_scalar("x", 0.0)?
+    props.insert_scalar("k", 0.0)?
+    Lens { props: props.keep() }
+}
+pub fn Lens.drop(l: Lens) needs { smooth.win.Os } { l.props.drop() }
+/// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
+pub fn Lens.attach(l: Lens, v: u64, reach: f32, most: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)"
+    let grown = "1 + l.k * m * $near * $near * (3 - 2 * $near)"
+    let e = formula(compositor_of(v)?, "Vector3($grown, $grown, 1)", "l", l.props.p)?
+    let a = smooth.win.ICompositionAnimation.of(e)?
+    a.set_scalar_parameter("r", reach)?
+    a.set_scalar_parameter("m", most - 1.0)?
+    animate(v, "Scale", e)?
+}
+pub fn Lens.follow(l: Lens, x: f32) needs { smooth.win.Os } fails { smooth.win.Hr } { l.props.insert_scalar("x", x)? }
+/// 1 while the pointer is over the bar, 0 otherwise.
+pub fn Lens.strength(l: Lens, k: f32, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    animate(l.props.p, "k", keyed(compositor_of(l.props.p)?, [(1.0, k, 0)], at_least_a_moment(time))?)?
+}
+/// Show something for a moment, such as where the scrolling has got to.
+pub fn flash(v: u64, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    animate(v, "Opacity", keyed(compositor_of(v)?, [(0.1, 1.0, 0), (0.6, 1.0, 0), (1.0, 0.0, 0)], span(time))?)?
+}
+/// Cuts off what sticks out of a visual.
+pub fn crop(v: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    visual(v)?.set_clip(smooth.win.query(compositor_of(v)?.create_inset_clip()?.p, smooth.win.IID_ICompositionClip)?)?
+}
+/// Puts a visual below everything a container already has.
+pub fn add_below(container: u64, v: u64) needs { smooth.win.Os } fails { smooth.win.Hr } { kids(container)?.insert_at_bottom(visual(v)?.p)? }
+/// Puts a visual right above another one of the same container.
+pub fn add_above(container: u64, v: u64, other: u64) needs { smooth.win.Os } fails { smooth.win.Hr } { kids(container)?.insert_above(visual(v)?.p, visual(other)?.p)? }

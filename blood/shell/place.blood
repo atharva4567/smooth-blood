@@ -1,0 +1,21 @@
+/// Where this program keeps its things.
+namespace smooth.shell.place
+
+pub fn file(name: str) -> str needs { smooth.win.Os } { "${smooth.platform.util.data_dir()}/$name" }
+/// What is remembered between two runs about new versions.
+pub fn memory() -> str needs { smooth.win.Os } { file("update.json") }
+/// What Claude Code said last about its limits.
+pub fn claude() -> str needs { smooth.win.Os } { file("claude.json") }
+
+/// What went wrong, for the user to read.
+@derive(Eq, Show)
+pub struct Trouble { pub text: str }
+
+/// What the file system says.
+pub fn io(e: std.sys.IoError) -> str { "$e" }
+/// A number in `digits` small hexadecimal digits, an even number of them.
+pub fn hex(n: u64, digits: u32) -> str {
+    let b: Vec<u8> = []
+    for i in 0..digits / 2 { b.push((n >> ((digits / 2 - 1 - i) * 8)).to_u8()) }
+    std.enc.hex_str(b)
+}

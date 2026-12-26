@@ -1,0 +1,87 @@
+namespace smooth.core.usage
+
+priv fn win(used: f32, resets_at: i64, length: i64) -> Window { Window { used, resets_at, length } }
+priv fn written(s: str) -> Option<i64> { moment(std.json.Value.Str { value: s.clone() }) }
+
+test "reads Claude" {
+    let .Some(p) = claude(r#"{"model":{},"rate_limits":{"five_hour":{"used_percentage":34,"resets_at":1000},"seven_day":{"used_percentage":58.5,"resets_at":2000}}}"#, 5) else { fail NotFound {} }
+    assert p.windows == [win(34.0, 1000, 18000), win(58.5, 2000, 7 * DAY)]
+    assert claude(r#"{"rate_limits":{}}"#, 0) is .None
+    assert claude("nope", 0) is .None
+}
+
+test "reads the last Codex line" {
+    let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits"
+    let .Some(p) = codex(f, 100) else { fail NotFound {} }
+    assert p.windows == [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]
+}
+
+const T3: str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
+        {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
+        {"id":"t","kind":"monthly","label":"Overall","usedPercent":66.6,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":2}}}"#
+
+test "reads T3 Code" {
+    let .Some(p) = t3(T3) else { fail NotFound {} }
+    assert p.id == "cursor_work" && p.name == "Work" && p.maker == "Cursor"
+    assert p.seen == DAY + 10 && p.spare == 2
+    assert p.windows[1] == win(66.6, 2 * DAY + 3600, 44640 * 60)
+    // One model being used up is not the whole plan.
+    let .Some(m) = p.main(.Fullest, 0) else { fail NotFound {} }
+    assert m.used == 66.6f32
+    let .Some(c) = t3(r#"{"driver":"claudeAgent","instanceId":"claudeAgent","usageLimits":{"windows":[{"label":"Weekly","usedPercent":3}]}}"#) else { fail NotFound {} }
+    assert c.id == "claude"
+    for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, T3.replace("true", "false")] { assert t3(bad) is .None }
+}
+
+test "reads what people write" {
+    let p = own(r#"[{"name":"Budget","windows":[{"label":"Tokens","used":5,"of":20,"resets_at":"1970-01-02","minutes":60}]},{"name":"empty","windows":[]},7]"#, "f", 9)
+    assert p.len() == 1
+    assert p[0].id == "f#Budget" && p[0].seen == 9
+    assert p[0].windows[0].used == 25.0f32 && p[0].windows[0].resets_at == DAY
+    assert own(r#"{"accounts":[{"name":"A","windows":[{"used":300}]}]}"#, "f", 0)[0].windows[0].used == 100.0f32
+    assert own(T3, "f", 0)[0].id == "cursor_work"
+    assert own("{", "f", 0).is_empty() && own("{}", "f", 0).is_empty()
+}
+
+test "knows moments" {
+    assert written("1970-01-01T02:00:00+02:00") == .Some(0)
+    assert written("1970-01-01T00:00:05.250Z") == .Some(5)
+    assert moment(std.json.Value.from_i64(1_700_000_000_000)) == .Some(1_700_000_000)
+    for bad in ["soon", "1970-01-01T", "ąęśćżźółnń"] { assert written(bad) is .None }
+}
+
+test "the newest reading counts" {
+    let m = merge([Plan { id: "a", seen: 1 }, Plan { id: "b", seen: 5 }, Plan { id: "a", seen: 3 }, Plan { id: "b", seen: 2 }])
+    assert m == [Plan { id: "a", seen: 3 }, Plan { id: "b", seen: 5 }]
+}
+
+test "one account of each service is on the bar" {
+    let all: Vec<Plan> = [Plan { id: "a", maker: "A" }, Plan { id: "a2", maker: "A" }, Plan { id: "b", maker: "B" }, Plan { id: "c", maker: "C" }, Plan { id: "d", maker: "D" }]
+    let cfg = smooth.core.config.Ai {}
+    assert seats(cfg, all) == [.Bar, .Panel, .Bar, .Bar, .Panel]
+    cfg.accounts.insert("a", .Hidden)
+    cfg.accounts.insert("a2", .Bar)
+    let s = seats(cfg, all)
+    assert s[0] == smooth.core.config.Seat.Hidden && s[1] == smooth.core.config.Seat.Bar
+}
+
+test "predicts" {
+    let w = win(80.0, 18000, 18000)
+    let .Some(s) = w.runs_out(9000) else { fail NotFound {} }
+    assert s > 2247 && s < 2253
+    assert w.current(18000).used == 0.0f32
+    assert win(80.0, 0, 0).current(5).used == 80.0f32
+    assert w.gone(9000) == .Some(0.5)
+    assert w.gone(-1) is .None && w.gone(18000) is .None
+    assert win(30.0, 7 * DAY, 7 * DAY).runs_out(5 * DAY) is .None
+    assert win(9.0, 18000, 18000).runs_out(10) is .None
+    assert win(50.0, 0, 0).runs_out(5) is .None
+}
+
+test "says it once" {
+    assert turn(89.0, 91.0) == .Some(.NearlyOut)
+    assert turn(91.0, 95.0) is .None
+    assert turn(95.0, 89.0) is .None
+    assert turn(95.0, 0.0) == .Some(.Fresh)
+    assert turn(0.0, 10.0) is .None
+}

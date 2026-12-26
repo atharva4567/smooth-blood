@@ -1,0 +1,586 @@
+/// Work done away from the interface: files, network, pictures. Each job tells its result to the main
+/// loop, under one of these numbers.
+namespace smooth.shell.jobs
+
+/// `Loaded`
+pub const ICON: u32 = 410
+/// `Copied`
+pub const COPIED: u32 = 411
+/// `Measured`
+pub const STATS: u32 = 412
+/// `Vec<smooth.platform.apps.App>`
+pub const APPS: u32 = 413
+/// `Vec<str>`
+pub const PINS: u32 = 414
+/// `Named`: a program and what it calls itself
+pub const NAME: u32 = 415
+/// `Vec<smooth.platform.apps.Recent>`
+pub const RECENT: u32 = 416
+/// `Files`
+pub const FILES: u32 = 417
+/// `Option<smooth.core.feeds.Weather>`
+pub const WEATHER: u32 = 418
+/// `Vec<smooth.core.feeds.Town>`
+pub const TOWNS: u32 = 419
+/// `Vec<smooth.core.ics.Event>`
+pub const EVENTS: u32 = 420
+/// `Vec<smooth.core.feeds.Busy>`
+pub const GITHUB: u32 = 421
+/// `Limits`
+pub const LIMITS: u32 = 422
+/// `Option<Vec<smooth.core.agents.Agent>>`: the threads of T3 Code, if they could be read
+pub const AGENTS: u32 = 423
+/// `Wallpaper`
+pub const WALLPAPER: u32 = 424
+/// `Vec<str>`
+pub const WALLPAPERS: u32 = 425
+/// `Named`: an app and the picture chosen for it
+pub const CHOSEN: u32 = 426
+/// `Gone`
+pub const GONE: u32 = 427
+
+/// `at`: the picture, for `Pixels.receive`; 0 when there is none.
+@derive(std.Json)
+pub struct Loaded { pub key: str, pub at: u64 }
+@derive(std.Json)
+pub struct Copied {
+    pub kind: smooth.core.stash.Kind
+    pub picture: Option<smooth.core.stash.Picture>
+    /// A small version of a screenshot, to show at once, for `Pixels.receive`; or 0.
+    pub small: u64
+}
+@derive(std.Json)
+pub struct Measured { pub now: smooth.platform.stats.Stats, pub top: Option<Vec<smooth.platform.stats.Process>> }
+@derive(std.Json)
+pub struct Named { pub id: str, pub name: str }
+@derive(std.Json)
+pub struct Files { pub query: str, pub hits: Vec<smooth.platform.files.Hit> }
+@derive(std.Json)
+pub struct Limits { pub plans: Vec<smooth.core.usage.Plan>, pub found: smooth.shell.state.Found }
+/// An app that is gone, or what went wrong.
+@derive(std.Json)
+pub struct Gone { pub id: str, pub name: str, pub wrong: Option<str> }
+/// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
+@derive(std.Json)
+pub struct Wallpaper { pub small: u64, pub accent: Option<smooth.shapes.Color>, pub blurred: Vec<Blurred> }
+@derive(std.Json)
+pub struct Blurred { pub screen: u64, pub at: u64 }
+/// A screen that needs a blurred picture.
+@derive(std.Json)
+pub struct Screen { pub id: u64, pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+
+pub extern service Calls {
+    @c_symbol("smooth_job") fn job_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_job_loader") fn loader_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_job_clips") fn clips_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_job_stats") fn stats_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_job_limits") fn limits_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+/// What a job may use.
+pub bundle Work = { smooth.win.Os, std.sys.Fs, std.sys.Clock, smooth.core.i18n.Lang }
+
+priv fn com(kind: i32) needs { smooth.win.Os } { let _ = smooth.win.co_initialize_ex_raw(0, kind.to_u32()) }
+
+// What is done once, each on a thread of its own.
+
+@derive(std.Json)
+priv enum Job {
+    Apps,
+    Uninstall(smooth.platform.apps.App),
+    Describe(str),
+    Recent,
+    Wallpapers,
+    Files(str, u64),
+    Weather(str),
+    Towns(str),
+    Calendars(Vec<str>),
+    Github(str),
+    Agents,
+    Wallpaper(i32, i32, Vec<Screen>),
+    ChooseIcon(str, str),
+    Launch(str, bool),
+    Open(str),
+    Reveal(str),
+    Edit(str),
+    Paper(str),
+    Explorer,
+}
+priv fn begin(j: Job) needs { smooth.win.Os, Calls } {
+    let q = smooth.win.Queue.new()
+    q.send(0, std.json.encode(j))
+    smooth.win.spawn(Calls.job_p().raw(), q.p)
+}
+@c_fn("smooth_job")
+pub fn on_job(p: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs, std.sys.Clock.Live } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at), smooth.core.i18n.Chosen(smooth.shell.words.polish()) } {
+            let q = smooth.win.Queue { p }
+            if q.next() is .Some((_, text)) {
+                let j: Option<Job> = decoded(text)
+                if j is .Some(j) {
+                    // A dialog wants an apartment of its own.
+                    com(if j is .ChooseIcon(_, _) | .Launch(_, _) | .Open(_) | .Reveal(_) | .Edit(_) { smooth.win.COINIT_APARTMENTTHREADED } else { smooth.win.COINIT_MULTITHREADED })
+                    work(j)
+                }
+            }
+            q.close()
+            smooth.win.Pool.drain(0)
+            smooth.win.co_uninitialize()
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+priv fn decoded<T: std.Json>(text: str) -> Option<T> {
+    let x: T = std.json.decode(text) catch { _ => return .None }
+    .Some(x)
+}
+priv fn work(j: Job) needs { Work } {
+    match j {
+        .Apps => all_apps()
+        .Uninstall(a) => remove(a)
+        .Describe(exe) => smooth.win.tell(NAME, std.json.encode(Named { id: exe.clone(), name: smooth.platform.wins.describe(exe) }))
+        .Recent => smooth.win.tell(RECENT, std.json.encode(smooth.platform.apps.recent(6)))
+        .Wallpapers => smooth.win.tell(WALLPAPERS, std.json.encode(smooth.platform.wallpaper.choices(60)))
+        .Files(query, turn) => {
+            let hits = smooth.platform.files.search(query, 8) ?? []
+            // Something else was typed in the meantime.
+            if smooth.win.shared(smooth.shell.words.QUERY) == turn { smooth.win.tell(FILES, std.json.encode(Files { query: query.clone(), hits })) }
+        }
+        .Weather(url) => {
+            let w: Option<smooth.core.feeds.Weather> = if page(url) is .Some(t) { smooth.core.feeds.weather(t) } else { .None }
+            smooth.win.tell(WEATHER, std.json.encode(w))
+        }
+        .Towns(url) => {
+            let v: Vec<smooth.core.feeds.Town> = if page(url) is .Some(t) { smooth.core.feeds.towns(t) } else { [] }
+            smooth.win.tell(TOWNS, std.json.encode(v))
+        }
+        .Calendars(urls) => smooth.win.tell(EVENTS, std.json.encode(events(urls)))
+        .Github(url) => if page(url) is .Some(t) { smooth.win.tell(GITHUB, std.json.encode(smooth.core.feeds.contributions(t))) }
+        .Agents => {
+            let all: Option<Vec<smooth.core.agents.Agent>> = .None
+            if smooth.platform.agents.root() is .Some(r) {
+                if smooth.platform.agents.read(r) is .Some(rows) { all = .Some(smooth.core.agents.agents(rows)) }
+            }
+            smooth.win.tell(AGENTS, std.json.encode(all))
+        }
+        .Wallpaper(x, y, screens) => desktop(x, y, screens)
+        .ChooseIcon(id, kinds) => if smooth.shell.pick.file(kinds) is .Some(p) { smooth.win.tell(CHOSEN, std.json.encode(Named { id: id.clone(), name: p })) }
+        .Launch(id, admin) => { let _ = smooth.platform.apps.launch(id, admin) }
+        .Open(url) => {
+            // Our own panel should not be in the picture.
+            if url.starts_with("ms-screenclip:") { smooth.win.Base.pause(350) }
+            let _ = smooth.platform.util.open(url)
+        }
+        .Reveal(path) => smooth.platform.util.reveal(path)
+        .Edit(path) => { let _ = smooth.platform.apps.draw_on(path) }
+        .Paper(path) => { let _ = smooth.platform.wallpaper.set(path) }
+        .Explorer => explorer()
+    }
+}
+priv fn page(url: str) -> Option<str> needs { smooth.win.Os } {
+    let t = smooth.platform.web.get(url) catch { _ => return .None }
+    .Some(t)
+}
+
+pub fn apps() needs { smooth.win.Os, Calls } { begin(.Apps) }
+priv fn all_apps() needs { Work } {
+    smooth.win.tell(PINS, std.json.encode(smooth.platform.apps.taskbar_pins()))
+    let v = smooth.platform.apps.installed()
+    let names: Set<str> = Set.new()
+    for a in v { let _ = names.insert(a.name.clone()) }
+    // Steam puts shortcuts of its own into the Start menu.
+    for g in smooth.platform.apps.steam() { if !names.contains(g.name) { v.push(g.clone()) } }
+    smooth.win.tell(APPS, std.json.encode(by_name(v)))
+}
+/// As in a dictionary, whatever the letters are dressed up with.
+pub fn by_name(v: Vec<smooth.platform.apps.App>) -> Vec<smooth.platform.apps.App> {
+    let keys: Vec<(str, u64)> = []
+    for i in 0..v.len() { keys.push((smooth.core.search.fold_str(v[i].name).lower(), i)) }
+    keys.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let out: Vec<smooth.platform.apps.App> = []
+    for (_, i) in keys { out.push(v[i].clone()) }
+    out
+}
+/// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the
+/// work, so what counts is the list of Windows. After ten minutes nobody waits any more.
+pub fn uninstall(a: smooth.platform.apps.App) needs { smooth.win.Os, Calls } { begin(.Uninstall(a.clone())) }
+priv fn remove(a: smooth.platform.apps.App) needs { Work } {
+    let wrong: Option<str> = .None
+    match smooth.platform.apps.uninstall(a.remove) {
+        .Ok(started) => {
+            if !started { return }
+            let turns = 0i32
+            let mark = smooth.win.Pool.mark()
+            while there(a) {
+                turns += 1
+                if turns > 300 { return }
+                smooth.win.Pool.drain(mark)
+                smooth.win.Base.pause(2000)
+            }
+        }
+        .Err(e) => { wrong = .Some(e.clone()) }
+    }
+    smooth.win.tell(GONE, std.json.encode(Gone { id: a.id.clone(), name: a.name.clone(), wrong }))
+}
+priv fn there(a: smooth.platform.apps.App) -> bool needs { Work } {
+    match a.remove {
+        .Entry(e) => smooth.platform.apps.listed(e)
+        .Steam(_) => (smooth.platform.apps.steam().any { g => g.id == a.id })
+        _ => false
+    }
+}
+
+// Things Windows may take its time for.
+
+pub fn launch(id: str, admin: bool) needs { smooth.win.Os, Calls } { begin(.Launch(id.clone(), admin)) }
+pub fn open(url: str) needs { smooth.win.Os, Calls } { begin(.Open(url.clone())) }
+pub fn reveal(path: str) needs { smooth.win.Os, Calls } { begin(.Reveal(path.clone())) }
+pub fn edit(path: str) needs { smooth.win.Os, Calls } { begin(.Edit(path.clone())) }
+pub fn set_wallpaper(path: str) needs { smooth.win.Os, Calls } { begin(.Paper(path.clone())) }
+pub fn restart_explorer() needs { smooth.win.Os, Calls } { begin(.Explorer) }
+priv fn explorer() needs { Work } {
+    let done: Vec<u32> = []
+    for h in smooth.platform.taskbar.explorer_bars() {
+        let p = smooth.platform.wins.pid(h)
+        if !done.contains(p) {
+            done.push(p)
+            let _ = smooth.platform.wins.end(p)
+        }
+    }
+    // Windows usually starts it again by itself.
+    smooth.win.Base.pause(3000)
+    if smooth.platform.taskbar.explorer_bars().is_empty() { let _ = smooth.platform.util.run("explorer.exe", "", false) }
+}
+
+pub fn describe(exe: str) needs { smooth.win.Os, Calls } { begin(.Describe(exe.clone())) }
+pub fn recent() needs { smooth.win.Os, Calls } { begin(.Recent) }
+pub fn wallpapers() needs { smooth.win.Os, Calls } { begin(.Wallpapers) }
+pub fn agents() needs { smooth.win.Os, Calls } { begin(.Agents) }
+pub fn files(query: str) needs { smooth.win.Os, Calls } {
+    let turn = smooth.win.shared(smooth.shell.words.QUERY) + 1
+    smooth.win.set_shared(smooth.shell.words.QUERY, turn)
+    begin(.Files(query.clone(), turn))
+}
+/// Let the user choose a picture for an app.
+pub fn choose_icon(id: str) needs { smooth.win.Os, smooth.core.i18n.Lang, Calls } { begin(.ChooseIcon(id.clone(), smooth.core.i18n.tr("Pictures"))) }
+
+pub fn weather(t: smooth.core.feeds.Town) needs { smooth.win.Os, Calls } {
+    let (lat, lon) = (std.text.fmt_f64_fixed(t.lat, 3), std.text.fmt_f64_fixed(t.lon, 3))
+    begin(.Weather("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7"))
+}
+pub fn towns(name: str) needs { smooth.win.Os, smooth.core.i18n.Lang, Calls } {
+    let lang = if smooth.core.i18n.Lang.polish() { "pl" } else { "en" }
+    begin(.Towns("https://geocoding-api.open-meteo.com/v1/search?count=6&language=$lang&name=${smooth.core.search.encode(name)}"))
+}
+pub fn github(user: str) needs { smooth.win.Os, Calls } {
+    if is_user(user) { begin(.Github("https://github.com/users/$user/contributions")) }
+}
+/// Nothing else may get into an address.
+pub fn is_user(s: str) -> bool { !s.is_empty() && !(std.bytes.of_str(s).any { b => !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45) }) }
+
+/// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
+pub fn calendars(urls: Vec<str>) needs { smooth.win.Os, Calls } { begin(.Calendars(urls.clone())) }
+priv fn events(urls: Vec<str>) -> Vec<smooth.core.ics.Event> needs { Work } {
+    let today = smooth.core.date.Date.of(smooth.platform.util.local_now())
+    let all: Vec<smooth.core.ics.Event> = []
+    for u in urls {
+        let copy = smooth.shell.place.file("calendars/${smooth.shell.place.hex(hash(u), 16)}.ics")
+        let text = page(u) ?? ""
+        if text.contains("BEGIN:VCALENDAR") { smooth.core.store.write_atomic(copy, text) catch { _ => () } } else { text = smooth.core.store.read(copy) ?? "" }
+        all.append_move(smooth.core.ics.events(text, today.add(-60), today.add(370), { t => smooth.platform.util.to_local(t) }))
+    }
+    all.sort_by { (a: smooth.core.ics.Event, b: smooth.core.ics.Event) -> Ordering => a.start.cmp(b.start) }
+    all
+}
+@overflow(wrap)
+pub fn hash(s: str) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    for b in std.bytes.of_str(s) { h = (h ^ b.to_u64()) * 0x100_0000_01b3 }
+    h
+}
+
+/// `x`, `y`: a point on the main screen.
+pub fn wallpaper(x: i32, y: i32, screens: Vec<Screen>) needs { smooth.win.Os, Calls } { begin(.Wallpaper(x, y, screens.clone())) }
+priv fn desktop(x: i32, y: i32, screens: Vec<Screen>) needs { Work } {
+    let small = smooth.platform.wallpaper.pixels(smooth.platform.wallpaper.current(x, y), 320, 180)
+    let accent = smooth.shapes.accent(small.rgba())
+    let blurred: Vec<Blurred> = []
+    for s in screens {
+        let of = smooth.platform.wallpaper.current(s.x + s.w / 2, s.y + s.h / 2)
+        let p = smooth.platform.wallpaper.pixels(of, std.num.max(s.w / 8, 1).to_u32(), std.num.max(s.h / 8, 1).to_u32())
+        p.blur(9)
+        blurred.push(Blurred { screen: s.id, at: p.send() })
+    }
+    smooth.win.tell(WALLPAPER, std.json.encode(Wallpaper { small: small.send(), accent, blurred }))
+}
+
+// Workers that wait for the next thing to do. The answer is where to send it.
+
+/// Loads pictures, by key. Windows takes some 35 ms for one icon of a store app, hence several threads.
+pub fn loader() -> smooth.win.Queue needs { smooth.win.Os, Calls } {
+    let q = smooth.win.Queue.new()
+    for _ in 0..4 { smooth.win.spawn(Calls.loader_p().raw(), q.p) }
+    q
+}
+@c_fn("smooth_job_loader")
+pub fn on_loader(p: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            com(smooth.win.COINIT_MULTITHREADED)
+            let q = smooth.win.Queue { p }
+            while q.wait(smooth.win.FOREVER) is .Some((_, key)) {
+                let at: u64 = if smooth.shell.icons.load(key) is .Some(p) { p.send() } else { 0 }
+                smooth.win.tell(ICON, std.json.encode(Loaded { key, at }))
+                smooth.win.Pool.drain(0)
+            }
+        }
+    } }
+    0
+}
+
+/// Reads what was copied, when told that something was. Programs may take their time to hand it over,
+/// and a big picture takes a while to save.
+pub fn clips() -> smooth.win.Queue needs { smooth.win.Os, Calls } {
+    let q = smooth.win.Queue.new()
+    smooth.win.spawn(Calls.clips_p().raw(), q.p)
+    q
+}
+@c_fn("smooth_job_clips")
+pub fn on_clips(p: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs, std.sys.Clock.Live } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            com(smooth.win.COINIT_MULTITHREADED)
+            let q = smooth.win.Queue { p }
+            while q.wait(smooth.win.FOREVER) is .Some(_) {
+                // Of several in a row only the last is still there.
+                while q.next() is .Some(_) { }
+                // What we copied ourselves is already where it belongs.
+                let host = smooth.win.shared(smooth.shell.words.HOST)
+                if host == 0 || smooth.platform.clipboard.owner() != host {
+                    provide { smooth.core.i18n.Chosen(smooth.shell.words.polish()) } {
+                        if copied() is .Some(c) { smooth.win.tell(COPIED, std.json.encode(c)) }
+                    }
+                }
+                smooth.win.Pool.drain(0)
+            }
+        }
+    } }
+    0
+}
+priv fn copied() -> Option<Copied> needs { Work } {
+    // Asked first: the program may be gone once its picture has been read.
+    let from = smooth.platform.clipboard.owner_program() ?? ""
+    let .Some(c) = smooth.platform.clipboard.read(0) else { return .None }
+    match c {
+        .Text(t) => .Some(Copied { kind: .Text(t.clone()), picture: .None, small: 0 })
+        .Files(f) => .Some(Copied { kind: .Files(f.clone()), picture: .None, small: 0 })
+        .Image(p) => keep_picture(p, .None, from, smooth.shell.place.file("stash"))
+        .Png(b) => {
+            let p = smooth.platform.image.decode(b, 0) catch { _ => return .None }
+            keep_picture(p, .Some(b.clone()), from, smooth.shell.place.file("stash"))
+        }
+    }
+}
+/// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
+/// folder of its own.
+pub fn keep_picture(p: smooth.platform.image.Pixels, png: Option<Vec<u8>>, from: str, dir: str) -> Option<Copied> needs { Work } {
+    let shot = smooth.core.stash.is_shot(from, smooth.platform.keys.since_snip())
+    let own = "$dir/${smooth.shell.place.hex(sum(p), 16)}"
+    // Versions before 0.4 had no folders.
+    let path = "$own.png"
+    if !smooth.platform.util.is_file(path) {
+        let .Some(name) = kept_name(p, png, own, shot) else { return .None }
+        path = name
+    }
+    let small: u64 = 0
+    if shot {
+        let k = (smooth.shell.icons.LARGE.to_f32() / std.num.max(std.num.max(p.w, p.h), 1).to_f32()).min(1.0)
+        small = p.shrink((p.w.to_f32() * k).to_u32(), (p.h.to_f32() * k).to_u32()).send()
+    }
+    let bytes = if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len } else { 0 }
+    .Some(Copied { kind: .Image(smooth.platform.util.backward(path)), picture: .Some(smooth.core.stash.Picture { w: p.w, h: p.h, bytes, shot }), small })
+}
+/// The same picture gets the same name, so copying it twice keeps it once.
+priv fn kept_name(p: smooth.platform.image.Pixels, png: Option<Vec<u8>>, own: str, shot: bool) -> Option<str> needs { Work } {
+    for f in std.sys.Fs.list(own) ?? [] { if f.name.ends_with(".png") { return .Some("$own/${f.name}") } }
+    std.sys.Fs.make_dir_all(own) catch { _ => return .None }
+    let what = if shot { smooth.core.i18n.tr("Screenshot") } else { smooth.core.i18n.tr("Picture") }
+    let path = "$own/$what ${smooth.core.date.stamp(smooth.platform.util.local_now())}.png"
+    if png is .Some(b) {
+        std.sys.Fs.write_durable(path, b, .Stable) catch { _ => return .None }
+    } else {
+        smooth.platform.image.save_png(path, p) catch { _ => return .None }
+    }
+    .Some(path)
+}
+@overflow(wrap)
+priv fn sum(p: smooth.platform.image.Pixels) -> u64 {
+    let h = p.w.to_u64() * 31 + p.h.to_u64()
+    for i in 0..p.bgra.len() / 8 {
+        let n: u64 = 0
+        for j in 0..8u64 { n = n | p.bgra[i * 8 + j].to_u64() << (j * 8) }
+        h = ((h << 5 | h >> 59) ^ n) * 0x517c_c1b7_2722_0a95
+    }
+    h
+}
+
+/// Measures the computer when asked.
+pub enum Top { None, Processor, Memory }
+/// `top`: also list what takes the most of that.
+pub fn measure(q: smooth.win.Queue, top: Top) needs { smooth.win.Mem } { q.send(match top { .None => 0, .Processor => 1, .Memory => 2 }, "") }
+pub fn stats() -> smooth.win.Queue needs { smooth.win.Os, Calls } {
+    let q = smooth.win.Queue.new()
+    smooth.win.spawn(Calls.stats_p().raw(), q.p)
+    q
+}
+@c_fn("smooth_job_stats")
+pub fn on_stats(p: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            com(smooth.win.COINIT_MULTITHREADED)
+            let q = smooth.win.Queue { p }
+            let s = smooth.platform.stats.Sampler.new()
+            while q.wait(smooth.win.FOREVER) is .Some((first, _)) {
+                let top = first
+                while q.next() is .Some((t, _)) { top = t }
+                let now = s.sample()
+                let list: Option<Vec<smooth.platform.stats.Process>> = if top == 0 { .None } else { .Some(s.top(6, top == 2)) }
+                smooth.win.tell(STATS, std.json.encode(Measured { now, top: list }))
+                smooth.win.Pool.drain(0)
+            }
+        }
+    } }
+    0
+}
+
+/// Reads the limits the tools left on this computer, and whatever else the settings name.
+/// One thread for all of it, which remembers the pages it has asked for.
+pub fn limits() -> smooth.win.Queue needs { smooth.win.Os, Calls } {
+    let q = smooth.win.Queue.new()
+    smooth.win.spawn(Calls.limits_p().raw(), q.p)
+    q
+}
+@derive(std.Json)
+priv struct Where { codex: bool, t3: bool, sources: Vec<str> }
+pub fn read_limits(q: smooth.win.Queue, cfg: smooth.core.config.Ai) needs { smooth.win.Mem } {
+    q.send(0, std.json.encode(Where { codex: cfg.codex, t3: cfg.t3, sources: cfg.sources.clone() }))
+}
+@c_fn("smooth_job_limits")
+pub fn on_limits(p: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs, std.sys.Clock.Live } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            com(smooth.win.COINIT_MULTITHREADED)
+            let q = smooth.win.Queue { p }
+            let kept: Vec<Kept> = []
+            while q.wait(smooth.win.FOREVER) is .Some((_, first)) {
+                let text = first
+                while q.next() is .Some((_, t)) { text = t }
+                let cfg: Option<Where> = decoded(text)
+                if cfg is .Some(cfg) { smooth.win.tell(LIMITS, std.json.encode(found(cfg, mut kept))) }
+                smooth.win.Pool.drain(0)
+            }
+        }
+    } }
+    0
+}
+/// A page, asked for at most every five minutes.
+priv struct Kept { url: str, at: u64, text: str }
+priv fn fetched(url: str, mut kept: Vec<Kept>) -> str needs { smooth.win.Os } {
+    let now = smooth.win.now()
+    kept.retain { k => now - k.at < 290_000_000_000 }
+    if (kept.find { k => k.url == url }) is .Some(k) { return k.text }
+    let text = page(url) ?? ""
+    kept.push(Kept { url: url.clone(), at: now, text: text.clone() })
+    text
+}
+/// When a file was written, in seconds since 1970.
+priv fn age(p: str) -> Option<i64> needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(p) catch { _ => return .None }
+    .Some(s.modified.ns / 1_000_000_000)
+}
+priv fn text_of(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) ?? "" }
+
+priv fn found(cfg: Where, mut kept: Vec<Kept>) -> Limits needs { smooth.win.Os, std.sys.Fs } {
+    let all: Vec<smooth.core.usage.Plan> = []
+    let f = smooth.shell.place.claude()
+    if age(f) is .Some(seen) { if smooth.core.usage.claude(text_of(f), seen) is .Some(p) { all.push(p) } }
+    if cfg.codex { if codex() is .Some(p) { all.push(p) } }
+    let files = t3_files()
+    let t3: Vec<smooth.core.usage.Plan> = []
+    for f in files ?? [] { if smooth.core.usage.t3(text_of(f)) is .Some(p) { t3.push(p) } }
+    // It reads all accounts together, so one that stayed behind was removed there.
+    let newest: i64 = 0
+    for p in t3 { newest = std.num.max(newest, p.seen) }
+    t3.retain { p => p.seen > newest - 86400 }
+    let seen = smooth.shell.state.Found { t3: if files is .Some(_) { .Some(t3.len()) } else { .None } }
+    if cfg.t3 { all.append_move(t3) }
+    for s in cfg.sources {
+        let own = if s.starts_with("https://") { smooth.core.usage.own(fetched(s, mut kept), s, smooth.platform.util.now()) } else { smooth.core.usage.own(text_of(s), s, age(s) ?? 0) }
+        seen.own.push(own.len())
+        all.append_move(own)
+    }
+    Limits { plans: in_order(smooth.core.usage.merge(all)), found: seen }
+}
+/// Claude and Codex first, accounts of one service together.
+pub fn in_order(all: Vec<smooth.core.usage.Plan>) -> Vec<smooth.core.usage.Plan> {
+    let keys: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        let maker = all[i].maker.clone()
+        let place = if all[i].id == "claude" { 0 } else if all[i].id == "codex" { 1 } else { 2 + ((all.find_index { p => p.maker == maker }) ?? 0) }
+        keys.push((place, i))
+    }
+    keys.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let out: Vec<smooth.core.usage.Plan> = []
+    for (_, i) in keys { out.push(all[i].clone()) }
+    out
+}
+/// Where T3 Code keeps the state of its providers, one file for each.
+priv fn t3_files() -> Option<Vec<str>> needs { smooth.win.Os, std.sys.Fs } {
+    let .Some(root) = smooth.platform.agents.root() else { return .None }
+    let v: Vec<str> = []
+    for f in std.sys.Fs.list("$root/caches") catch { _ => return .None } { if f.name.ends_with(".json") { v.push("$root/caches/${f.name}") } }
+    v.sort()
+    .Some(v)
+}
+/// Year, month, day: the newest folders are the last ones by name.
+priv fn newest(p: str, n: u64) -> Vec<str> needs { std.sys.Fs } {
+    let v: Vec<str> = []
+    for f in std.sys.Fs.list(p) ?? [] { v.push("$p/${f.name}") }
+    v.sort()
+    v.reverse()
+    v.truncate(std.num.min(n, v.len()))
+    v
+}
+priv fn codex() -> Option<smooth.core.usage.Plan> needs { smooth.win.Os, std.sys.Fs } {
+    let .Some(home) = smooth.platform.util.env("USERPROFILE") else { return .None }
+    let days: Vec<str> = []
+    for y in newest("${smooth.platform.util.forward(home)}/.codex/sessions", 2) { for m in newest(y, 2) { days.append_move(newest(m, 4)) } }
+    let files: Vec<(i64, str)> = []
+    for i in 0..std.num.min(days.len(), 6) { for f in newest(days[i], 1000) { if age(f) is .Some(at) { files.push((at, f.clone())) } } }
+    files.sort_by { (a: (i64, str), b: (i64, str)) -> Ordering => b.0.cmp(a.0) }
+    for i in 0..std.num.min(files.len(), 5) {
+        // The limits are repeated all the time, so the end of the file is enough.
+        if smooth.core.usage.codex(end_of(files[i].1, 512 << 10), files[i].0) is .Some(p) { return .Some(p) }
+    }
+    .None
+}
+/// The last so many bytes of a file.
+pub fn end_of(p: str, n: u64) -> str needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(p, .Read) catch { _ => return "" }
+    let len = std.sys.Fs.size(fd) ?? 0
+    let from = if len > n { len - n } else { 0 }
+    let b = std.bytes.Bytes.new()
+    while from < len {
+        let got = std.sys.Fs.read_at(fd, from, len - from, mut b) ?? 0
+        if got == 0 { break }
+        from += got
+    }
+    std.sys.Fs.close(fd) catch { _ => () }
+    std.text.from_utf8_lossy(b.view_of())
+}

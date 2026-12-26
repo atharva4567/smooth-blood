@@ -1,0 +1,135 @@
+/// Picking a file, and picking a colour from the screen.
+namespace smooth.shell.pick
+
+/// Blocks, so call it on its own thread, one that has a single-threaded apartment.
+/// `name`: what the pictures are called in the list of kinds.
+pub fn file(name: str) -> Option<str> needs { smooth.win.Os } {
+    let p = asked(name) catch { _ => return .None }
+    if p.is_empty() { .None } else { .Some(p) }
+}
+priv fn asked(name: str) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let d = smooth.win.IFileOpenDialog { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.FileOpenDialog, 0, smooth.win.CLSCTX_ALL, smooth.win.IID_IFileOpenDialog)?) }
+    // Pairs of addresses: a name and what belongs to it.
+    let kinds = smooth.win.scratch(16)
+    smooth.win.set_word(kinds, 0, smooth.win.wide_at(name))
+    smooth.win.set_word(kinds, 1, smooth.win.wide_at("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"))
+    smooth.win.ok(d.set_file_types_raw(1, kinds))?
+    d.show(0)?
+    smooth.platform.util.take(d.get_result()?.get_display_name(smooth.win.SIGDN_FILESYSPATH)?)
+}
+
+/// Words of the shared memory: what is going on, and where the pointer is (x above, y below).
+priv const STATE: u64 = 66
+priv const AT: u64 = 67
+priv const IDLE: u64 = 0
+priv const LOOKING: u64 = 1
+priv const TAKEN: u64 = 2
+priv const DROPPED: u64 = 3
+
+/// The colour under the pointer while picking.
+@derive(std.Json, Copy, Eq)
+pub struct Picked {
+    pub red: u8
+    pub green: u8
+    pub blue: u8
+    pub x: i32
+    pub y: i32
+    /// It was clicked.
+    pub taken: bool
+}
+/// Tells the main loop a `Picked`, or nothing when the user gave up.
+pub const PICKED: u32 = 400
+
+pub extern service Calls {
+    @c_symbol("smooth_pick_mouse") fn mouse_p() -> std.ffi.CFn<fn(i32, u64, u64) -> i64>;
+    @c_symbol("smooth_pick_keys") fn keys_p() -> std.ffi.CFn<fn(i32, u64, u64) -> i64>;
+    @c_symbol("smooth_pick_hooks") fn hooks_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_pick_watch") fn watch_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+priv fn finish(state: u64) -> i64 needs { smooth.win.Mem, smooth.win.Win } {
+    smooth.win.set_shared(STATE, state)
+    smooth.win.Win.post_quit_message(0)
+    1
+}
+// Reading a pixel can take a whole frame, and every movement of the mouse waits for this
+// function. So it only writes down where the pointer is.
+@c_fn("smooth_pick_mouse")
+pub fn on_mouse(code: i32, w: u64, l: u64) -> i64 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        if code == 0 && smooth.win.shared(STATE) == LOOKING {
+            let p = smooth.win.read<smooth.win.POINT>(l)
+            smooth.win.set_shared(AT, packed(p.x, p.y))
+            // Both the press and the release are ours, so nothing under the pointer is clicked.
+            if w == 0x0201 || w == 0x0204 { return 1 }
+            if w == 0x0202 { return finish(TAKEN) }
+            if w == 0x0205 { return finish(DROPPED) }
+        }
+        smooth.win.Win.call_next_hook_ex(0, code, w, l.to_i64())
+    } }
+}
+@c_fn("smooth_pick_keys")
+pub fn on_keys(code: i32, w: u64, l: u64) -> i64 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        // Esc
+        if code == 0 && smooth.win.read<u32>(l) == 0x1B { return finish(DROPPED) }
+        smooth.win.Win.call_next_hook_ex(0, code, w, l.to_i64())
+    } }
+}
+priv fn packed(x: i32, y: i32) -> u64 { x.to_u32().to_u64() << 32 | y.to_u32().to_u64() }
+
+/// Follow the pointer until a click, Esc or the right button.
+pub fn colour() needs { smooth.win.Os, Calls } {
+    if smooth.win.shared(STATE) != IDLE { return }
+    smooth.win.set_shared(STATE, LOOKING)
+    let (x, y) = smooth.platform.util.cursor()
+    smooth.win.set_shared(AT, packed(x, y))
+    smooth.win.spawn(Calls.hooks_p().raw(), 0)
+    smooth.win.spawn(Calls.watch_p().raw(), 0)
+}
+@c_fn("smooth_pick_hooks")
+pub fn hooks(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base, Calls } {
+        // WH_MOUSE_LL and WH_KEYBOARD_LL
+        let mouse = smooth.win.Win.set_windows_hook_ex_w(14, Calls.mouse_p().raw(), 0, 0)
+        let keys = smooth.win.Win.set_windows_hook_ex_w(13, Calls.keys_p().raw(), 0, 0)
+        if mouse != 0 && keys != 0 {
+            let m = smooth.win.MSG {}
+            while smooth.win.Win.get_message_w(mut m, 0, 0, 0) > 0 { }
+        } else {
+            smooth.win.set_shared(STATE, DROPPED)
+        }
+        for h in [mouse, keys] { if h != 0 { let _ = smooth.win.Win.unhook_windows_hook_ex(h) } }
+    } }
+    0
+}
+@c_fn("smooth_pick_watch")
+pub fn watch(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
+        let last: Option<Picked> = .None
+        loop {
+            let state = smooth.win.shared(STATE)
+            if state == DROPPED {
+                smooth.win.tell(PICKED, "")
+                break
+            }
+            let at = smooth.win.shared(AT)
+            // What is under a resting pointer may change as well.
+            let now = under((at >> 32).to_i32(), at.to_i32(), state == TAKEN)
+            if last != .Some(now) {
+                last = .Some(now)
+                smooth.win.tell(PICKED, std.json.encode(now))
+            }
+            if state == TAKEN { break }
+            smooth.win.Base.pause(12)
+        }
+        smooth.win.set_shared(STATE, IDLE)
+    } }
+    0
+}
+priv fn under(x: i32, y: i32, taken: bool) -> Picked needs { smooth.win.Mem, smooth.win.Win } {
+    let dc = smooth.win.Win.get_dc(0)
+    let c = smooth.win.Win.get_pixel(dc, x, y)
+    let _ = smooth.win.Win.release_dc(0, dc)
+    Picked { red: c.to_u8(), green: (c >> 8).to_u8(), blue: (c >> 16).to_u8(), x, y, taken }
+}

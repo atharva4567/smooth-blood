@@ -1,0 +1,50 @@
+/// Finding files through the index Windows already keeps. Nothing is indexed here.
+namespace smooth.platform.files
+
+@derive(Eq, Show, std.Json)
+pub struct Hit {
+    pub name: str
+    pub path: str
+    pub folder: bool
+}
+
+/// What asks the index for names that contain every word; empty when there is no word.
+pub fn filter(query: str) -> str {
+    let parts: Vec<str> = []
+    for w in query.split_whitespace() {
+        let word = w.replace("\"", "").replace("*", "").replace("(", "").replace(")", "").replace(":", "")
+        if !word.is_empty() { parts.push("System.FileName:~=\"$word\"") }
+    }
+    std.text.join(parts, " AND ")
+}
+
+/// Files and folders under the user's profile whose name contains every word of `query`. Waits
+/// for Windows, so call it from a worker.
+pub fn search(query: str, max: u32) -> Vec<Hit> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let wanted = filter(query)
+    let .Some(home) = smooth.platform.util.env("USERPROFILE") else { return [] }
+    if wanted.is_empty() { return [] }
+    let o = smooth.win.IQueryOptions.of(smooth.win.activate("Windows.Storage.Search.QueryOptions")?)?
+    o.set_folder_depth(smooth.win.FolderDepth_Deep)?
+    o.set_indexer_option(smooth.win.IndexerOption_OnlyUseIndexer)?
+    o.set_user_search_filter(wanted)?
+    let sort = smooth.win.List { p: o.sort_order()? }
+    sort.clear()?
+    // A `SortEntry`: the name and which way. Windows wants the address of one.
+    let entry = smooth.win.scratch(16)
+    smooth.win.set_word(entry, 0, smooth.win.hs("System.DateModified"))
+    sort.push(entry)?
+    let folders = smooth.win.IStorageFolderStatics.statics("Windows.Storage.StorageFolder")?
+    let dir = smooth.win.own(smooth.win.result_of(folders.get_folder_from_path_async(home)?, smooth.win.FOREVER)?)
+    let found = smooth.win.IStorageFolderQueryOperations.of(dir)?.create_item_query_with_options(o.p)?
+    let list = smooth.win.List { p: smooth.win.own(smooth.win.result_of(found.get_items_async(0, max)?, smooth.win.FOREVER)?) }
+    let out: Vec<Hit> = []
+    for i in 0..list.len()? {
+        let item = smooth.win.IStorageItem.of(list.at(i)?) catch { _ => continue }
+        let name = item.name() catch { _ => continue }
+        let path = item.path() catch { _ => continue }
+        if path.is_empty() || path.contains(r"\AppData\") { continue }
+        out.push(Hit { name, path, folder: item.is_of_type(smooth.win.StorageItemTypes_Folder) ?? false })
+    }
+    out
+}
