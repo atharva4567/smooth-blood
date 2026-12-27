@@ -16,6 +16,20 @@ test "reads the last Codex line" {
     assert p.windows == [win(46.0, 99, 18000), win(61.0, 110, 7 * DAY)]
 }
 
+test "a Codex line is as old as it says" {
+    let line = r#"{"timestamp":"1970-01-01T00:01:00.000Z","payload":{"rate_limits":{"limit_id":"codex","primary":{"used_percent":5,"window_minutes":300,"resets_at":900}}}}"#
+    let other = line.replace("\"codex\"", "\"some_model\"").replace("00:01:00", "00:02:00")
+    let .Some(p) = codex("$line\n$other", 5000) else { fail NotFound {} }
+    assert p.seen == 60 && p.windows == [win(5.0, 900, 18000)]
+}
+
+test "reads what Codex answers" {
+    let .Some(p) = codex_answer(r#"{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":25,"windowDurationMins":300,"resetsAt":100},"secondary":{"usedPercent":20,"windowDurationMins":10080,"resetsAt":200},"planType":"plus"},"rateLimitsByLimitId":{}}}"#, 7) else { fail NotFound {} }
+    assert p.id == "codex" && p.seen == 7
+    assert p.windows == [win(25.0, 100, 18000), win(20.0, 200, 7 * DAY)]
+    for bad in ["", "{}", r#"{"id":2,"error":{"message":"rateLimits"}}"#, r#"{"id":2,"result":{"rateLimits":{"primary":null,"secondary":null}}}"#] { assert codex_answer(bad, 0) is .None }
+}
+
 const T3: str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
         {"id":"t","kind":"monthly","label":"Overall","usedPercent":66.6,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":2}}}"#

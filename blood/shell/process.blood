@@ -42,6 +42,8 @@ pub struct Child {
     handle: u64
     /// Where to read what it says, or 0.
     out: u64
+    /// Where to write what it reads, while that stays open, or 0.
+    into: u64 = 0
 }
 /// Both ends of a pipe, to read from and to write to; both can be handed on.
 priv fn pipe(security: u64) -> (u64, u64) needs { smooth.win.Os } {
@@ -54,6 +56,10 @@ priv fn shut(handles: [u64]) needs { smooth.win.Os } { for h in handles { if h !
 /// `input`: what it gets to read. `hear`: what it says can be read with `rest`; otherwise, if it has
 /// input, it speaks wherever we do.
 pub fn start(command: str, dir: Option<str>, flags: u32, input: Option<str>, hear: bool) -> Option<Child> needs { smooth.win.Os } {
+    begin(command, dir, flags, input, hear, false)
+}
+/// `stay`: its input stays open until it is closed here.
+priv fn begin(command: str, dir: Option<str>, flags: u32, input: Option<str>, hear: bool, stay: bool) -> Option<Child> needs { smooth.win.Os } {
     let si = smooth.win.STARTUPINFOW { cb: smooth.win.SIZEOF_STARTUPINFOW }
     let piped = hear || input is .Some(_)
     let into = (0u64, 0u64)
@@ -96,9 +102,9 @@ pub fn start(command: str, dir: Option<str>, flags: u32, input: Option<str>, hea
             done += smooth.win.word(written, 0)
         }
         smooth.win.free(copy)
-        shut([into.1])
+        if !stay { shut([into.1]) }
     }
-    .Some(Child { handle: smooth.win.word(made, 0), out: from.0 })
+    .Some(Child { handle: smooth.win.word(made, 0), out: from.0, into: if stay { into.1 } else { 0 } })
 }
 /// What it ends with, or `None` if it is still running after so many milliseconds.
 pub fn Child.wait(c: Child, ms: u32) -> Option<u32> needs { smooth.win.Os } {
@@ -117,7 +123,7 @@ pub fn Child.rest(c: Child) -> Vec<u8> needs { smooth.win.Os } {
     while smooth.win.read_file_raw(c.out, room, 65536, n, 0) != 0 && smooth.win.word(n, 0) > 0 { all.append_move(smooth.win.bytes_at(room, smooth.win.word(n, 0))) }
     all
 }
-pub fn Child.close(c: Child) needs { smooth.win.Os } { shut([c.handle, c.out]) }
+pub fn Child.close(c: Child) needs { smooth.win.Os } { shut([c.handle, c.out, c.into]) }
 
 /// Starts something and leaves it alone.
 pub fn launch(command: str, flags: u32) -> bool needs { smooth.win.Os } {
@@ -132,6 +138,35 @@ pub fn answer(command: str) -> Option<Vec<u8>> needs { smooth.win.Os } {
     let code = c.wait(smooth.win.FOREVER)
     c.close()
     if code is .Some(0) { .Some(said) } else { .None }
+}
+/// The first line with this in it that a program says when it is told something. It is for those that
+/// go on listening afterwards, and is given so many milliseconds.
+pub fn ask(command: str, text: str, mark: str, ms: u64) -> Option<str> needs { smooth.win.Os } {
+    let c = begin(command, .None, HIDDEN, .Some(text.clone()), true, true)?
+    let end = smooth.win.now() + ms * 1_000_000
+    let room = smooth.win.scratch(65536)
+    let n = smooth.win.scratch(8)
+    let all: Vec<u8> = []
+    let found: Option<str> = .None
+    // Reading waits for ever, so only what is there already is read.
+    while found is .None && smooth.win.now() < end {
+        smooth.win.set_word(n, 0, 0)
+        if smooth.win.peek_named_pipe_raw(c.out, 0, 0, 0, n, 0) == 0 { break }
+        if smooth.win.read<u32>(n) == 0 {
+            let _ = c.wait(20)
+            continue
+        }
+        if smooth.win.read_file_raw(c.out, room, 65536, n, 0) == 0 { break }
+        all.append_move(smooth.win.bytes_at(room, smooth.win.read<u32>(n).to_u64()))
+        let said = std.text.from_utf8_lossy(all)
+        let whole = said.rfind("\n") ?? 0
+        for l in said[0..whole].clone().split("\n") { if found is .None && l.contains(mark) { found = .Some(l.clone()) } }
+    }
+    // With nothing more to hear it leaves by itself.
+    shut([c.into])
+    if c.wait(3000) is .None { c.kill() }
+    shut([c.handle, c.out])
+    found
 }
 /// What this program is given to read, to the end.
 pub fn heard() -> str needs { smooth.win.Os } {

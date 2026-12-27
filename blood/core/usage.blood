@@ -187,11 +187,26 @@ pub fn codex(jsonl: str, seen: i64) -> Option<Plan> {
 priv fn codex_line(line: str, seen: i64) -> Option<Plan> {
     let .Some(v) = smooth.core.json.parse(line) else { return .None }
     let limits = v.get("payload")?.get("rate_limits") catch { _ => v.get("rate_limits") catch { _ => return .None } }
+    // The file may have been written to since, about other things.
+    codex_plan(limits, moment_at(v, "timestamp") ?? seen)
+}
+/// What Codex answers when it is asked; the line with the answer.
+pub fn codex_answer(line: str, seen: i64) -> Option<Plan> {
+    let .Some(v) = smooth.core.json.parse(line) else { return .None }
+    let limits = v.get("result")?.get("rateLimits") catch { _ => return .None }
+    codex_plan(limits, seen)
+}
+priv fn codex_plan(limits: std.json.Value, seen: i64) -> Option<Plan> {
+    // Single models can have limits of their own, which say nothing about the plan.
+    for k in ["limit_id", "limitId"] {
+        let id = smooth.core.json.text(limits, k)
+        if !id.is_empty() && id != "codex" { return .None }
+    }
     let windows: Vec<Window> = []
     for k in [("primary", 5 * 3600i64), ("secondary", 7 * DAY)] {
         let .Some(w) = limits.get_view(k.0) else { continue }
         if !w.is_object() { continue }
-        let long = if num(w, ["window_minutes"]) is .Some(m) { length(.Some(m)) } else { k.1 }
+        let long = if num(w, ["window_minutes", "windowDurationMins"]) is .Some(m) { length(.Some(m)) } else { k.1 }
         let resets_at: i64 = 0
         if num(w, ["resets_at", "resetsAt", "reset_at"]) is .Some(t) {
             resets_at = secs(t)

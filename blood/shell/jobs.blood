@@ -466,9 +466,10 @@ pub fn limits() -> smooth.win.Queue needs { smooth.win.Os, Calls } {
     q
 }
 @derive(std.Json)
-priv struct Where { codex: bool, t3: bool, sources: Vec<str> }
-pub fn read_limits(q: smooth.win.Queue, cfg: smooth.core.config.Ai) needs { smooth.win.Mem } {
-    q.send(0, std.json.encode(Where { codex: cfg.codex, t3: cfg.t3, sources: cfg.sources.clone() }))
+priv struct Where { codex: bool, t3: bool, sources: Vec<str>, ask: bool, fresh: bool }
+/// `ask`: programs may be asked, not only files. `fresh`: somebody is looking, so older answers will not do.
+pub fn read_limits(q: smooth.win.Queue, cfg: smooth.core.config.Ai, ask: bool, fresh: bool) needs { smooth.win.Mem } {
+    q.send(0, std.json.encode(Where { codex: cfg.codex, t3: cfg.t3, sources: cfg.sources.clone(), ask, fresh }))
 }
 @c_fn("smooth_job_limits")
 pub fn on_limits(p: u64) -> u32 {
@@ -478,11 +479,20 @@ pub fn on_limits(p: u64) -> u32 {
             com(smooth.win.COINIT_MULTITHREADED)
             let q = smooth.win.Queue { p }
             let kept: Vec<Kept> = []
+            let live = Live {}
             while q.wait(smooth.win.FOREVER) is .Some((_, first)) {
                 let text = first
-                while q.next() is .Some((_, t)) { text = t }
+                let hurry = false
+                while q.next() is .Some((_, t)) {
+                    let old: Option<Where> = decoded(text)
+                    if old is .Some(o) { if o.fresh { hurry = true } }
+                    text = t
+                }
                 let cfg: Option<Where> = decoded(text)
-                if cfg is .Some(cfg) { smooth.win.tell(LIMITS, std.json.encode(found(cfg, mut kept))) }
+                if cfg is .Some(cfg) {
+                    if hurry { cfg.fresh = true }
+                    smooth.win.tell(LIMITS, std.json.encode(found(cfg, mut kept, mut live)))
+                }
                 smooth.win.Pool.drain(0)
             }
         }
@@ -506,11 +516,38 @@ priv fn age(p: str) -> Option<i64> needs { std.sys.Fs } {
 }
 priv fn text_of(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) ?? "" }
 
-priv fn found(cfg: Where, mut kept: Vec<Kept>) -> Limits needs { smooth.win.Os, std.sys.Fs } {
+/// What Codex said last, and when it was asked.
+priv struct Live { at: Option<u64> = .None, plan: Option<smooth.core.usage.Plan> = .None }
+/// Its files only know what was used on this computer, and only once an answer is complete; Codex
+/// itself knows everything. It is asked at most every five minutes, or when somebody looks.
+priv fn live_codex(mut live: Live, fresh: bool) needs { smooth.win.Os } {
+    let now = smooth.win.now()
+    let pause: u64 = if fresh { 20_000_000_000 } else { 290_000_000_000 }
+    if live.at is .Some(t) { if now - t < pause { return } }
+    live.at = .Some(now)
+    let .Some(exe) = codex_exe() else { return }
+    let hello = r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"smooth","title":"Smooth","version":"OWN"}}}"#.replace("OWN", "${smooth.core.release.OWN}")
+    let text = "$hello\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}\n"
+    let said = smooth.shell.process.ask(smooth.shell.process.line(exe, ["app-server"]), text, "\"rateLimits\":", 15_000)
+    if said is .Some(l) { if smooth.core.usage.codex_answer(l, smooth.platform.util.now()) is .Some(p) { live.plan = .Some(p) } }
+}
+priv fn codex_exe() -> Option<str> needs { smooth.win.Os } {
+    let all: Vec<str> = []
+    if smooth.platform.util.env("USERPROFILE") is .Some(h) { all.push("$h\\.codex\\packages\\standalone\\current\\bin\\codex.exe") }
+    for d in (smooth.platform.util.env("PATH") ?? "").split(";") { if d.contains(":") { all.push("${d.trim_matches("\"")}\\codex.exe") } }
+    for p in all { if smooth.platform.util.is_file(p) { return .Some(p.clone()) } }
+    .None
+}
+
+priv fn found(cfg: Where, mut kept: Vec<Kept>, mut live: Live) -> Limits needs { smooth.win.Os, std.sys.Fs } {
     let all: Vec<smooth.core.usage.Plan> = []
     let f = smooth.shell.place.claude()
     if age(f) is .Some(seen) { if smooth.core.usage.claude(text_of(f), seen) is .Some(p) { all.push(p) } }
-    if cfg.codex { if codex() is .Some(p) { all.push(p) } }
+    if cfg.codex {
+        if codex() is .Some(p) { all.push(p) }
+        if cfg.ask { live_codex(mut live, cfg.fresh) }
+        if live.plan is .Some(p) { all.push(p.clone()) }
+    }
     let files = t3_files()
     let t3: Vec<smooth.core.usage.Plan> = []
     for f in files ?? [] { if smooth.core.usage.t3(text_of(f)) is .Some(p) { t3.push(p) } }
@@ -564,11 +601,17 @@ priv fn codex() -> Option<smooth.core.usage.Plan> needs { smooth.win.Os, std.sys
     let files: Vec<(i64, str)> = []
     for i in 0..std.num.min(days.len(), 6) { for f in newest(days[i], 1000) { if age(f) is .Some(at) { files.push((at, f.clone())) } } }
     files.sort_by { (a: (i64, str), b: (i64, str)) -> Ordering => b.0.cmp(a.0) }
+    let best: Option<smooth.core.usage.Plan> = .None
     for i in 0..std.num.min(files.len(), 5) {
-        // The limits are repeated all the time, so the end of the file is enough.
-        if smooth.core.usage.codex(end_of(files[i].1, 512 << 10), files[i].0) is .Some(p) { return .Some(p) }
+        // Nothing in a file is newer than the file.
+        if best is .Some(b) { if b.seen >= files[i].0 { break } }
+        // The limits are repeated all the time, so the end of the file is enough. After large pictures
+        // or long outputs it takes more of it.
+        let p = smooth.core.usage.codex(end_of(files[i].1, 512 << 10), files[i].0)
+        if p is .None { p = smooth.core.usage.codex(end_of(files[i].1, 8 << 20), files[i].0) }
+        if p is .Some(p) { if (best is .None) || (best is .Some(b) && p.seen > b.seen) { best = .Some(p.clone()) } }
     }
-    .None
+    best
 }
 /// The last so many bytes of a file.
 pub fn end_of(p: str, n: u64) -> str needs { std.sys.Fs } {

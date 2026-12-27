@@ -375,7 +375,7 @@ priv fn ai(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State
     } else {
         button(mut l, mut ui, "Claude Code", smooth.core.i18n.tr("Reads your limits from its status line, never your account"), smooth.core.i18n.tr("Connect"), .ClaudeSetup)
     }
-    toggle(mut l, mut ui, "Codex", smooth.core.i18n.tr("Reads what it writes down on this PC"), cfg.codex, .Codex)
+    toggle(mut l, mut ui, "Codex", smooth.core.i18n.tr("Asks Codex, and reads what it writes down on this PC"), cfg.codex, .Codex)
     for i in 0..cfg.sources.len() {
         let s = cfg.sources[i].clone()
         let name = if s.starts_with("https://") { short_url(s) } else { smooth.platform.util.file_stem(s) }

@@ -26,6 +26,13 @@ test "programs are heard, given something to read and stopped" {
             c.kill()
             assert c.wait(5000) is .Some(1)
             c.close()
+            // One that goes on listening, one that never says it, one that is not there.
+            assert smooth.shell.process.ask("findstr.exe /N o", "one\ntwo\n", "2:", 100) is .None
+            let t = smooth.win.now()
+            assert smooth.shell.process.ask("ping.exe -n 30 127.0.0.1", "", "never", 300) is .None
+            assert smooth.win.now() - t < 10_000_000_000
+            assert smooth.shell.process.ask("cmd.exe /Q /K", "echo it is here\r\n", "it is here", 10_000) is .Some(_)
+            assert smooth.shell.process.ask("no-such-program-at-all.exe", "", "x", 100) is .None
             assert smooth.shell.process.exe().ends_with(".exe")
         }
         smooth.win.pool_free(at)

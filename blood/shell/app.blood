@@ -550,7 +550,7 @@ pub fn App.tick(mut a: App, t: Tick) needs { World } {
             }
         }
         .Limits => {
-            smooth.shell.jobs.read_limits(a.to.limits, a.st.cfg.ai)
+            smooth.shell.jobs.read_limits(a.to.limits, a.st.cfg.ai, !a.run.hands_off, false)
             a.after(.Limits, if a.st.cfg.bar.order.contains(.Ai) { 60_000 } else { 600_000 })
         }
         .Agents => {
@@ -1002,7 +1002,7 @@ pub fn App.prepare(mut a: App, w: smooth.shell.state.What) needs { World } {
         .Update => { if a.st.update.release is .None { a.look_for_update() } }
         .Widget(i) => match i {
             .Wallpaper => smooth.shell.jobs.wallpapers()
-            .Ai => a.after(.Limits, 0)
+            .Ai => smooth.shell.jobs.read_limits(a.to.limits, a.st.cfg.ai, !a.run.hands_off, true)
             .ScreenTime => {
                 a.st.screen_day = 0
                 a.screen_time()

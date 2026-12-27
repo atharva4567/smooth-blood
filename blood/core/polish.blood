@@ -382,7 +382,7 @@ pub fn find(en: str) -> Option<str> {
         "Where the numbers come from" => .Some("Skąd brać dane"),
         "Found:" => .Some("Znaleziono:"),
         "Not on this PC. It knows the limits of all accounts you use in it" => .Some("Nie ma go na tym komputerze. Zna limity wszystkich kont, których w nim używasz"),
-        "Reads what it writes down on this PC" => .Some("Czyta to, co Codex zapisuje na tym komputerze"),
+        "Asks Codex, and reads what it writes down on this PC" => .Some("Pyta Codexa i czyta to, co zapisuje na tym komputerze"),
         "No limits in there" => .Some("Nie ma w nim limitów"),
         "Something else" => .Some("Coś innego"),
         "A JSON file or an https:// address" => .Some("Plik JSON albo adres https://"),
