@@ -417,6 +417,7 @@ pub extern service Win {
     fn wlan_free_memory(pmemory: u64) = "WlanFreeMemory";
     fn wlan_get_available_network_list(hclienthandle: u64, pinterfaceguid: Guid, dwflags: u32, preserved: u64, mut ppavailablenetworklist: u64) -> u32 = "WlanGetAvailableNetworkList";
     fn wlan_open_handle(dwclientversion: u32, preserved: u64, mut pdwnegotiatedversion: u32, mut phclienthandle: u64) -> u32 = "WlanOpenHandle";
+    fn wlan_register_notification_raw(hclienthandle: u64, dwnotifsource: u32, bignoreduplicate: i32, funccallback: u64, pcallbackcontext: u64, preserved: u64, pdwprevnotifsource: u64) -> u32 = "WlanRegisterNotification";
     fn wlan_scan_raw(hclienthandle: u64, pinterfaceguid: u64, pdot11ssid: u64, piedata: u64, preserved: u64) -> u32 = "WlanScan";
     fn wlan_set_profile(hclienthandle: u64, pinterfaceguid: Guid, dwflags: u32, @ptr strprofilexml: Option<[u16]>, @ptr stralluserprofilesecurity: Option<[u16]>, boverwrite: i32, preserved: u64, mut pdwreasoncode: u32) -> u32 = "WlanSetProfile";
     fn write_file_raw(hfile: u64, lpbuffer: u64, nnumberofbytestowrite: u32, lpnumberofbyteswritten: u64, lpoverlapped: u64) -> i32 = "WriteFile";
@@ -3522,6 +3523,7 @@ pub fn wlan_enum_interfaces(hclienthandle: u64, preserved: u64, mut ppinterfacel
 pub fn wlan_free_memory(pmemory: u64) needs { Os } { Win.wlan_free_memory(pmemory) }
 pub fn wlan_get_available_network_list(hclienthandle: u64, pinterfaceguid: Guid, dwflags: u32, preserved: u64, mut ppavailablenetworklist: u64) -> u32 needs { Os } { Win.wlan_get_available_network_list(hclienthandle, pinterfaceguid, dwflags, preserved, mut ppavailablenetworklist) }
 pub fn wlan_open_handle(dwclientversion: u32, preserved: u64, mut pdwnegotiatedversion: u32, mut phclienthandle: u64) -> u32 needs { Os } { Win.wlan_open_handle(dwclientversion, preserved, mut pdwnegotiatedversion, mut phclienthandle) }
+pub fn wlan_register_notification_raw(hclienthandle: u64, dwnotifsource: u32, bignoreduplicate: i32, funccallback: u64, pcallbackcontext: u64, preserved: u64, pdwprevnotifsource: u64) -> u32 needs { Os } { Win.wlan_register_notification_raw(hclienthandle, dwnotifsource, bignoreduplicate, funccallback, pcallbackcontext, preserved, pdwprevnotifsource) }
 pub fn wlan_scan_raw(hclienthandle: u64, pinterfaceguid: u64, pdot11ssid: u64, piedata: u64, preserved: u64) -> u32 needs { Os } { Win.wlan_scan_raw(hclienthandle, pinterfaceguid, pdot11ssid, piedata, preserved) }
 pub fn wlan_set_profile(hclienthandle: u64, pinterfaceguid: Guid, dwflags: u32, strprofilexml: Option<[u16]>, stralluserprofilesecurity: Option<[u16]>, boverwrite: i32, preserved: u64, mut pdwreasoncode: u32) -> u32 needs { Os } { Win.wlan_set_profile(hclienthandle, pinterfaceguid, dwflags, strprofilexml, stralluserprofilesecurity, boverwrite, preserved, mut pdwreasoncode) }
 pub fn write_file_raw(hfile: u64, lpbuffer: u64, nnumberofbytestowrite: u32, lpnumberofbyteswritten: u64, lpoverlapped: u64) -> i32 needs { Os } { Win.write_file_raw(hfile, lpbuffer, nnumberofbytestowrite, lpnumberofbyteswritten, lpoverlapped) }

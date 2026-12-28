@@ -159,9 +159,19 @@ pub fn App.message(mut a: App, kind: u32, text: str) needs { World } {
         }
     } else if kind == smooth.platform.net.NET {
         let n: Option<smooth.platform.net.Net> = read(text)
-        if n is .Some(n) && n != a.st.net {
-            a.st.net = n
-            a.dirty |= smooth.shell.views.NET
+        if n is .Some(n) {
+            // Not switched yet: the switch stays where it was put.
+            if n.switched != a.st.switches {
+                n.wifi = a.st.net.wifi
+                n.bluetooth = a.st.net.bluetooth
+            }
+            if n != a.st.net {
+                let denied = n.denied && !a.st.net.denied
+                a.st.net = n
+                a.dirty |= smooth.shell.views.NET
+                // Ask again right away.
+                if denied && a.shows(.Quick(.Wifi)) && a.st.wifi_ask is .None && a.st.net.failed.clone() is .Some(ssid) { a.act(.Connect(ssid, true), a.keyboard()) }
+            }
         }
     } else if kind == smooth.platform.power.SCREENS {
         let v: Option<Vec<smooth.platform.power.Screen>> = read(text)

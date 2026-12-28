@@ -1,14 +1,15 @@
 namespace smooth.platform.net
 
 test "names cannot break the profile" {
-    let p = profile("a<b>&\"c", "p&<w")
+    let p = profile("a<b>&\"c", "p&<w", .Wpa2)
     assert p.contains("<name>a&lt;b&gt;&amp;&quot;c</name>") && p.contains("<keyMaterial>p&amp;&lt;w</keyMaterial>")
-    let open = profile("open", "")
+    let open = profile("open", "", .Open)
     assert !open.contains("sharedKey") && open.contains(">manual<") && p.contains(">auto<")
+    assert profile("n", "password", .Wpa3).contains(">WPA3SAE<") && profile("n", "", .Owe).contains(">OWE<") && profile("n", "password", .Wpa).contains(">WPAPSK<")
 }
 
 test "commands survive the way to the worker" {
-    let all: Vec<Cmd> = [.Refresh, .Scan, .WifiPower(true), .BluetoothPower(false), .Connect("a\"ż", .None), .Connect("b", .Some("p&\\w")), .Check("c", 10), .Disconnect]
+    let all: Vec<Cmd> = [.Refresh, .Scan, .WifiPower(true), .BluetoothPower(false), .Connect("a\"ż", .None), .Connect("b", .Some("p&\\w")), .Check(7, 10), .Joined("ż", 0x48015), .Listed, .Devices, .Disconnect]
     for c in all {
         let back: Cmd = std.json.decode(std.json.encode(c))?
         assert back == c
@@ -40,9 +41,48 @@ test "a list of networks" {
         smooth.win.free(l)
         assert all.len() == 4
         assert all[0].ssid == "żółw" && all[0].connected && all[0].known && all[0].profile == "home"
-        assert all[1] == Wifi { ssid: "twice", signal: 60, secure: true, known: true, connected: false, profile: "twice 2" }
+        assert all[1] == Wifi { ssid: "twice", signal: 60, secure: true, known: true, connected: false, profile: "twice 2", lock: .Other }
         assert all[2].ssid == "near" && !all[2].secure
         assert all[3].ssid == "far"
+    } }
+}
+
+priv fn seen(ssid: str, signal: u32, connected: bool) -> Wifi { Wifi { ssid: ssid.clone(), signal, secure: true, known: false, connected, profile: "" } }
+test "networks stay where they are" {
+    let old: Vec<Wifi> = [seen("a", 90, true), seen("b", 60, false), seen("c", 50, false), seen("gone", 40, false)]
+    let new: Vec<Wifi> = [seen("c", 95, true), seen("new", 80, false), seen("b", 20, false), seen("a", 10, false)]
+    let all = settle(old, new)
+    let names = all.map({ w => w.ssid.clone() })
+    assert names == ["c", "a", "b", "new"]
+    assert all[2].signal == 20
+    assert settle([], new) == new
+}
+test "when it was the password" {
+    assert is_denied(MISMATCH, false) && is_denied(MISMATCH, true)
+    assert is_denied(0x48004, true) && !is_denied(0x48004, false)
+    assert !is_denied(0, true) && !is_denied(0x38002, true)
+    assert lock_of(true, 7) == .Wpa2 && lock_of(true, 9) == .Wpa3 && lock_of(true, 6) == .Other && lock_of(false, 1) == .Open && lock_of(true, 1) == .Other
+}
+test "what Wi-Fi says by itself" {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        let at = smooth.win.alloc(40)
+        let d = smooth.win.alloc(572)
+        for (code, cmd) in [(7u32, Cmd.Listed), (26, .Listed), (21, .Listed), (13, .Refresh)] {
+            smooth.win.write<u32>(at + 4, code)
+            assert heard(at) == .Some(cmd.clone())
+        }
+        smooth.win.write<u32>(at + 4, 9)
+        assert heard(at) is .None
+        smooth.win.write<u32>(at + 4, 10)
+        assert heard(at) == .Some(Cmd.Listed)
+        smooth.win.write<u32>(at + 24, 572)
+        smooth.win.set_word(at, 4, d)
+        smooth.win.write<u32>(d + 516, 4)
+        smooth.win.put_bytes(d + 520, std.bytes.of_str("home"))
+        smooth.win.write<u32>(d + 560, MISMATCH)
+        assert heard(at) == .Some(Cmd.Joined("home", MISMATCH))
+        smooth.win.free(d)
+        smooth.win.free(at)
     } }
 }
 
@@ -81,11 +121,11 @@ test "a collection of one text" {
 test "a command that comes later" {
     provide { std.Unsafe } { provide { smooth.win.Base, Calls } {
         let me = Sender { q: smooth.win.Queue.new() }
-        later(me, 50, .Check("a", 3))
+        later(me, 50, .Check(1, 3))
         assert me.q.next() is .None
         let .Some((1, text)) = me.q.wait(5000) else { assert false; return }
         let c: Cmd = std.json.decode(text)?
-        assert c == Cmd.Check("a", 3)
+        assert c == Cmd.Check(1, 3)
     } }
 }
 
@@ -102,6 +142,16 @@ test "the network of this computer, untouched" {
             let now: Net = std.json.decode(text)?
             assert now.bars <= 4 && now.networks.is_empty() && now.failed is .None
             assert !now.online || !now.name.is_empty()
+            // Failing twice in the same way is said twice.
+            for _ in 0..2u64 {
+                tx.send(.Connect("no such network 7291", .None))
+                let told = false
+                while !told {
+                    let .Some((_, text)) = smooth.win.main_queue().wait(20000) else { assert false; return }
+                    let n: Net = std.json.decode(text)?
+                    told = n.failed is .Some(_) || n.wifi is .None
+                }
+            }
             tx.end()
 
             if wlan() is .Some(w) {

@@ -156,7 +156,7 @@ priv fn main_page(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whol
     }
 }
 priv fn network_tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
-    let name = if st.net.name.is_empty() { smooth.core.i18n.tr("Not connected") } else { st.net.name.clone() }
+    let name = if st.net.joining is .Some(_) { smooth.core.i18n.tr("Connecting…") } else if st.net.name.is_empty() { smooth.core.i18n.tr("Not connected") } else { st.net.name.clone() }
     if st.net.wifi is .Some(on) {
         if st.net.wireless || st.net.name.is_empty() {
             let glyph = if on { smooth.shell.views.bar.net_glyph(st) } else { smooth.shell.g.WIFI[0] }
@@ -179,7 +179,7 @@ priv fn bluetooth_tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State,
     } else {
         smooth.core.i18n.tr("On")
     }
-    wide(mut ui, r, smooth.shell.g.BLUETOOTH, "Bluetooth", sub, on, .Bluetooth(!on), if there { .Some(.Bluetooth) } else { .None })
+    wide(mut ui, r, smooth.shell.g.BLUETOOTH, "Bluetooth", sub, on, if there { .Bluetooth(!on) } else { .Url("ms-settings:bluetooth") }, if there { .Some(.Bluetooth) } else { .None })
 }
 priv fn sound_tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
     let glyph = smooth.shell.g.SPEAKER
@@ -252,7 +252,9 @@ priv fn bluetooth(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whol
     radio_head(mut ui, mut a, "Bluetooth", st.net.bluetooth, .Bluetooth(!on))
     ui.button(a.cut_bottom(36.0), .Some(smooth.shell.g.ADD), smooth.core.i18n.tr("Devices"), .Normal, .Url("ms-settings:bluetooth"))
     let _ = a.cut_bottom(10.0)
-    if !on {
+    if st.net.bluetooth is .None {
+        ui.empty(a, smooth.shell.g.BLUETOOTH, smooth.core.i18n.tr("No Bluetooth adapter"), smooth.core.i18n.tr("Windows does not see one"))
+    } else if !on {
         ui.empty(a, smooth.shell.g.BLUETOOTH, smooth.core.i18n.tr("Bluetooth is off"), "")
     } else if st.net.devices.is_empty() {
         ui.empty(a, smooth.shell.g.BLUETOOTH, smooth.core.i18n.tr("No paired devices"), "")
@@ -323,21 +325,37 @@ priv fn networks(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs
     let a = ui.p.area()
     for w in st.net.networks {
         let place = a.cut_top(48.0).inset(0.0, 2.0)
-        ui.spot(place, w.ssid, 12.0, if w.connected { .Disconnect } else { .Connect(w.ssid.clone(), w.secure && !w.known) })
-        let n = ui.last()
-        ui.out.spots[n].role = .Radio(w.connected)
+        let joining = st.net.joining is .Some(j) && j == w.ssid
+        let failed = st.net.failed is .Some(f) && f == w.ssid
+        // A click on the network in use does nothing, so nobody goes offline by accident.
+        if !w.connected && !joining {
+            let ask = w.secure && (!w.known || (failed && st.net.denied))
+            ui.spot(place, w.ssid, 12.0, if ask && w.lock is .Other { .Url("ms-availablenetworks:") } else { .Connect(w.ssid.clone(), ask) })
+            let n = ui.last()
+            ui.out.spots[n].role = .Radio(false)
+        }
         let r = place.inset(12.0, 0.0)
         let i: u64 = std.num.clamp(w.signal.to_u64() / 25, 1, 4)
         ui.p.icon(smooth.shell.g.WIFI[i], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text })
         let _ = r.cut_left(12.0)
-        if w.secure { ui.p.icon(smooth.shell.g.LOCK, r.cut_right(18.0), 11.0, c.faint) }
+        if w.connected {
+            ui.button(r.cut_right(96.0).center(96.0, 30.0), .None, smooth.core.i18n.tr("Disconnect"), .Normal, .Disconnect)
+            let n = ui.last()
+            ui.out.spots[n].label = "${w.ssid}: ${smooth.core.i18n.tr("Disconnect")}"
+            let _ = r.cut_right(8.0)
+        } else if w.secure {
+            ui.p.icon(smooth.shell.g.LOCK, r.cut_right(18.0), 11.0, c.faint)
+        }
         let (top, below) = (smooth.shapes.rect(r.x, r.y + 4.0, r.w, 20.0), smooth.shapes.rect(r.x, r.y + 22.0, r.w, 16.0))
         if w.connected {
             ui.text(w.ssid, top, 13.0, 600, c.text)
             ui.text(smooth.core.i18n.tr("Connected"), below, 11.5, 400, c.dim)
-        } else if st.net.failed is .Some(f) && f == w.ssid {
+        } else if joining {
+            ui.text(w.ssid, top, 13.0, 600, c.text)
+            ui.text(smooth.core.i18n.tr("Connecting…"), below, 11.5, 400, c.accent)
+        } else if failed {
             ui.text(w.ssid, top, 13.0, 400, c.text)
-            ui.text(smooth.core.i18n.tr("Could not connect"), below, 11.5, 400, c.warn)
+            ui.text(smooth.core.i18n.tr(if st.net.denied { "Wrong password" } else { "Could not connect" }), below, 11.5, 400, c.warn)
         } else {
             ui.text(w.ssid, r, 13.0, 400, c.text)
         }

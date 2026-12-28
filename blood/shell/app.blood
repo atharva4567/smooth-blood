@@ -526,9 +526,12 @@ pub fn App.tick(mut a: App, t: Tick) needs { World } {
             if q.char_count() >= 2 { smooth.shell.jobs.towns(q) }
         }
         .Rescan => {
-            if a.shows(.Quick(.Wifi)) || a.shows(.Quick(.Bluetooth)) {
+            if a.shows(.Quick(.Wifi)) {
                 a.to.net.send(.Scan)
-                a.after(.Rescan, 10_000)
+                a.after(.Rescan, 15_000)
+            } else if a.shows(.Quick(.Bluetooth)) {
+                a.to.net.send(.Devices)
+                a.after(.Rescan, 3000)
             }
         }
         .Weather => {
@@ -995,7 +998,7 @@ pub fn App.prepare(mut a: App, w: smooth.shell.state.What) needs { World } {
                     a.forget_password()
                     a.after(.Rescan, 0)
                 }
-                .Main => a.to.net.send(.Refresh)
+                .Main => a.to.net.send(.Devices)
                 _ => ()
             }
         }
@@ -1041,6 +1044,14 @@ pub fn App.close(mut a: App, back: bool) needs { World } {
     a.later(.Trim, 5000)
     if back && a.before != 0 && a.ours(smooth.platform.wins.foreground()) && smooth.platform.wins.exists(a.before) { smooth.platform.wins.activate(a.before) }
     a.before = 0
+}
+/// Says at once that a network is being joined.
+pub fn App.join(mut a: App, ssid: str, password: Option<str>) needs { World } {
+    a.st.net.failed = .None
+    a.st.net.denied = false
+    a.st.net.joining = .Some(ssid.clone())
+    a.dirty |= smooth.shell.views.NET
+    a.to.net.send(.Connect(ssid.clone(), password.clone()))
 }
 pub fn App.forget_password(mut a: App) {
     a.st.wifi_ask = .None

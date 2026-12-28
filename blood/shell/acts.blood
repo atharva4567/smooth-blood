@@ -200,11 +200,13 @@ pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } 
 
         .Wifi(on) => {
             a.st.net.wifi = .Some(on)
+            a.st.switches += 1
             a.to.net.send(.WifiPower(on))
             a.dirty |= smooth.shell.views.NET
         }
         .Bluetooth(on) => {
             a.st.net.bluetooth = .Some(on)
+            a.st.switches += 1
             a.to.net.send(.BluetoothPower(on))
             a.dirty |= smooth.shell.views.NET
         }
@@ -216,7 +218,7 @@ pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } 
                 a.dirty |= smooth.shell.views.VIEW
             } else {
                 a.st.wifi_ask = .None
-                a.to.net.send(.Connect(ssid.clone(), .None))
+                a.join(ssid, .None)
             }
         }
         .Disconnect => a.to.net.send(.Disconnect)
@@ -411,7 +413,16 @@ pub fn App.submit(mut a: App, f: smooth.shell.state.Field) needs { World } {
             }
         }
         .WifiPassword => {
-            if a.st.wifi_ask is .Some(ssid) { a.to.net.send(.Connect(ssid.clone(), .Some(a.st.draft(f)))) }
+            if a.st.wifi_ask.clone() is .Some(ssid) {
+                // No network has a shorter one, so there is no need to try.
+                if a.st.draft(f).char_count() < 8 {
+                    a.st.net.failed = .Some(ssid.clone())
+                    a.st.net.denied = true
+                    a.dirty |= smooth.shell.views.NET
+                    return
+                }
+                a.join(ssid, .Some(a.st.draft(f)))
+            }
             a.st.wifi_ask = .None
             a.emptied(f)
             a.set_field(.None)

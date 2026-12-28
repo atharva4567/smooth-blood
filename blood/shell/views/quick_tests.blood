@@ -57,7 +57,7 @@ test "quick settings show what there is" {
                             assert inner.edits.len() == 1 && smooth.shell.views.look_tests.has(inner, "Connect")
                             let n = smooth.shell.views.look_tests.spot(inner, "Lighthouse") ?? 99
                             assert inner.spots[n].act is .Connect(id, ask) && id == "Lighthouse" && ask
-                            assert inner.spots[0].act is .Disconnect && inner.spots[0].role == .Radio(true)
+                            assert inner.spots[0].act is .Disconnect && inner.spots[0].label == "Harbour: Disconnect"
                         }
                         if q == .Sound && k == 0 {
                             let n = smooth.shell.views.look_tests.spot(inner, "Player") ?? 99

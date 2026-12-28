@@ -305,6 +305,8 @@ pub struct State {
     pub levels: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0]
     pub sound: smooth.platform.audio.Sound = smooth.platform.audio.Sound {}
     pub net: smooth.platform.net.Net = smooth.platform.net.Net {}
+    /// How many times a radio was to be switched; `net.switched` follows.
+    pub switches: u32 = 0
     pub battery: Option<smooth.platform.power.Battery> = .None
     pub screens: Vec<smooth.platform.power.Screen> = Vec.new()
     pub mode: Option<smooth.platform.power.Mode> = .None
