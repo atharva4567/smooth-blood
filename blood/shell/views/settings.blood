@@ -85,7 +85,7 @@ priv fn row(mut l: List, ui: smooth.shell.ui.Ui, title: str, sub: str, ctl: f32)
     let r = l.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0)
     if l.dry { return .None }
     let c = ui.c
-    ui.p.fill(r, 14.0, c.card)
+    ui.plate(r, 16.0, c.card)
     let q = r.inset(16.0, 0.0)
     let w = q.w - ctl - 14.0
     if sub.is_empty() {
@@ -349,7 +349,7 @@ priv fn keys(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.Sta
         if row(mut l, ui, smooth.core.i18n.tr(what), "", 190.0) is .Some(q) {
             let w = ui.p.measure(k, 12.5, 600) + 20.0
             let r = smooth.shapes.rect(q.right() - w, q.cy() - 13.0, w, 26.0)
-            ui.p.fill(r, 8.0, ui.c.track)
+            ui.plate(r, 8.0, ui.c.track)
             ui.center(k, r, 12.5, 600, ui.c.dim)
         }
     }

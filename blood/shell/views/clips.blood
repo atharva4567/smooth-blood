@@ -57,7 +57,7 @@ priv fn foot(ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, place: smooth
     ui.right(n, a.cut_right(ui.p.measure(n, 11.5, 400) + 4.0), 11.5, 400, c.faint)
     for (key, what) in [("Enter", "Paste"), ("Ctrl + Enter", "Only copy"), ("Ctrl + P", "Keep"), ("Del", "Delete"), ("Esc", "Close")] {
         let k = a.cut_left(ui.p.measure(key, 11.0, 600) + 12.0)
-        ui.p.fill(k, 6.0, c.track)
+        ui.plate(k, 6.0, c.track)
         ui.center(key, k, 11.0, 600, c.dim)
         let _ = a.cut_left(7.0)
         let said = smooth.core.i18n.tr(what)
@@ -152,7 +152,7 @@ priv fn cell(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, i: smooth
     tile(mut ui, st, i, a, 11.0)
     if i.pinned {
         let b = smooth.shapes.rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0)
-        ui.p.fill(b, 10.0, c.accent)
+        ui.gem(b, 10.0, c.accent)
         ui.p.icon(smooth.shell.g.PIN, b, 10.0, c.on_accent)
     }
     let when = ago(i.at)
@@ -236,7 +236,7 @@ pub fn tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, i: smooth.
             .Image(_) => ()
         }
     }
-    ui.p.fill(r, radius, c.track)
+    ui.plate(r, radius, c.track)
     ui.p.icon(sign, r, (r.h * 0.4).min(22.0), c.dim)
 }
 
@@ -365,7 +365,7 @@ pub fn shot(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
     let a = ui.p.area().inset(SHOT_PAD, SHOT_PAD)
     let line = a.cut_bottom(SHOT_FOOT)
     let _ = a.cut_bottom(8.0)
-    ui.p.fill(a, 18.0, c.well)
+    ui.pool(a, 18.0, c.well)
     if ui.picture_of(st, "${smooth.shell.icons.BIG}$p") is .Some(b) {
         let (w, h) = fitted(b, a)
         let r = a.center(w, h)

@@ -58,3 +58,11 @@ test "strips and columns" {
     let c = r.columns(2, 10.0)
     assert c.len() == 2 && c[1] == rect(45.0, 10.0, 35.0, 30.0)
 }
+
+test "accents on light glass stay colours" {
+    for i in 0u64..24 {
+        let p = Palette.new(false, vivid(Color.from_hsl((i * 15).to_f32(), 0.9, 0.4)), 0.7)
+        assert p.accent.contrast(WHITE) >= 4.5
+        assert p.accent.hsl().s > 0.55
+    }
+}

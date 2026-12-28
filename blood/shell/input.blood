@@ -192,6 +192,12 @@ pub fn App.point(mut a: App, n: u64, at: Option<(f32, f32)>) needs { World } {
         a.pointer = .Some(Pointed { win, x, y })
         if a.screens[n].hit(a.st, x, y) is .Some(h) { hit = .Some(Spotted { win, slot: h.slot, place: h.place }) }
     }
+    if hit is .Some(h) && at is .Some((x, y)) {
+        let _ = a.on(n, h.slot, { _, cx, mut s =>
+            s.glass.light_at(x * cx.scale, y * cx.scale) catch { _ => () }
+            s.glass.shine_on(true, cx.motion.popover() * 2) catch { _ => () }
+        })
+    }
     let over_apps = if hit is .Some(h) { h.slot == .Bar(.Apps) } else { false }
     if hit == a.hover {
         if over_apps && at is .Some((x, _)) { a.screens[n].lens_to(x) }
@@ -203,7 +209,10 @@ pub fn App.point(mut a: App, n: u64, at: Option<(f32, f32)>) needs { World } {
     let same = if was is .Some(w) && hit is .Some(h) { w.win == h.win && w.slot == h.slot } else { false }
     // Another one: that one loses its highlight.
     if !same && was is .Some(w) && a.index(w.win) is .Some(k) {
-        let _ = a.on(k, w.slot, { st, cx, mut s => s.page.point(cx, st, .None) catch { _ => () } })
+        let _ = a.on(k, w.slot, { st, cx, mut s =>
+            s.page.point(cx, st, .None) catch { _ => () }
+            s.glass.shine_on(false, cx.motion.popover() * 3) catch { _ => () }
+        })
         if w.slot is .Bar(i) {
             a.screens[k].lift(a.st, i, false, a.motion)
             if i == .Apps { a.screens[k].magnify(.None, a.motion) }

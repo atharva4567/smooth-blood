@@ -71,7 +71,7 @@ priv struct Body {
     out: smooth.shell.ui.Out = smooth.shell.ui.Out {}
 }
 
-priv fn Body.new(cx: Cx, glow: smooth.shapes.Color, mark: smooth.shapes.Color, host: u64, area: smooth.shapes.Rect, total: f32) -> Body needs { smooth.win.Os } fails { smooth.win.Hr } {
+priv fn Body.new(cx: Cx, pal: smooth.shapes.Palette, host: u64, area: smooth.shapes.Rect, total: f32) -> Body needs { smooth.win.Os } fails { smooth.win.Hr } {
     let c = cx.gfx.compositor
     let k = cx.scale
     let a = px(area, k)
@@ -82,10 +82,11 @@ priv fn Body.new(cx: Cx, glow: smooth.shapes.Color, mark: smooth.shapes.Color, h
     smooth.compose.crop(clip.p)?
     let scroller = c.create_container_visual()?
     smooth.compose.add(clip.p, scroller.p)?
-    let hover = smooth.compose.Frame.new(cx.gfx, a.w, total * k, 0.0, glow)?
+    let hover = smooth.compose.Frame.new(cx.gfx, a.w, total * k, 0.0, pal.glow)?
+    hover.glint(cx.gfx, pal)?
     smooth.compose.add(scroller.p, hover.visual.p)?
     let thumb = c.create_sprite_visual()?
-    thumb.set_brush(smooth.compose.brush_of(c.create_color_brush_with_color(smooth.compose.ui_color(mark))?.p)?)?
+    thumb.set_brush(smooth.compose.brush_of(c.create_color_brush_with_color(smooth.compose.ui_color(pal.faint))?.p)?)?
     smooth.compose.visual(thumb.p)?.set_opacity(0.0)?
     smooth.compose.add(clip.p, thumb.p)?
     smooth.compose.add(host, clip.p)?
@@ -147,6 +148,7 @@ priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.
     if b.out.ring is .Some(r) {
         if b.ring.is_empty() {
             let f = smooth.compose.Frame.new(cx.gfx, b.area.w * k, b.total * k, (2.0 * k).round(), st.pal.accent)?
+            f.wash(cx.gfx, st.pal.accent)?
             smooth.compose.add(b.scroller.p, f.visual.p)?
             b.ring.push(f)
         }
@@ -334,7 +336,7 @@ priv fn Page.paint(mut s: Page, cx: Cx, st: smooth.shell.state.State, glass: smo
             let scroll: Option<f32> = if s.body.is_empty() { .None } else { .Some(s.body[0].scroll) }
             for b in mut s.body { b.drop() }
             s.body.clear()
-            let b = Body.new(cx, st.pal.glow, st.pal.faint, s.root.p, want.r, want.h)?
+            let b = Body.new(cx, st.pal, s.root.p, want.r, want.h)?
             if scroll is .Some(y) {
                 b.scroll = y.clamp(0.0, b.limit())
                 smooth.compose.glide(b.scroller.p, 0.0, -(b.scroll * k).round(), .None)?
@@ -355,6 +357,7 @@ priv fn Page.parts(mut s: Page, cx: Cx, st: smooth.shell.state.State) needs { St
     if s.out.ring is .Some(r) {
         if s.ring.is_empty() {
             let f = smooth.compose.Frame.new(cx.gfx, s.size.w, s.size.h, (2.0 * k).round(), st.pal.accent)?
+            f.wash(cx.gfx, st.pal.accent)?
             smooth.compose.add(s.root.p, f.visual.p)?
             s.ring.push(f)
         }
@@ -633,6 +636,7 @@ pub fn Page.point(mut s: Page, cx: Cx, st: smooth.shell.state.State, p: Option<s
         if place is .Chrome(_) {
             if s.hover.is_empty() {
                 let f = smooth.compose.Frame.new(cx.gfx, s.size.w, s.size.h, 0.0, st.pal.glow)?
+                f.glint(cx.gfx, st.pal)?
                 smooth.compose.add_above(s.root.p, f.visual.p, s.chrome.visual().p)?
                 s.hover.push(f)
             }
@@ -766,6 +770,7 @@ pub fn Surface.update(mut s: Surface, cx: Cx, st: smooth.shell.state.State, what
         // The selection frame crosses over from the old page.
         if ring is .Some(at) {
             let f = smooth.compose.Frame.new(cx.gfx, p.w, p.h, (2.0 * cx.scale).round(), st.pal.accent)?
+            f.wash(cx.gfx, st.pal.accent)?
             f.go(at, 12.0 * cx.scale, .None, 0)?
             smooth.compose.add(next.root.p, f.visual.p)?
             next.size = p

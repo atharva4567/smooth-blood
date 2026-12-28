@@ -10,7 +10,7 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, step: u8) 
     for i in 0..3u8 {
         let on = i == step
         let x = foot.x + i.to_f32() * 14.0 + if i > step { 14.0 } else { 0.0 }
-        ui.p.fill(smooth.shapes.rect(x, foot.cy() - 3.5, if on { 21.0 } else { 7.0 }, 7.0), 3.5, if on { c.accent } else { c.track })
+        if on { ui.gem(smooth.shapes.rect(x, foot.cy() - 3.5, 21.0, 7.0), 3.5, c.accent) } else { ui.p.fill(smooth.shapes.rect(x, foot.cy() - 3.5, 7.0, 7.0), 3.5, c.track) }
     }
     let next = foot.cut_right(140.0)
     match step {

@@ -113,7 +113,8 @@ priv fn lists(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, on: smoo
 priv fn media(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, t: smooth.platform.media.Track, r: smooth.shapes.Rect) needs { smooth.shell.state.View } {
     let c = ui.c
     let tint = smooth.shell.views.bar.music_color(st)
-    ui.p.fill_gradient(r, 18.0, [(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true)
+    ui.plate(r, 20.0, c.card)
+    ui.p.fill_across(r, 20.0, [(0.0, tint.alpha(0.34)), (0.6, tint.alpha(0.12)), (1.0, tint.alpha(0.04))])
     let a = r.inset(12.0, 12.0)
     let cover = a.cut_left(92.0)
     if st.cover is .Some(k) {
@@ -136,10 +137,9 @@ priv fn media(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, t: smoot
         let line = smooth.shapes.rect(a.x, a.y + 3.0, a.w, 14.0)
         let bar = smooth.shapes.rect(line.x, line.cy() - 2.0, line.w, 4.0)
         let v = (now / t.duration).to_f32()
-        ui.p.fill(bar, 2.0, c.track)
-        ui.p.fill(smooth.shapes.rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint)
+        ui.meter(bar, v, tint, c.track)
         if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3))
+            ui.bead(smooth.shapes.rect((bar.x + bar.w * v - 7.0).clamp(bar.x, bar.right() - 14.0), bar.cy() - 5.0, 14.0, 10.0))
             ui.out.spots.push(smooth.shell.ui.Spot { r: line, act: .Slide(.Seek), label: smooth.core.i18n.tr("Position"), role: .Slider, value: v })
         }
         ui.text(smooth.core.date.countdown(now.to_i64()), keys.cut_left(56.0), 11.5, 400, c.dim)
@@ -261,7 +261,7 @@ priv fn todo(mut ui: smooth.shell.ui.Ui, t: smooth.core.store.Todo, i: u64, row:
     let _ = r.cut_left(8.0)
     let b = r.cut_left(20.0).center(18.0, 18.0)
     if t.done {
-        ui.p.fill(b, 6.0, c.accent)
+        ui.gem(b, 6.0, c.accent)
         ui.p.icon(smooth.shell.g.CHECK, b, 11.0, c.on_accent)
     } else {
         ui.p.stroke(b, 6.0, 1.6, c.faint)
@@ -336,7 +336,7 @@ priv fn tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, i: smooth
     }
 }
 priv fn sign(ui: smooth.shell.ui.Ui, glyph: u16, r: smooth.shapes.Rect, radius: f32) needs { smooth.win.Os } {
-    ui.p.fill(r, radius, ui.c.track)
+    ui.plate(r, radius, ui.c.track)
     ui.p.icon(glyph, r, (r.h * 0.4).min(22.0), ui.c.dim)
 }
 
@@ -377,7 +377,7 @@ priv fn calendar(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, area:
 priv fn day(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, d: smooth.core.date.Date, q: smooth.shapes.Rect) needs { smooth.shell.state.View } {
     let c = ui.c
     let on = d == st.day
-    if on { ui.p.fill(q, 12.0, c.accent) } else if d == st.today() { ui.p.stroke(q, 12.0, 1.5, c.accent) }
+    if on { ui.gem(q, 12.0, c.accent) } else if d == st.today() { ui.p.stroke(q, 12.0, 1.5, c.accent) }
     let col = if on { c.on_accent } else if st.month && d.m != st.day.m { c.faint } else { c.text }
     ui.center("${d.d}", smooth.shapes.rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col)
     let n = std.num.min(st.agenda(d).len(), 3)
@@ -390,7 +390,7 @@ priv fn day(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, d: smooth.
 priv fn entry(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, e: smooth.shell.state.Entry, row: smooth.shapes.Rect, more: u64) needs { smooth.shell.state.View } {
     let c = ui.c
     let r = row
-    ui.p.fill(r, 11.0, c.card)
+    ui.plate(r, 13.0, c.card)
     let midnight = smooth.core.date.minutes(e.start) == 0 && (e.own is .Some(_) || (e.end > e.start && smooth.core.date.minutes(e.end) == 0))
     let all_day = e.end - e.start >= 86400 || midnight
     let past = if all_day { st.day < st.today() } else { std.num.max(e.end, e.start) < st.now }

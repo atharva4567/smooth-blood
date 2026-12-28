@@ -226,10 +226,26 @@ pub fn Painter.fill(p: Painter, a: smooth.shapes.Rect, radius: f32, col: smooth.
     if brush(p, col) is .Some(b) { p.dc.fill_rounded_rectangle(round_box(a, q), b) }
 }
 pub fn Painter.fill_gradient(p: Painter, a: smooth.shapes.Rect, radius: f32, stops: [(f32, smooth.shapes.Color)], horizontal: bool) needs { smooth.win.Os } {
+    if a.w <= 0.0 || a.h <= 0.0 || !p.sees(a) { return }
     let q = radius.min(a.w / 2.0).min(a.h / 2.0)
     let end = if horizontal { (a.right(), a.y) } else { (a.x, a.bottom()) }
     let b = gradient(p, stops, (a.x, a.y), end) catch { _ => return }
     p.dc.fill_rounded_rectangle(round_box(a, q), b)
+}
+/// A gradient from one corner to the opposite one.
+pub fn Painter.fill_across(p: Painter, a: smooth.shapes.Rect, radius: f32, stops: [(f32, smooth.shapes.Color)]) needs { smooth.win.Os } {
+    let q = radius.min(a.w / 2.0).min(a.h / 2.0)
+    let b = gradient(p, stops, (a.x, a.y), (a.right(), a.bottom())) catch { _ => return }
+    p.dc.fill_rounded_rectangle(round_box(a, q), b)
+}
+/// An outline whose colour changes on the way down, or from corner to corner.
+pub fn Painter.stroke_gradient(p: Painter, a: smooth.shapes.Rect, radius: f32, width: f32, stops: [(f32, smooth.shapes.Color)], across: bool) needs { smooth.win.Os } {
+    if !p.sees(a) { return }
+    let r = a.inset(width / 2.0, width / 2.0)
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    let q = (radius - width / 2.0).max(0.0).min(r.w / 2.0).min(r.h / 2.0)
+    let b = gradient(p, stops, (a.x, a.y), (if across { a.right() } else { a.x }, a.bottom())) catch { _ => return }
+    p.dc.draw_rounded_rectangle(round_box(r, q), b, width, 0)
 }
 pub fn Painter.stroke(p: Painter, a: smooth.shapes.Rect, radius: f32, width: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
     let a = a.inset(width / 2.0, width / 2.0)

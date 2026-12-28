@@ -50,7 +50,7 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
 
     let me = foot.cut_left(260.0)
     let pic = smooth.shapes.rect(me.x, me.cy() - 15.0, 30.0, 30.0)
-    ui.p.fill(pic, 15.0, c.accent)
+    ui.gem(pic, 15.0, c.accent)
     let name = if st.user.is_empty() { st.cfg.general.name.clone() } else { st.user.clone() }
     let initial = if name.is_empty() { "S" } else { smooth.core.i18n.capital(smooth.core.edit.part(name, 0, 1)) }
     ui.center(initial, pic, 13.5, 600, c.on_accent)
@@ -119,7 +119,7 @@ priv fn results(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, area: 
     let keys: Vec<(str, str)> = [("Enter", smooth.core.i18n.tr("Open")), ("Ctrl + Enter", smooth.core.i18n.tr("As administrator")), ("↑ ↓", smooth.core.i18n.tr("Choose")), ("Esc", smooth.core.i18n.tr("Close"))]
     for (key, what) in keys {
         let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0)
-        ui.p.fill(k, 6.0, c.track)
+        ui.plate(k, 6.0, c.track)
         ui.center(key, k, 11.0, 600, c.dim)
         let _ = foot.cut_left(7.0)
         let w = ui.p.measure(what, 11.5, 400) + 18.0

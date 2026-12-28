@@ -148,7 +148,46 @@ pub fn Ui.para(ui: Ui, s: str, r: smooth.shapes.Rect, size: f32, color: smooth.s
     ui.p.text(s, smooth.shapes.rect(r.x, r.y, r.w, h.min(r.h) + 1.0), smooth.compose.TextStyle { size, weight: 400, color, wrap: true })
     h
 }
-pub fn Ui.card(ui: Ui, r: smooth.shapes.Rect) needs { smooth.win.Os } { ui.p.fill(r, 16.0, ui.c.card) }
+pub fn Ui.card(ui: Ui, r: smooth.shapes.Rect) needs { smooth.win.Os } { ui.plate(r, 18.0, ui.c.card) }
+
+// What everything is made of, under the same lamp as the glass itself.
+
+/// Lies on the glass: a little brighter above, with a lit edge.
+pub fn Ui.plate(ui: Ui, r: smooth.shapes.Rect, radius: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    let w = smooth.shapes.WHITE
+    ui.p.fill_gradient(r, radius, [(0.0, col.alpha((col.a * 1.35).min(1.0))), (1.0, col.alpha(col.a * 0.72))], false)
+    let k: f32 = if ui.c.dark { 1.0 } else { 3.6 }
+    ui.p.stroke_gradient(r, radius, 1.0, [(0.0, w.alpha(0.2 * k)), (0.35, w.alpha(0.055 * k)), (0.8, w.alpha(0.03 * k)), (1.0, w.alpha(0.09 * k))], true)
+}
+/// Sunk into the glass: shade under the upper edge, light on the lower one.
+pub fn Ui.pool(ui: Ui, r: smooth.shapes.Rect, radius: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    let s = ui.c.shade
+    ui.p.fill(r, radius, col)
+    ui.p.fill_gradient(r, radius, [(0.0, s.alpha(s.a * 0.42)), (0.5, s.alpha(s.a * 0.08)), (1.0, s.alpha(0.0))], false)
+    ui.p.stroke_gradient(r, radius, 1.0, [(0.0, s), (0.5, s.alpha(s.a * 0.2)), (1.0, smooth.shapes.WHITE.alpha(if ui.c.dark { 0.13 } else { 0.7 }))], false)
+}
+/// Coloured glass with light in it.
+pub fn Ui.gem(ui: Ui, r: smooth.shapes.Rect, radius: f32, col: smooth.shapes.Color) needs { smooth.win.Os } {
+    let w = smooth.shapes.WHITE
+    let top = col.mix(w.alpha(col.a), if ui.c.dark { 0.2 } else { 0.1 })
+    ui.p.fill_gradient(r, radius, [(0.0, top), (0.55, col), (1.0, col.mix(smooth.shapes.BLACK.alpha(col.a), 0.1))], false)
+    ui.p.stroke_gradient(r, radius, 1.0, [(0.0, w.alpha(0.6 * col.a)), (0.4, w.alpha(0.14 * col.a)), (1.0, w.alpha(0.26 * col.a))], true)
+}
+/// A drop to take hold of.
+pub fn Ui.bead(ui: Ui, r: smooth.shapes.Rect) needs { smooth.win.Os } {
+    let q = r.h / 2.0
+    for i in 0..3 {
+        let g = 2.4 - i.to_f32() * 0.8
+        ui.p.fill(smooth.shapes.rect(r.x - g, r.y - g + 1.2, r.w + g * 2.0, r.h + g * 2.0), q + g, smooth.shapes.BLACK.alpha(0.07))
+    }
+    ui.p.fill_gradient(r, q, [(0.0, smooth.shapes.WHITE), (1.0, smooth.shapes.rgb(0xe4e6ee))], false)
+}
+/// How much of something there is.
+pub fn Ui.meter(ui: Ui, r: smooth.shapes.Rect, value: f32, col: smooth.shapes.Color, track: smooth.shapes.Color) needs { smooth.win.Os } {
+    let q = r.h / 2.0
+    ui.pool(r, q, track)
+    if value > 0.0 { ui.gem(smooth.shapes.rect(r.x, r.y, (r.w * value.min(1.0)).max(r.h), r.h), q, col) }
+}
 
 /// Make an area clickable. What else is to be known about it goes into `last`.
 pub fn Ui.spot(mut ui: Ui, r: smooth.shapes.Rect, label: str, glow: f32, move act: smooth.shell.state.Act) {
@@ -168,7 +207,11 @@ pub fn Ui.button(mut ui: Ui, r: smooth.shapes.Rect, glyph: Option<u16>, label: s
         .Quiet => (smooth.shapes.BLACK.alpha(0.0), ui.c.dim)
     }
     let q = (r.h / 2.0).min(14.0)
-    ui.p.fill(r, q, bg)
+    match kind {
+        .Primary => ui.gem(r, q, bg)
+        .Normal => ui.plate(r, q, bg)
+        .Quiet => ()
+    }
     if glyph is .Some(gl) {
         if label.is_empty() {
             ui.p.icon(gl, r, 14.0, fg)
@@ -186,17 +229,20 @@ pub fn Ui.button(mut ui: Ui, r: smooth.shapes.Rect, glyph: Option<u16>, label: s
 }
 pub fn Ui.toggle(mut ui: Ui, r: smooth.shapes.Rect, on: bool, label: str, move act: smooth.shell.state.Act) needs { smooth.win.Os } {
     let t = smooth.shapes.rect(r.right() - 42.0, r.cy() - 12.0, 42.0, 24.0)
-    ui.p.fill(t, 12.0, if on { ui.c.accent } else { ui.c.track })
-    let x = if on { t.right() - 12.0 } else { t.x + 12.0 }
-    ui.p.circle(x, t.cy(), 8.5, if on { ui.c.on_accent } else { ui.c.dim })
+    if on { ui.gem(t, 12.0, ui.c.accent) } else { ui.pool(t, 12.0, ui.c.track) }
+    // Wider than tall, like a drop that has run to one side.
+    ui.bead(smooth.shapes.rect(if on { t.right() - 25.0 } else { t.x + 3.0 }, t.y + 3.0, 22.0, 18.0))
     ui.out.spots.push(Spot { r, act, label: label.clone(), glow: .Some(12.0), role: .Toggle(on) })
 }
 /// A thick slider with an icon inside.
 pub fn Ui.slider(mut ui: Ui, r: smooth.shapes.Rect, value: f32, glyph: Option<u16>, label: str, move slide: smooth.shell.state.Slide) needs { smooth.win.Os } {
     let v = value.clamp(0.0, 1.0)
     let q = r.h / 2.0
-    ui.p.fill(r, q, ui.c.track)
-    ui.p.fill(smooth.shapes.rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h), q, ui.c.accent)
+    let end = r.x + r.h + (r.w - r.h) * v
+    ui.pool(r, q, ui.c.track)
+    ui.gem(smooth.shapes.rect(r.x, r.y, end - r.x, r.h), q, ui.c.accent)
+    // Something to take hold of, where there is room beside the icon.
+    if end - r.x > r.h * 1.5 { ui.p.fill(smooth.shapes.rect(end - q * 0.75, r.cy() - r.h * 0.19, 3.0, r.h * 0.38), 1.5, ui.c.on_accent.alpha(0.6)) }
     if glyph is .Some(gl) { ui.p.icon(gl, smooth.shapes.rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), ui.c.on_accent) }
     ui.out.spots.push(Spot { r, act: .Slide(slide), label: label.clone(), role: .Slider, value: v })
 }
@@ -208,19 +254,21 @@ pub struct Choice {
     pub act: smooth.shell.state.Act
 }
 pub fn Ui.segments(mut ui: Ui, r: smooth.shapes.Rect, move items: Vec<Choice>) needs { smooth.win.Os } {
-    ui.p.fill(r, 12.0, ui.c.well)
+    ui.pool(r, 12.0, ui.c.well)
     let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0)
     for i in 0..items.len() {
         let on = items[i].on
         let label = items[i].label.clone()
-        if on { ui.p.fill(cells[i], 9.5, ui.c.raised) }
+        if on { ui.plate(cells[i], 9.5, ui.c.raised) }
         ui.center(label, cells[i].inset(4.0, 0.0), 12.5, if on { 600 } else { 400 }, if on { ui.c.text } else { ui.c.dim })
         ui.out.spots.push(Spot { r: cells[i], act: items[i].act.clone(), label, glow: .Some(9.5), role: .Radio(on) })
     }
 }
 pub fn Ui.field(mut ui: Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect, f: smooth.shell.state.Field, placeholder: str, glyph: Option<u16>, size: f32) needs { smooth.win.Os } {
     let on = st.field == .Some(f)
-    ui.p.fill(r, (r.h / 2.0).min(14.0), if on { ui.c.raised } else { ui.c.well })
+    let q = (r.h / 2.0).min(14.0)
+    ui.pool(r, q, ui.c.well)
+    if on { ui.p.stroke(r, q, 1.5, ui.c.accent.alpha(0.75)) }
     let a = r.inset(14.0, 0.0)
     if glyph is .Some(gl) {
         ui.p.icon(gl, a.cut_left(18.0), 15.0, ui.c.dim)

@@ -53,6 +53,16 @@ pub fn Frame.color(f: Frame, gfx: Gfx, col: smooth.shapes.Color) needs { smooth.
     let b = plain(gfx.compositor, col)?
     if f.line > 0.0 { f.shape.set_stroke_brush(b)? } else { f.shape.set_fill_brush(b)? }
 }
+/// An outline with a breath of its colour inside.
+pub fn Frame.wash(f: Frame, gfx: Gfx, col: smooth.shapes.Color) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    f.shape.set_fill_brush(plain(gfx.compositor, col.alpha(col.a * 0.11))?)?
+}
+/// A filled highlight gets an edge that catches the light, like a drop.
+pub fn Frame.glint(f: Frame, gfx: Gfx, p: smooth.shapes.Palette) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    f.shape.set_stroke_thickness(1.0)?
+    let w = smooth.shapes.WHITE
+    f.shape.set_stroke_brush(along(gfx.compositor, 1.0, if p.dark { [(0.0, w.alpha(0.34)), (0.5, w.alpha(0.05)), (1.0, w.alpha(0.17))] } else { [(0.0, w), (0.5, w.alpha(0.35)), (1.0, w.alpha(0.8))] })?)?
+}
 pub fn Frame.at(f: Frame) -> Option<smooth.shapes.Rect> { f.place }
 /// Glides when it is already showing, otherwise appears in place.
 pub fn Frame.go(mut f: Frame, r: smooth.shapes.Rect, radius: f32, on: Option<smooth.motion.Spring>, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {

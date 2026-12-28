@@ -187,6 +187,9 @@ pub fn Motion.hop(m: Motion) -> u64 { if m.style is .Calm { 0 } else { time_of(m
 /// Light spreading from a click.
 pub fn Motion.bloom(m: Motion) -> u64 { time_of(m, 420.0) }
 
+/// A gleam passing over glass that opens; not for those who like it calm.
+pub fn Motion.sweep(m: Motion) -> u64 { if m.style is .Calm { 0 } else { time_of(m, 950.0) } }
+
 /// A picture on its way across the screen; not at all for those who like it calm.
 pub fn Motion.flight(m: Motion) -> u64 { if m.style is .Calm { 0 } else { time_of(m, 560.0) } }
 

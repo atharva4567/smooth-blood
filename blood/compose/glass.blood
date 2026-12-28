@@ -79,10 +79,18 @@ pub struct Glass {
     props: smooth.win.ICompositionPropertySet
     backdrop: smooth.win.ISpriteVisual
     tint: smooth.win.ISpriteVisual
+    /// Light lying on the tint, from corner to corner.
+    sheen: smooth.win.ISpriteVisual
+    /// Light under the pointer, inside the glass and along its edge.
+    beam: smooth.win.ISpriteVisual
+    halo: smooth.win.IShapeVisual
+    lit: smooth.win.ICompositionSpriteShape
     shadow: smooth.win.ISpriteVisual
     rim: smooth.win.IShapeVisual
     /// The line of the rim.
     edge: smooth.win.ICompositionSpriteShape
+    /// The thickness of the glass, seen just inside the rim.
+    bevel: smooth.win.ICompositionSpriteShape
     body: smooth.win.IContainerVisual
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: smooth.win.IContainerVisual
@@ -94,6 +102,7 @@ pub struct Glass {
     shown: bool
     pressed: bool
     lifted: f32
+    bright: bool
     fade_until: Option<u64>
     /// Blurs what other glass of the same window shows underneath.
     frost: Option<smooth.win.ISpriteVisual>
@@ -127,6 +136,17 @@ priv fn clip_to(c: smooth.win.ICompositor, v: u64, geo: u64) needs { smooth.win.
     let clip = smooth.win.ICompositor6.of(c.p)?.create_geometric_clip_with_geometry(geometry(geo)?)?
     visual(v)?.set_clip(smooth.win.query(clip.p, smooth.win.IID_ICompositionClip)?)?
 }
+/// An outline of the glass, `inside` its edge and `width` thick.
+priv fn outline(c: smooth.win.ICompositor, props: smooth.win.ICompositionPropertySet, inside: f32, width: f32) -> smooth.win.ICompositionSpriteShape needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let i = inside + width / 2.0
+    let line = rounded(c)?
+    animate(line.p, "Offset", formula(c, "Vector2(g.px - g.w * g.ax + $i, g.py - g.h * g.ay + $i)", "g", props.p)?)?
+    animate(line.p, "Size", formula(c, "Vector2(Max(g.w - ${i * 2.0}, 0), Max(g.h - ${i * 2.0}, 0))", "g", props.p)?)?
+    animate(line.p, "CornerRadius", formula(c, "Vector2(Max(Min(g.r, g.h / 2) - $i, 0), Max(Min(g.r, g.h / 2) - $i, 0))", "g", props.p)?)?
+    let s = smooth.win.ICompositor5.of(c.p)?.create_sprite_shape_with_geometry(geometry(line.p)?)?
+    s.set_stroke_thickness(width)?
+    s
+}
 /// Puts a shape into a shape visual.
 priv fn add_shape(v: smooth.win.IShapeVisual, shape: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
     let list = smooth.win.List.of(v.shapes()?, smooth.win.IID_IVector_CompositionShape)?
@@ -139,6 +159,8 @@ pub fn Glass.new(gfx: Gfx, width: f32, height: f32) -> Glass needs { smooth.win.
     for n in names() { props.insert_scalar(n, 0.0)? }
     props.insert_scalar("ax", 0.0)?
     props.insert_scalar("ay", 0.0)?
+    // Where the light is, and how far a passing gleam is from there.
+    for n in ["lx", "ly", "sweep"] { props.insert_scalar(n, 0.0)? }
     let full = smooth.win.Vector2 { x: width, y: height }
     let size = formula(c, EXTENT, "g", props.p)?
     let place = formula(c, PLACE, "g", props.p)?
@@ -155,7 +177,9 @@ pub fn Glass.new(gfx: Gfx, width: f32, height: f32) -> Glass needs { smooth.win.
     clip_to(c, body.p, geo.p)?
     let backdrop = c.create_sprite_visual()?
     let tint = c.create_sprite_visual()?
-    for v in [backdrop, tint] {
+    let sheen = c.create_sprite_visual()?
+    let beam = c.create_sprite_visual()?
+    for v in [backdrop, tint, sheen, beam] {
         animate(v.p, "Offset", place)?
         animate(v.p, "Size", size)?
         add(body.p, v.p)?
@@ -166,17 +190,20 @@ pub fn Glass.new(gfx: Gfx, width: f32, height: f32) -> Glass needs { smooth.win.
 
     let rim = smooth.win.ICompositor5.of(c.p)?.create_shape_visual()?
     visual(rim.p)?.set_size(full)?
-    let line = rounded(c)?
-    animate(line.p, "Offset", formula(c, "Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)", "g", props.p)?)?
-    animate(line.p, "Size", formula(c, "Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))", "g", props.p)?)?
-    animate(line.p, "CornerRadius", formula(c, "Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)", "g", props.p)?)?
-    let edge = smooth.win.ICompositor5.of(c.p)?.create_sprite_shape_with_geometry(geometry(line.p)?)?
-    edge.set_stroke_thickness(1.0)?
+    let bevel = outline(c, props, 1.0, 2.5)?
+    let edge = outline(c, props, 0.0, 1.0)?
+    add_shape(rim, bevel.p)?
     add_shape(rim, edge.p)?
+    let halo = smooth.win.ICompositor5.of(c.p)?.create_shape_visual()?
+    visual(halo.p)?.set_size(full)?
+    let lit = outline(c, props, 0.0, 1.5)?
+    add_shape(halo, lit.p)?
+    for v in [beam.p, halo.p] { visual(v)?.set_opacity(0.0)? }
 
     add(root.p, shadow.p)?
     add(root.p, body.p)?
     add(root.p, rim.p)?
+    add(root.p, halo.p)?
     add(root.p, above.p)?
     visual(root.p)?.set_is_visible(false)?
     let values: Vec<smooth.motion.Animated> = []
@@ -187,9 +214,14 @@ pub fn Glass.new(gfx: Gfx, width: f32, height: f32) -> Glass needs { smooth.win.
         props: props.keep()
         backdrop: backdrop.keep()
         tint: tint.keep()
+        sheen: sheen.keep()
+        beam: beam.keep()
+        halo: halo.keep()
+        lit: lit.keep()
         shadow: shadow.keep()
         rim: rim.keep()
         edge: edge.keep()
+        bevel: bevel.keep()
         body: body.keep()
         content: content.keep()
         above: above.keep()
@@ -198,6 +230,7 @@ pub fn Glass.new(gfx: Gfx, width: f32, height: f32) -> Glass needs { smooth.win.
         shown: false
         pressed: false
         lifted: 0.0
+        bright: false
         fade_until: .None
         frost: .None
     }
@@ -206,7 +239,7 @@ pub fn Glass.new(gfx: Gfx, width: f32, height: f32) -> Glass needs { smooth.win.
 pub fn Glass.drop(g: Glass) needs { smooth.win.Os } {
     take_out(g.root.p)
     if g.frost is .Some(f) { f.drop() }
-    for p in [g.root.p, g.props.p, g.backdrop.p, g.tint.p, g.shadow.p, g.rim.p, g.edge.p, g.body.p, g.content.p, g.above.p] { smooth.win.release(p) }
+    for p in [g.root.p, g.props.p, g.backdrop.p, g.tint.p, g.sheen.p, g.beam.p, g.halo.p, g.lit.p, g.shadow.p, g.rim.p, g.edge.p, g.bevel.p, g.body.p, g.content.p, g.above.p] { smooth.win.release(p) }
 }
 /// Removes a visual from whatever holds it.
 pub fn take_out(v: u64) needs { smooth.win.Os } { remove(v) catch { _ => () } }
@@ -237,13 +270,36 @@ priv fn effect_brush(c: smooth.win.ICompositor, name: str, saturate: Option<f32>
     made.set_source_parameter(name, brush_of(below)?)?
     brush_of(made.p)?
 }
-priv fn downwards(c: smooth.win.ICompositor, top: smooth.shapes.Color, bottom: smooth.shapes.Color) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+priv fn downwards(c: smooth.win.ICompositor, top: smooth.shapes.Color, bottom: smooth.shapes.Color) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } { along(c, 0.0, [(0.0, top), (1.0, bottom)])? }
+/// Colours on the way down, and `x` to the side by the time they get there.
+priv fn along(c: smooth.win.ICompositor, x: f32, colours: [(f32, smooth.shapes.Color)]) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
     let b = smooth.win.ICompositor4.of(c.p)?.create_linear_gradient_brush()?
     b.set_start_point(smooth.win.Vector2 { x: 0.0, y: 0.0 })?
-    b.set_end_point(smooth.win.Vector2 { x: 0.0, y: 1.0 })?
-    stop(c, b.p, 0.0, top)?
-    stop(c, b.p, 1.0, bottom)?
+    b.set_end_point(smooth.win.Vector2 { x, y: 1.0 })?
+    for (at, col) in colours { stop(c, b.p, at, col)? }
     brush_of(b.p)?
+}
+/// How light falls on the rim: from the top left, with an echo in the opposite corner. The same
+/// for everything, so that all glass seems to lie under one lamp.
+pub fn lit_rim(p: smooth.shapes.Palette) -> [(f32, smooth.shapes.Color); 5] {
+    [(0.0, p.gleam), (0.22, p.rim.mix(p.gleam, 0.22)), (0.5, p.rim), (0.82, p.rim.mix(p.gleam, 0.12)), (1.0, p.gleam.alpha(p.gleam.a * 0.6))]
+}
+/// What lies on the tint: light where it comes in, colour where it gathers.
+pub fn lit_face(p: smooth.shapes.Palette) -> [(f32, smooth.shapes.Color); 5] {
+    [(0.0, p.sheen), (0.2, p.sheen.alpha(p.sheen.a * 0.36)), (0.46, p.sheen.alpha(0.0)), (0.74, p.aura.alpha(p.aura.a * 0.4)), (1.0, p.aura_far)]
+}
+/// The glass seen from the side: bright above, dark in the middle, a little light below.
+pub fn lit_bevel(p: smooth.shapes.Palette) -> [(f32, smooth.shapes.Color); 4] {
+    let w = smooth.shapes.WHITE
+    let k: f32 = if p.dark { 1.0 } else { 3.2 }
+    [(0.0, w.alpha(0.13 * k)), (0.3, w.alpha(0.03 * k)), (0.72, w.alpha(0.015 * k)), (1.0, w.alpha(0.07 * k))]
+}
+/// Round light around where the pointer is, `reach` pixels wide.
+priv fn Glass.around(g: Glass, col: smooth.shapes.Color, reach: f32) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let b = light(g.gfx.compositor, col)?
+    animate(b, "EllipseCenter", g.expr("Vector2((g.lx + g.sweep - g.px + g.w * g.ax) / Max(g.w, 1), (g.ly - g.py + g.h * g.ay) / Max(g.h, 1))")?)?
+    animate(b, "EllipseRadius", g.expr("Vector2($reach / Max(g.w, 1), $reach / Max(g.h, 1))")?)?
+    b
 }
 /// Adds a colour to a gradient.
 priv fn stop(c: smooth.win.ICompositor, gradient: u64, at: f32, col: smooth.shapes.Color) -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
@@ -292,7 +348,12 @@ pub fn Glass.style(g: Glass, s: GlassStyle, p: smooth.shapes.Palette) needs { Dr
         animate(g.backdrop.p, "Size", g.expr(EXTENT)?)?
     }
     g.tint.set_brush(downwards(c, p.tint_top, p.tint_bottom)?)?
-    g.edge.set_stroke_brush(downwards(c, p.rim, p.rim.alpha(p.rim.a * 0.3))?)?
+    g.sheen.set_brush(along(c, 1.0, lit_face(p))?)?
+    g.edge.set_stroke_brush(along(c, 1.0, lit_rim(p))?)?
+    g.bevel.set_stroke_brush(along(c, 0.0, lit_bevel(p))?)?
+    // As wide as the shadow reaches, so it grows with the interface.
+    g.beam.set_brush(g.around(p.beam, s.shadow_reach * 5.0)?)?
+    g.lit.set_stroke_brush(g.around(p.gleam.alpha(0.95), s.shadow_reach * 3.0)?)?
 
     g.shadow.set_brush(brush_of(s.shadow.p)?)?
     let r = s.shadow_reach
@@ -303,6 +364,7 @@ pub fn Glass.style(g: Glass, s: GlassStyle, p: smooth.shapes.Palette) needs { Dr
 pub fn Glass.resize_overlay(g: Glass, w: f32, h: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
     let s = smooth.win.Vector2 { x: w, y: h }
     visual(g.rim.p)?.set_size(s)?
+    visual(g.halo.p)?.set_size(s)?
     visual(g.body.p)?.set_size(s)?
 }
 
@@ -372,6 +434,32 @@ pub fn Glass.press(mut g: Glass, down: bool, on: Option<smooth.motion.Spring>) n
     let r = g.target().rect
     visual(g.root.p)?.set_center_point(smooth.win.Vector3 { x: r.cx(), y: r.cy() })?
     scale(g.root.p, .None, if down { 0.955 } else { 1.0 }, on, 0)?
+}
+/// The pointer is here: the light goes along.
+pub fn Glass.light_at(g: Glass, x: f32, y: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    g.props.insert_scalar("lx", x)?
+    g.props.insert_scalar("ly", y)?
+}
+/// Light up under the pointer, or go dark again.
+pub fn Glass.shine_on(mut g: Glass, on: bool, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if g.bright == on { return }
+    g.bright = on
+    if on { put(g.props.p, "sweep", 0.0)? }
+    for v in [g.beam.p, g.halo.p] { fade(v, .None, if on { 1.0 } else { 0.0 }, time, 0)? }
+}
+/// A gleam passes over glass that has just opened, once. With the pointer already there the light
+/// comes flying in and stays with it.
+pub fn Glass.sweep(g: Glass, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if time == 0 { return }
+    let c = g.gfx.compositor
+    let r = g.target().rect
+    if g.bright {
+        animate(g.props.p, "sweep", keyed(c, [(0.0, -r.w, 0), (1.0, 0.0, bezier(c, 0.45, 0.0, 0.2, 1.0)?)], span(time))?)?
+        return
+    }
+    g.light_at(r.cx(), r.y + r.h * 0.12)?
+    animate(g.props.p, "sweep", keyed(c, [(0.0, -r.w * 0.75, 0), (0.98, r.w * 0.75, bezier(c, 0.4, 0.0, 0.3, 1.0)?), (1.0, 0.0, 0)], span(time))?)?
+    for v in [g.beam.p, g.halo.p] { animate(v, "Opacity", keyed(c, [(0.0, 0.0, 0), (0.3, 0.9, 0), (0.94, 0.0, 0), (1.0, 0.0, 0)], span(time))?)? }
 }
 /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
 pub fn Glass.lift(mut g: Glass, dy: f32, on: Option<smooth.motion.Spring>) needs { smooth.win.Os } fails { smooth.win.Hr } {

@@ -338,6 +338,7 @@ pub fn Overlay.refresh(mut o: Overlay, st: smooth.shell.state.State, motion: smo
             // Growing swings a little, going back does not.
             let spring: Option<smooth.motion.Spring> = if held || unseen { .None } else if panel is .None && r.w <= b.s.rect.w && r.h <= b.s.rect.h { motion.retreat() } else { motion.panel() }
             b.s.update(cx, st, what, r, dirty, spring)?
+            if opens { b.s.glass.sweep(motion.sweep())? }
             if opens || held {
                 b.s.glass.lift(0.0, motion.feedback())?
                 // Panels lie above the other islands.
@@ -434,6 +435,7 @@ priv fn Deck.settle(d: Deck, st: smooth.shell.state.State, style: smooth.compose
         let (x, y) = if p.what is .Menu(_) { (p.from.x, p.from.y) } else if anchor.1 == 0.5 { (r.cx(), r.cy()) } else { (p.from.cx(), if d.bottom { r.bottom() } else { r.y }) }
         let time = motion.popover()
         s.glass.pop_in(x * d.cx.scale, y * d.cx.scale, if p.what is .Switcher { time / 10 * 6 } else { time })?
+        if !(p.what is .Tip(_) | .Menu(_) | .Switcher | .Carried(_)) { s.glass.sweep(motion.sweep())? }
         slot.push(move s)
     } else {
         while slot.try_pop() is .Some(s) {

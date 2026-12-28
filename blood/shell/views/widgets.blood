@@ -135,8 +135,7 @@ priv fn disks(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole: s
         ui.text(name, t, 13.0, 600, c.text)
         let b = smooth.shapes.rect(q.x, q.bottom() - 10.0, q.w, 7.0)
         let v = 1.0 - d.free.to_f32() / std.num.max(d.total, 1).to_f32()
-        ui.p.fill(b, 3.5, c.track)
-        ui.p.fill(smooth.shapes.rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, smooth.shell.views.bar.load_color(c, v))
+        ui.meter(b, v, smooth.shell.views.bar.load_color(c, v), c.track)
         ui.spot(r, name, 16.0, .Url("${d.letter}:\\"))
     }
     let _ = a.cut_top(6.0)
@@ -257,7 +256,7 @@ priv fn days(ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, w: smooth.cor
         ui.right(smooth.shell.views.bar.degrees(st, d.low), r.cut_left(38.0), 12.5, 400, c.dim)
         ui.right(smooth.shell.views.bar.degrees(st, d.high), r.cut_right(36.0), 12.5, 600, c.text)
         let b = smooth.shapes.rect(r.x + 10.0, r.cy() - 2.5, r.w - 14.0, 5.0)
-        ui.p.fill(b, 2.5, c.track)
+        ui.pool(b, 2.5, c.track)
         ui.p.fill_gradient(smooth.shapes.rect(b.x + b.w * (d.low - lo) / k, b.y, (b.w * (d.high - d.low) / k).max(5.0), 5.0), 2.5, [(0.0, c.accent), (1.0, c.warn)], true)
     }
 }
@@ -382,8 +381,7 @@ priv fn window(ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, place: smoo
     ui.right(when, t.cut_right(ui.p.measure(when, 12.0, 400) + 6.0), 12.0, 400, c.faint)
     ui.text(window_name(w), t, 13.0, 400, c.dim)
     let bar = smooth.shapes.rect(l.x, l.y + 5.0, l.w, 7.0)
-    ui.p.fill(bar, 3.5, smooth.shell.views.bar.load_track(c, v))
-    if shown > 0.0 { ui.p.fill(smooth.shapes.rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(7.0), 7.0), 3.5, smooth.shell.views.bar.load_color(c, v)) }
+    ui.meter(bar, shown, smooth.shell.views.bar.load_color(c, v), smooth.shell.views.bar.load_track(c, v))
     // Where an even pace would be by now.
     if w.gone(now) is .Some(g) {
         let x = bar.x + bar.w * st.cfg.ai.shown(g)
@@ -477,10 +475,10 @@ priv fn week(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, day: smoo
         let on = d == day
         let v = st.screen.total(d).to_f32() / most.to_f32()
         let bar = smooth.shapes.rect(r.x + 4.0, r.y, r.w - 8.0, r.h - 24.0)
-        ui.p.fill(bar, 8.0, c.card)
+        ui.pool(bar, 8.0, c.card)
         if v > 0.0 {
             let h = (bar.h * v).max(8.0)
-            ui.p.fill(smooth.shapes.rect(bar.x, bar.bottom() - h, bar.w, h), 8.0, if on { c.accent } else { c.accent.alpha(0.38) })
+            ui.gem(smooth.shapes.rect(bar.x, bar.bottom() - h, bar.w, h), 8.0, if on { c.accent } else { c.accent.alpha(0.38) })
         }
         let short = smooth.core.i18n.weekday_short(d.weekday()).replace(".", "")
         ui.center(short, smooth.shapes.rect(r.x - 4.0, r.bottom() - 19.0, r.w + 8.0, 16.0), 11.0, if on { 600 } else { 400 }, if on { c.text } else { c.faint })
@@ -499,7 +497,7 @@ priv fn app_windows(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, id
         let w = list[n].clone()
         let r = smooth.shapes.rect(13.0 + (n % 4).to_f32() * 236.0, 13.0 + (n / 4).to_f32() * 176.0, PREVIEW.0, PREVIEW.1)
         let on = w.hwnd == st.active
-        if on { ui.p.fill(r, 15.0, ui.c.accent.alpha(0.18)) }
+        if on { ui.plate(r, 15.0, ui.c.accent.alpha(0.18)) }
         ui.spot(r, w.title, 15.0, .Window(w.hwnd))
         let s = ui.last()
         ui.out.spots[s].role = .Radio(on)
@@ -513,7 +511,7 @@ priv fn preview(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, w: smo
     if closes { ui.icon_button(x.center(24.0, 24.0), smooth.shell.g.CLOSE, "${smooth.core.i18n.tr("Close")} ${w.title}", .CloseWindow(w.hwnd)) }
     ui.text(w.title, h, 12.0, 400, ui.c.text)
     let shot = smooth.shapes.rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0)
-    ui.p.fill(shot, 9.0, ui.c.card)
+    ui.plate(shot, 9.0, ui.c.card)
     if !w.minimized {
         ui.out.thumbs.push(smooth.shell.ui.Thumb { window: w.hwnd, r: shot })
     } else if st.owner.get_cloned(w.hwnd) is .Some(id) {

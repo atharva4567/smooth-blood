@@ -168,7 +168,17 @@ pub struct Palette {
     pub tint_bottom: Color
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color
+    /// The edge of the glass where no light falls on it, and where it does.
     pub rim: Color
+    pub gleam: Color
+    /// Light lying on the glass, and the colours that pool in its far corners.
+    pub sheen: Color
+    pub aura: Color
+    pub aura_far: Color
+    /// The light that goes along with the pointer.
+    pub beam: Color
+    /// The thin shade under the edge of what is sunk in.
+    pub shade: Color
     pub good: Color
     pub warn: Color
     pub bad: Color
@@ -186,7 +196,7 @@ priv fn dark_palette(accent: Color, h: f32, k: f32) -> Palette {
         dark: true
         text: rgb(0xf6f6f8)
         dim: WHITE.alpha(0.66)
-        faint: WHITE.alpha(0.42)
+        faint: WHITE.alpha(0.46)
         card: WHITE.alpha(0.065)
         track: WHITE.alpha(0.12)
         well: WHITE.alpha(0.065)
@@ -198,7 +208,13 @@ priv fn dark_palette(accent: Color, h: f32, k: f32) -> Palette {
         tint_top: Color.from_hsl(h, 0.16, 0.075).alpha(k)
         tint_bottom: Color.from_hsl(h, 0.20, 0.055).alpha((k + 0.08).min(0.97))
         solid: Color.from_hsl(h, 0.10, 0.09)
-        rim: WHITE.alpha(0.16)
+        rim: WHITE.alpha(0.11)
+        gleam: WHITE.alpha(0.62)
+        sheen: WHITE.alpha(0.12)
+        aura: Color.from_hsl(h, 0.75, 0.6).alpha(0.13)
+        aura_far: Color.from_hsl(h + 42.0, 0.7, 0.62).alpha(0.09)
+        beam: accent.mix(WHITE, 0.72).alpha(0.21)
+        shade: BLACK.alpha(0.34)
         good: rgb(0x4ade80)
         warn: rgb(0xfbbf24)
         bad: rgb(0xf87171)
@@ -209,13 +225,19 @@ priv fn light_palette(accent: Color, h: f32, strength: f32) -> Palette {
     // White glass needs more body than black, or a dark wallpaper makes it look dirty.
     let k = 1.0 - (1.0 - strength) * 0.62
     let base = Color.from_hsl(h, 0.30, 0.97)
+    // Darker, but no less of a colour: mixed with black it would turn to mud.
+    let q = accent.hsl()
+    let l = q.l
     let deep = accent
-    while deep.contrast(WHITE) < 4.5 { deep = deep.mix(BLACK, 0.06) }
+    while deep.contrast(WHITE) < 4.5 {
+        l -= 0.015
+        deep = Color.from_hsl(q.h, q.s.max(0.62), l)
+    }
     Palette {
         dark: false
         text: rgb(0x16161a)
         dim: BLACK.alpha(0.62)
-        faint: BLACK.alpha(0.44)
+        faint: BLACK.alpha(0.48)
         card: WHITE.alpha(0.46)
         track: BLACK.alpha(0.08)
         well: BLACK.alpha(0.055)
@@ -227,7 +249,13 @@ priv fn light_palette(accent: Color, h: f32, strength: f32) -> Palette {
         tint_top: base.alpha(k)
         tint_bottom: base.mix(Color.from_hsl(h, 0.35, 0.9), 0.6).alpha((k + 0.06).min(0.97))
         solid: Color.from_hsl(h, 0.16, 0.95)
-        rim: WHITE.alpha(0.7)
+        rim: WHITE.alpha(0.5)
+        gleam: WHITE
+        sheen: WHITE.alpha(0.55)
+        aura: Color.from_hsl(h, 0.75, 0.62).alpha(0.13)
+        aura_far: Color.from_hsl(h + 42.0, 0.7, 0.66).alpha(0.10)
+        beam: WHITE.alpha(0.62)
+        shade: BLACK.alpha(0.13)
         good: rgb(0x16a34a)
         warn: rgb(0xb45309)
         bad: rgb(0xdc2626)

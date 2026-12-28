@@ -54,7 +54,9 @@ priv fn glass(p: smooth.compose.Painter, st: smooth.shell.state.State, r: smooth
         p.fill(smooth.shapes.rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, shade)
     }
     p.fill_gradient(r, radius, [(0.0, st.pal.tint_top), (1.0, st.pal.tint_bottom)], false)
-    p.stroke(r, radius, 1.0, st.pal.rim)
+    p.fill_across(r, radius, smooth.compose.lit_face(st.pal))
+    p.stroke_gradient(r.inset(1.0, 1.0), radius - 1.0, 2.5, smooth.compose.lit_bevel(st.pal), false)
+    p.stroke_gradient(r, radius, 1.0, smooth.compose.lit_rim(st.pal), true)
 }
 
 /// One view the way the compositor would show it. Answers the pictures that are missing.
@@ -65,7 +67,7 @@ pub fn view(mut p: smooth.compose.Painter, st: smooth.shell.state.State, ctx: sm
         p.end_sub(mut ui.p)
         let out = std.mem.replace(mut ui.out, smooth.shell.ui.Out {})
         for k in out.wanted { wanted.push(k.clone()) }
-        if out.ring is .Some(g) { p.stroke(g.r, g.radius, 2.0, st.pal.accent) }
+        if out.ring is .Some(g) { p.fill(g.r, g.radius, st.pal.accent.alpha(0.11)); p.stroke(g.r, g.radius, 2.0, st.pal.accent) }
         for s in out.sprites { smooth.shell.ui.draw_sprite(p, st.pal, s.draw, s.r) }
         if out.wave is .Some(b) {
             let heights: Vec<f32> = [0.45, 0.8, 1.0, 0.6, 0.3]
@@ -82,7 +84,7 @@ pub fn view(mut p: smooth.compose.Painter, st: smooth.shell.state.State, ctx: sm
             let q = p.sub(smooth.shapes.rect(b.r.x, b.r.y, b.r.w, b.h))
             let inside = smooth.shell.ui.Ui.new(q, st, ctx)
             smooth.shell.views.body(mut inside, st, w)
-            if inside.out.ring is .Some(g) { inside.p.stroke(g.r, g.radius, 2.0, st.pal.accent) }
+            if inside.out.ring is .Some(g) { inside.p.fill(g.r, g.radius, st.pal.accent.alpha(0.11)); inside.p.stroke(g.r, g.radius, 2.0, st.pal.accent) }
             if inside.out.caret is .Some(c) { inside.p.fill(c, 0.8, st.pal.accent) }
             for k in inside.out.wanted { wanted.push(k.clone()) }
             p.end_sub(mut inside.p)
