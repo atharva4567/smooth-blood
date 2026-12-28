@@ -13,3 +13,16 @@ test "Windows decides about the language only when it is asked to" {
     cfg.general.language = .Pl
     assert polish(cfg, smooth.platform.util.SystemLook { polish: false, ..look })
 }
+
+test "a wheel that is spun goes further" {
+    let slow = 200 * smooth.motion.MS
+    let quick = 30 * smooth.motion.MS
+    assert smooth.shell.app.spun(1.0, slow, true) == 1.0 && smooth.shell.app.spun(2.0, quick, false) == 1.0
+    let s: f32 = 1.0
+    for _ in 0..20u64 {
+        let next = smooth.shell.app.spun(s, quick, true)
+        assert next >= s && next <= 2.6
+        s = next
+    }
+    assert s == 2.6 && smooth.shell.app.spun(s, slow, true) == 1.0
+}

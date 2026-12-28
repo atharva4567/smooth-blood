@@ -38,8 +38,14 @@ const ISLAND_DRAG: f32 = 9.0
 const TAKE_DRAG: f32 = 6.0
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0
-/// How far one notch of the wheel scrolls.
-const NOTCH: f32 = 92.0
+/// How far one line of the wheel scrolls; a notch is three of them unless Windows is told otherwise.
+const LINE: f32 = 44.0
+/// The most a wheel that is spun goes further than one that is turned.
+const SPIN: f32 = 2.6
+/// Notches this close to each other are a spin.
+const QUICK: u64 = 80 * smooth.motion.MS
+/// How much further the next notch goes, `gap` after the last one.
+fn spun(was: f32, gap: u64, same_way: bool) -> f32 { if same_way && gap < QUICK { (was + 0.3).min(SPIN) } else { 1.0 } }
 
 pub fn App.index(a: App, win: u64) -> Option<u64> { a.screens.find_index { s => s.input == win } }
 /// The place something is about, if it is still there.
@@ -545,7 +551,13 @@ pub fn App.wheel(mut a: App, h: u64, delta: i32, px: i32, py: i32) needs { World
         }
         return
     }
-    let by = delta.to_f32() / -120.0 * NOTCH
+    let now = smooth.win.now()
+    // A touchpad sends small parts of notches, and knows by itself how fast it is.
+    a.spin = if delta.abs() < 120 { 1.0 } else { spun(a.spin, now.saturating_sub(a.notch_at), (a.notch > 0) == (delta > 0)) }
+    a.notch = delta
+    a.notch_at = now
+    let lines = (smooth.platform.util.wheel_lines() ?? 12).to_f32()
+    let by = delta.to_f32() / -120.0 * lines * LINE * a.spin
     let _ = a.on(n, slot, { st, cx, mut s => { let _ = s.page.scroll(cx, st, s.what.clone(), by) catch { _ => false } } })
     a.hover = .None
     a.point(n, .Some((x, y)))

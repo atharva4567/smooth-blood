@@ -105,6 +105,8 @@ pub struct Out {
     pub edits: Vec<Edit> = Vec.new()
     /// Pictures that were not there yet.
     pub wanted: Vec<str> = Vec.new()
+    /// All pictures something else was painted for, whether they are on their way or do not exist.
+    pub missing: Vec<str> = Vec.new()
 }
 
 /// What depends on the screen the view is on.
@@ -301,9 +303,17 @@ pub fn Ui.edit(mut ui: Ui, st: smooth.shell.state.State, a: smooth.shapes.Rect, 
 }
 priv fn masked(s: str, secret: bool) -> str { if secret { "•".repeat(s.char_count()) } else { s.clone() } }
 
+/// Whether one of the missing pictures has come.
+pub fn Out.arrived(o: Out, st: smooth.shell.state.State) -> bool { arrived(o.missing, st) }
+pub fn arrived(missing: Vec<str>, st: smooth.shell.state.State) -> bool {
+    missing.any { k => st.icons.lookup_str(k) is .Some(.Some(_)) }
+}
 /// The picture for an app or file, or nothing yet; a missing one is asked for.
 pub fn Ui.picture_of(mut ui: Ui, st: smooth.shell.state.State, key: str) -> Option<smooth.compose.Bitmap> {
-    if st.icons.lookup_str(key) is .Some(found) { return found }
+    let known = st.icons.lookup_str(key)
+    if known is .Some(.Some(b)) { return .Some(b) }
+    if !ui.out.missing.contains(key) { ui.out.missing.push(key.clone()) }
+    if known is .Some(_) { return .None }
     if !ui.out.wanted.contains(key) { ui.out.wanted.push(key.clone()) }
     .None
 }

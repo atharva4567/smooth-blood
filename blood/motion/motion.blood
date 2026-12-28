@@ -159,6 +159,9 @@ pub fn Motion.retreat(m: Motion) -> Option<Spring> { spring_of(m, 19.0, 1.0) }
 /// Selection rings, dragged things finding their place, icon magnification.
 pub fn Motion.follow(m: Motion) -> Option<Spring> { spring_of(m, 22.0, 0.82) }
 
+/// Content under the wheel: quick, and without swinging.
+pub fn Motion.scroll(m: Motion) -> Option<Spring> { spring_of(m, 34.0, 1.0) }
+
 pub fn Motion.content_in(m: Motion) -> u64 { time_of(m, 150.0) }
 pub fn Motion.content_out(m: Motion) -> u64 { time_of(m, 80.0) }
 pub fn Motion.popover(m: Motion) -> u64 { time_of(m, 140.0) }

@@ -255,7 +255,8 @@ pub fn App.job(mut a: App, kind: u32, text: str) needs { World } {
         if a.st.icons.len() > 500 { a.keep_icons({ k => k.starts_with("tray:") }) }
         let b: Option<smooth.compose.Bitmap> = if i.at != 0 { .Some(bitmap(smooth.platform.image.Pixels.receive(i.at))) } else { .None }
         a.put_icon(i.key, b)
-        a.dirty |= smooth.shell.views.ICONS
+        // They come in crowds, and each time it takes a repaint.
+        if !a.waiting(.Pictures) { a.after(.Pictures, 40) }
     } else if kind == smooth.shell.jobs.COPIED {
         let c: Option<smooth.shell.jobs.Copied> = read(text)
         if c is .Some(c) { a.copied(c) }

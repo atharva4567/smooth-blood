@@ -46,6 +46,10 @@ pub enum Tick {
     Files
     Towns
     Rescan
+    /// Show the pictures that have come.
+    Pictures
+    /// Get those of all apps.
+    AppPictures
     Weather
     Calendars
     Github
@@ -181,6 +185,10 @@ pub struct App {
     pub pointer: Option<Pointed> = .None
     /// Where the last event had it, on the desktop.
     pub last: (i32, i32)
+    /// The last notch of the wheel and when it was, and how much further a quick one goes.
+    pub notch: i32 = 0
+    pub notch_at: u64 = 0
+    pub spin: f32 = 1.0
     /// Parts of a wheel step not used yet.
     turned: i32 = 0
     pub grab: Grab = .None
@@ -392,18 +400,22 @@ pub fn App.refresh(mut a: App, dirty: u32) needs { World } {
         }
     }
     if !wanted.is_empty() { a.thin_out() }
-    for k in wanted {
+    a.fetch(wanted)
+    a.check_focus()
+    a.demand()
+    a.publish()
+}
+
+/// Load pictures that nobody has asked for yet.
+priv fn App.fetch(mut a: App, keys: Vec<str>) needs { World } {
+    for k in keys {
         // Remember that it is on its way, or it would be asked for with every repaint.
         if !a.st.icons.contains(k) {
             a.st.icons.insert(k.clone(), .None)
             a.to.loader.send(0, k)
         }
     }
-    a.check_focus()
-    a.demand()
-    a.publish()
 }
-
 /// Do something to a surface of one screen. Says whether there was one.
 pub fn App.on(mut a: App, n: u64, slot: smooth.shell.ui.Slot, f: (smooth.shell.state.State, smooth.shell.surface.Cx, mut smooth.shell.surface.Surface) -> ()) -> bool {
     // The screens step out of the program for a moment, so that both can be handed on.
@@ -524,6 +536,15 @@ pub fn App.tick(mut a: App, t: Tick) needs { World } {
         .Towns => {
             let q = a.st.draft(.Town).trim()
             if q.char_count() >= 2 { smooth.shell.jobs.towns(q) }
+        }
+        .Pictures => a.dirty |= smooth.shell.views.ICONS
+        .AppPictures => {
+            // Before anyone scrolls that far.
+            if a.shows(.Start) && a.st.cfg.search.all_apps {
+                let keys: Vec<str> = []
+                for x in a.st.apps { keys.push(a.st.cfg.bar.icons.lookup_str(x.id) ?? x.id.clone()) }
+                a.fetch(keys)
+            }
         }
         .Rescan => {
             if a.shows(.Quick(.Wifi)) {
@@ -982,6 +1003,8 @@ pub fn App.prepare(mut a: App, w: smooth.shell.state.What) needs { World } {
             a.st.selected = 0
             a.set_field(.Some(.Search))
             a.refresh_apps()
+            // Those that can be seen come first.
+            a.after(.AppPictures, 250)
             if a.st.cfg.search.recent { smooth.shell.jobs.recent() }
         }
         .Clips => a.open_clips()

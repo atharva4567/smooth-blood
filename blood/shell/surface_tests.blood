@@ -63,3 +63,13 @@ test "a surface lives through everything that can happen to it" {
         smooth.win.pool_free(at)
     } }
 }
+
+test "only what waits for a picture is painted again" {
+    provide { std.Unsafe } { provide { smooth.win.Base } {
+        let st = state()
+        st.icons.insert("a", .None)
+        assert !smooth.shell.ui.arrived(["a", "b"], st) && !smooth.shell.ui.arrived([], st)
+        st.icons.insert("b", .Some(smooth.compose.Bitmap { p: 0 }))
+        assert smooth.shell.ui.arrived(["a", "b"], st) && !smooth.shell.ui.arrived(["a"], st)
+    } }
+}

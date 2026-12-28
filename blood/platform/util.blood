@@ -50,6 +50,14 @@ pub fn env(name: str) -> Option<str> needs { smooth.win.Os } {
     if smooth.win.get_environment_variable_w(.Some(smooth.win.wide(name)), b, 32768) == 0 { return .None }
     .Some(smooth.win.text_at(b))
 }
+/// How many lines a notch of the wheel is worth; `None` for a whole page.
+pub fn wheel_lines() -> Option<u32> needs { smooth.win.Os } {
+    let at = smooth.win.scratch(8)
+    smooth.win.write<u32>(at, 3)
+    let _ = smooth.win.system_parameters_info_w(smooth.win.SPI_GETWHEELSCROLLLINES, 0, at, 0)
+    let n = smooth.win.read<u32>(at)
+    if n == 0xffff_ffff { .None } else { .Some(n) }
+}
 /// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use. With forward slashes.
 pub fn data_dir() -> str needs { smooth.win.Os } {
     if env("SMOOTH_HOME") is .Some(p) { return forward(p) }

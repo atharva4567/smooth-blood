@@ -53,6 +53,16 @@ priv fn drop_frames(mut v: Vec<smooth.compose.Frame>) needs { smooth.win.Os } {
 priv struct Strip {
     i: i32
     l: smooth.compose.Layer
+    missing: Vec<str> = Vec.new()
+}
+/// What to paint of the scrolled part.
+@derive(Copy, Eq)
+priv enum Again {
+    /// What has come near.
+    New
+    /// Also where a picture has arrived.
+    Pictures
+    All
 }
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
@@ -68,6 +78,8 @@ priv struct Body {
     area: smooth.shapes.Rect
     total: f32
     scroll: f32 = 0.0
+    /// Where it is on the way there, the way the compositor sees it.
+    way: smooth.motion.Animated = smooth.motion.Animated.new(0.0)
     out: smooth.shell.ui.Out = smooth.shell.ui.Out {}
 }
 
@@ -107,12 +119,14 @@ priv fn Body.drop(mut b: Body) needs { smooth.win.Os } {
 }
 priv fn strip_at(at: f32, last: i32) -> i32 { (at / TILE).floor().clamp(0.0, last.to_f32()).to_i32() }
 
-priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, again: bool) needs { Stage } fails { smooth.win.Hr } {
+priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, again: Again) needs { Stage } fails { smooth.win.Hr } {
     let k = cx.scale
     let last = ((b.total / TILE).ceil() - 1.0).max(0.0).to_i32()
-    let from = strip_at(b.scroll - TILE * 0.5, last)
-    let to = strip_at(b.scroll + b.area.h + TILE * 0.5, last)
-    let slack: i32 = if again { 0 } else { 1 }
+    // Also what passes by before it gets there, unless that is too fast to be seen anyway.
+    let here = b.way.value(smooth.win.now()).clamp(b.scroll - 2.0 * TILE, b.scroll + 2.0 * TILE)
+    let from = strip_at(here.min(b.scroll) - TILE * 0.5, last)
+    let to = strip_at(here.max(b.scroll) + b.area.h + TILE * 0.5, last)
+    let slack: i32 = if again == .All { 0 } else { 1 }
     for s in b.strips {
         if s.i < from - slack || s.i > to + slack {
             smooth.compose.take_out(s.l.visual().p)
@@ -122,7 +136,7 @@ priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.
     b.strips.retain { s => s.i >= from - slack && s.i <= to + slack }
     for i in from..to + 1 {
         let old = b.strips.find_index { s => s.i == i }
-        if old is .Some(_) && !again { continue }
+        if old is .Some(n) && (again == .New || (again == .Pictures && !smooth.shell.ui.arrived(b.strips[n].missing, st))) { continue }
         let y = i.to_f32() * TILE
         let h = TILE.min(b.total - y).max(1.0)
         let l = if old is .Some(n) { b.strips[n].l } else { cx.gfx.layer()?.keep() }
@@ -137,6 +151,7 @@ priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.
         })?
         let wanted = std.mem.replace(mut b.out.wanted, Vec.new())
         out.wanted.append_move(move wanted)
+        if (b.strips.find_index { s => s.i == i }) is .Some(n) { b.strips[n].missing = std.mem.replace(mut out.missing, Vec.new()) }
         b.out = move out
         if old is .None {
             let top = (y * k).round()
@@ -174,9 +189,6 @@ priv fn carets(cx: Cx, st: smooth.shell.state.State, host: u64, have: Option<smo
         .None
     }
 }
-/// How the content follows the wheel: like everything that follows, without swinging.
-priv fn steady(m: smooth.motion.Motion) -> Option<smooth.motion.Spring> { if m.follow() is .Some(s) { .Some(smooth.motion.Spring.new(s.omega, 1.0)) } else { .None } }
-
 /// Scroll no further than it takes to see everything of `r`.
 priv fn Body.show(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.shell.state.What, r: smooth.shapes.Rect) needs { Stage } fails { smooth.win.Hr } {
     // Clear of the edges, where everything fades. At the top the heading above it comes along.
@@ -197,8 +209,9 @@ priv fn Body.go(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.she
     let to = goal.clamp(0.0, b.limit())
     if to == b.scroll { return }
     b.scroll = to
-    b.paint(cx, st, w, false)?
-    let spring = steady(cx.motion)
+    b.paint(cx, st, w, .New)?
+    let spring = cx.motion.scroll()
+    let _ = b.way.go(smooth.win.now(), to, spring)
     smooth.compose.glide(b.scroller.p, 0.0, -(to * cx.scale).round(), spring)?
     // Show for a moment where we are.
     b.mark(cx.scale, spring)?
@@ -339,17 +352,24 @@ priv fn Page.paint(mut s: Page, cx: Cx, st: smooth.shell.state.State, glass: smo
             let b = Body.new(cx, st.pal, s.root.p, want.r, want.h)?
             if scroll is .Some(y) {
                 b.scroll = y.clamp(0.0, b.limit())
+                b.way.set(b.scroll)
                 smooth.compose.glide(b.scroller.p, 0.0, -(b.scroll * k).round(), .None)?
             }
             // It must be in its place before it is seen for the first time.
             b.mark(k, .None)?
             s.body.push(b)
         }
-        s.body[0].paint(cx, st, w, true)?
+        s.body[0].paint(cx, st, w, .All)?
     } else {
         for b in mut s.body { b.drop() }
         s.body.clear()
     }
+}
+
+/// Pictures have arrived, and nothing else has changed.
+priv fn Page.repaint(mut s: Page, cx: Cx, st: smooth.shell.state.State, glass: smooth.compose.Glass, w: smooth.shell.state.What, at: smooth.shapes.Rect) needs { Stage } fails { smooth.win.Hr } {
+    if s.out.arrived(st) { return s.paint(cx, st, glass, w, at)? }
+    for b in mut s.body { b.paint(cx, st, w, .Pictures)? }
 }
 
 priv fn Page.parts(mut s: Page, cx: Cx, st: smooth.shell.state.State) needs { Stage } fails { smooth.win.Hr } {
@@ -792,8 +812,10 @@ pub fn Surface.update(mut s: Surface, cx: Cx, st: smooth.shell.state.State, what
         let was = std.mem.replace(mut s.page, move next)
         was.leave(out)?
         s.old.push(Old { page: move was, at: smooth.win.now() + out })
-    } else if sized || other || (dirty & smooth.shell.views.topics(what)) != 0 {
+    } else if sized || other || (dirty & smooth.shell.views.topics(what) & ~smooth.shell.views.ICONS) != 0 {
         s.page.paint(cx, st, s.glass, what, r)?
+    } else if (dirty & smooth.shell.views.topics(what)) != 0 {
+        s.page.repaint(cx, st, s.glass, what, r)?
     }
     s.rect = r
     s.glass.move_to(shape(cx, what, r), spring)?
