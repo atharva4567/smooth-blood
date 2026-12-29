@@ -18,7 +18,7 @@ pub fn size(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, w: smooth.sh
         }
         .Widget(i) => match i {
             .Memory | .Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP.to_f32() * 38.0)
-            .Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0)
+            .Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0 + 12.0 + 88.0)
             .Disk => (330.0, PAD * 2.0 + 34.0 + std.num.max(st.stats.disks.len(), 1).to_f32() * 72.0 + 40.0)
             .Ai => {
                 let inner = if plans(st).is_empty() { 210.0 } else { plans_height(st) - 10.0 }
@@ -111,7 +111,9 @@ priv fn network(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole:
     ui.p.chart(r.inset(12.0, 16.0), filled(down), 2.0, c.accent, true)
     ui.p.chart(r.inset(12.0, 16.0), filled(up), 2.0, c.good, false)
     ui.right(smooth.shell.views.bar.speed(peak.to_f64()), smooth.shapes.rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint)
-    let cells = a.columns(2, 10.0)
+    let cells = a.cut_top(66.0).columns(2, 10.0)
+    let _ = a.cut_top(12.0)
+    line_test(mut ui, st, a)
     for k in 0..2u64 {
         let q = cells[k]
         let (label, v, col) = if k == 0 { ("Download", st.stats.down, c.accent) } else { ("Upload", st.stats.up, c.good) }
@@ -120,6 +122,53 @@ priv fn network(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole:
         ui.text(smooth.core.i18n.tr(label), smooth.shapes.rect(q.x + 28.0, q.y + 11.0, q.w - 34.0, 18.0), 12.0, 400, c.dim)
         ui.text(smooth.shell.views.bar.speed(v), smooth.shapes.rect(q.x + 14.0, q.y + 31.0, q.w - 20.0, 22.0), 15.0, 600, c.text)
     }
+}
+/// How fast the internet is when it does all it can.
+priv fn line_test(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, card: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let c = ui.c
+    ui.card(card)
+    let a = card.inset(14.0, 11.0)
+    let name = smooth.core.i18n.tr("Speed test")
+    let t: smooth.platform.speed.Test = if st.trial is .Some(t) { t } else { return ask(mut ui, a, "Start", "Measures your internet with Cloudflare") }
+    if t.stage == .Failed { return ask(mut ui, a, "Try again", if t.busy { "Too many tests. Wait a few minutes." } else { "The test server does not answer" }) }
+    if t.runs() {
+        let top = a.cut_top(24.0)
+        let (label, v, col) = match t.stage {
+            .Down => ("Download", smooth.shell.views.bar.speed(t.down), c.accent)
+            .Up => ("Upload", smooth.shell.views.bar.speed(t.up), c.good)
+            _ => ("Ping", "…", c.dim)
+        }
+        ui.right(v, top.cut_right(130.0), 17.0, 600, c.text)
+        ui.p.circle(top.x + 4.0, top.cy(), 4.0, col)
+        ui.text("$name: ${smooth.core.i18n.tr(label)}", smooth.shapes.rect(top.x + 15.0, top.y, top.w - 15.0, top.h), 13.0, 400, c.dim)
+        let _ = a.cut_top(14.0)
+        return ui.meter(a.cut_top(7.0), t.part, col, c.track)
+    }
+    ui.icon_button(a.cut_right(34.0).center(34.0, 34.0), smooth.shell.g.RESTART, "$name: ${smooth.core.i18n.tr("Try again")}", .SpeedTest)
+    let n = ui.last()
+    ui.out.spots[n].tip = .Some(smooth.core.i18n.tr("Try again"))
+    let foot = a.cut_bottom(16.0)
+    let cost = smooth.core.i18n.tr("{} of data").replace("{}", smooth.shell.ui.bytes(t.used))
+    ui.text("$name · ${smooth.shell.views.home.ago(st, t.at)} · $cost", foot, 11.0, 400, c.faint)
+    let ms = "${std.text.fmt_f64_fixed(t.ping, 0)} ms"
+    for (label, v, w) in [("Download", smooth.shell.views.bar.speed(t.down), 0.38f32), ("Upload", smooth.shell.views.bar.speed(t.up), 0.38), ("Ping", ms, 0.24)] {
+        let q = a.cut_left((card.w - 28.0 - 34.0) * w)
+        ui.text(smooth.core.i18n.tr(label), q.cut_top(17.0), 11.5, 400, c.dim)
+        ui.text(v, q.cut_top(23.0), 15.0, 600, c.text)
+    }
+}
+/// The name, a sentence, and the button that starts it.
+priv fn ask(mut ui: smooth.shell.ui.Ui, whole: smooth.shapes.Rect, button: str, says: str) needs { smooth.shell.state.View } {
+    let a = whole
+    let name = smooth.core.i18n.tr("Speed test")
+    let label = smooth.core.i18n.tr(button)
+    let w = ui.p.measure(label, 13.0, 600) + 32.0
+    ui.button(a.cut_right(w).center(w, 32.0), .None, label, .Primary, .SpeedTest)
+    let n = ui.last()
+    ui.out.spots[n].label = "$name: $label"
+    let _ = a.cut_right(10.0)
+    ui.text(name, a.cut_top(22.0), 13.0, 600, ui.c.text)
+    ui.p.text(smooth.core.i18n.tr(says), a, smooth.compose.TextStyle { size: 11.5, weight: 400, color: ui.c.dim, wrap: true })
 }
 priv fn disks(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole: smooth.shapes.Rect) needs { smooth.shell.state.View } {
     let a = whole

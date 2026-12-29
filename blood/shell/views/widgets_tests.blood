@@ -127,3 +127,28 @@ test "names of limits" {
         }
     }
 }
+test "the speed test in the network panel" {
+    for polish in [false, true] {
+        provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(polish) } {
+            let at = smooth.win.pool_new()
+            provide { smooth.win.Pooled(at) } {
+                let g = smooth.shell.views.look_tests.gfx()?
+                let st = full()
+                let size = smooth.shell.views.widgets.size(st, smooth.shell.views.look_tests.screen(), .Widget(.Network))
+                let tests: Vec<Option<smooth.platform.speed.Test>> = [
+                    .None, .Some(smooth.platform.speed.Test {}), .Some(smooth.platform.speed.Test { stage: .Down, down: 9e7, part: 0.4 }), .Some(smooth.platform.speed.Test { stage: .Up, up: 9e7, part: 0.8 }),
+                    .Some(smooth.platform.speed.Test { stage: .Done, down: 124.8e6, up: 124.8e6, ping: 187.4, used: 900_000_000, at: smooth.platform.util.now() }),
+                    .Some(smooth.platform.speed.Test { stage: .Failed }), .Some(smooth.platform.speed.Test { stage: .Failed, busy: true }),
+                ]
+                for k in 0..tests.len() {
+                    st.trial = tests[k].clone()
+                    let out = smooth.shell.views.look_tests.paint(g, st, smooth.shell.views.look_tests.screen(), size, "widget-speed-$k-$polish", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Widget(.Network)) })?
+                    smooth.shell.views.look_tests.check_inside(out, size)
+                    // There is nothing to press while it runs.
+                    assert (out.spots.filter { s => s.act is .SpeedTest }).len() == (if k >= 1 && k <= 3 { 0u64 } else { 1 })
+                }
+            }
+            smooth.win.pool_free(at)
+        } }
+    }
+}

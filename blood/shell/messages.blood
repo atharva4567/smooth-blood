@@ -271,6 +271,10 @@ pub fn App.job(mut a: App, kind: u32, text: str) needs { World } {
         a.st.stats = m.now
         if m.top is .Some(t) { a.st.top = t }
         a.dirty |= smooth.shell.views.STATS
+    } else if kind == smooth.platform.speed.TESTED {
+        let t: Option<smooth.platform.speed.Test> = read(text)
+        if t is .Some(_) { a.st.trial = t }
+        a.dirty |= smooth.shell.views.STATS
     } else if kind == smooth.shell.jobs.APPS {
         let v: Option<Vec<smooth.platform.apps.App>> = read(text)
         let .Some(v) = v else { return }

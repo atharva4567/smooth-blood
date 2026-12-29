@@ -11,7 +11,7 @@ pub bundle World = {
     smooth.shell.take.Calls, smooth.shell.pick.Calls, smooth.shell.uia.Calls,
     smooth.platform.util.Calls, smooth.platform.audio.Calls, smooth.platform.media.Calls, smooth.platform.net.Calls,
     smooth.platform.power.Calls, smooth.platform.privacy.Calls, smooth.platform.notify.Calls, smooth.platform.keys.Calls,
-    smooth.platform.tray.Calls, smooth.platform.wins.Calls
+    smooth.platform.tray.Calls, smooth.platform.wins.Calls, smooth.platform.speed.Calls
 }
 
 /// Things that happen at a time.

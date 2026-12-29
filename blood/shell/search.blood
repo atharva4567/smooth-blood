@@ -143,6 +143,7 @@ priv fn commands(st: smooth.shell.state.State) -> Vec<Command> {
         command("Screenshot", smooth.shell.g.PICTURE, .Url("ms-screenclip:")),
         command("Clipboard", smooth.shell.g.STASH, .Open(.Clips)),
         command("Colour picker", smooth.shell.g.PICKER, .ColorPicker),
+        command("Speed test", smooth.shell.g.SPEED, .Open(.Widget(.Network))),
         command("Task Manager", smooth.shell.g.SPEED, .Url("taskmgr.exe")),
     ]
     if st.weather is .Some(_) { v.push(command("Weather", smooth.shell.g.SUN, .Open(.Weather))) }

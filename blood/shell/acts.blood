@@ -130,6 +130,12 @@ pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } 
             a.set_aside(gone)
         }
         .StashUndo => a.bring_back()
+        .SpeedTest => {
+            if a.st.trial is .Some(t) && t.runs() { return }
+            a.st.trial = .Some(smooth.platform.speed.Test {})
+            a.dirty |= smooth.shell.views.STATS
+            smooth.platform.speed.begin()
+        }
         .TodoDone(i) => {
             if i < a.st.todos.len() { a.st.todos[i].done = !a.st.todos[i].done }
             a.todos_changed()

@@ -411,6 +411,7 @@ pub extern service Win {
     fn win_http_receive_response(hrequest: u64, lpreserved: u64) -> i32 = "WinHttpReceiveResponse";
     fn win_http_send_request_raw(hrequest: u64, lpszheaders: u64, dwheaderslength: u32, lpoptional: u64, dwoptionallength: u32, dwtotallength: u32, dwcontext: u64) -> i32 = "WinHttpSendRequest";
     fn win_http_set_timeouts(hinternet: u64, nresolvetimeout: i32, nconnecttimeout: i32, nsendtimeout: i32, nreceivetimeout: i32) -> i32 = "WinHttpSetTimeouts";
+    fn win_http_write_data_raw(hrequest: u64, lpbuffer: u64, dwnumberofbytestowrite: u32, lpdwnumberofbyteswritten: u64) -> i32 = "WinHttpWriteData";
     fn wlan_close_handle(hclienthandle: u64, preserved: u64) -> u32 = "WlanCloseHandle";
     fn wlan_connect(hclienthandle: u64, pinterfaceguid: Guid, pconnectionparameters: WLAN_CONNECTION_PARAMETERS, preserved: u64) -> u32 = "WlanConnect";
     fn wlan_delete_profile(hclienthandle: u64, pinterfaceguid: Guid, @ptr strprofilename: Option<[u16]>, preserved: u64) -> u32 = "WlanDeleteProfile";
@@ -3522,6 +3523,7 @@ pub fn win_http_read_data_raw(hrequest: u64, lpbuffer: u64, dwnumberofbytestorea
 pub fn win_http_receive_response(hrequest: u64, lpreserved: u64) -> bool needs { Os } { Win.win_http_receive_response(hrequest, lpreserved) != 0 }
 pub fn win_http_send_request_raw(hrequest: u64, lpszheaders: u64, dwheaderslength: u32, lpoptional: u64, dwoptionallength: u32, dwtotallength: u32, dwcontext: u64) -> i32 needs { Os } { Win.win_http_send_request_raw(hrequest, lpszheaders, dwheaderslength, lpoptional, dwoptionallength, dwtotallength, dwcontext) }
 pub fn win_http_set_timeouts(hinternet: u64, nresolvetimeout: i32, nconnecttimeout: i32, nsendtimeout: i32, nreceivetimeout: i32) -> bool needs { Os } { Win.win_http_set_timeouts(hinternet, nresolvetimeout, nconnecttimeout, nsendtimeout, nreceivetimeout) != 0 }
+pub fn win_http_write_data_raw(hrequest: u64, lpbuffer: u64, dwnumberofbytestowrite: u32, lpdwnumberofbyteswritten: u64) -> i32 needs { Os } { Win.win_http_write_data_raw(hrequest, lpbuffer, dwnumberofbytestowrite, lpdwnumberofbyteswritten) }
 pub fn wlan_close_handle(hclienthandle: u64, preserved: u64) -> u32 needs { Os } { Win.wlan_close_handle(hclienthandle, preserved) }
 pub fn wlan_connect(hclienthandle: u64, pinterfaceguid: Guid, pconnectionparameters: WLAN_CONNECTION_PARAMETERS, preserved: u64) -> u32 needs { Os } { Win.wlan_connect(hclienthandle, pinterfaceguid, pconnectionparameters, preserved) }
 pub const wlan_connection_mode_profile: i32 = 0

@@ -98,6 +98,12 @@ pub fn pick(mut st: smooth.shell.state.State, name: str) -> Option<Vec<smooth.sh
             if kind == "settings" {
                 if page(rest) is .Some(p) { .Some(.Settings(p)) } else { .None }
             } else if kind == "widget" {
+                if rest.starts_with("network") {
+                    let t = smooth.platform.speed.Test { stage: .Done, down: 86.4e6, up: 71.2e6, ping: 11.6, used: 612_000_000, part: 1.0, at: smooth.platform.util.now() }
+                    if rest.ends_with("testing") { t = smooth.platform.speed.Test { stage: .Down, down: 80.1e6, ping: 11.6, part: 0.4 } }
+                    if rest != "network-new" { st.trial = .Some(t) }
+                    return .Some([.Widget(.Network)])
+                }
                 if island(rest) is .Some(i) { .Some(.Widget(i)) } else { .None }
             } else if kind == "pill" {
                 pill(mut st, rest)

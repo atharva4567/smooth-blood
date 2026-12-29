@@ -9,7 +9,7 @@ pub fn get(url: str) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: smooth.win.Hr) -> bool { e == status(404) }
-priv fn status(code: u32) -> smooth.win.Hr {
+pub fn status(code: u32) -> smooth.win.Hr {
     // 0x80190000: errors that are answers of a web server.
     smooth.win.Hr { code: code.to_i32() - 2_145_845_248 }
 }
@@ -29,18 +29,91 @@ pub fn fetch(url: str, limit: u64, so_far: u64 -> ()) -> Vec<u8> needs { smooth.
     ask(smooth.win.text(units[host..host + u.dw_host_name_length.to_u64()]), u.n_port, smooth.win.text(units[path..]), smooth.win.WINHTTP_FLAG_SECURE, limit, so_far)?
 }
 
-/// Every handle in here is closed whatever happens; a connection left open would stay for good.
-priv fn ask(host: str, port: u16, path: str, flags: u32, limit: u64, so_far: u64 -> ()) -> Vec<u8> needs { smooth.win.Os } fails { smooth.win.Hr } {
-    let agent = smooth.win.wide("Smooth/${smooth.core.release.OWN}")
-    let s = there(smooth.win.win_http_open(.Some(agent), smooth.win.WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, .None, .None, 0))?
-    defer close(s)
-    done(smooth.win.win_http_set_timeouts(s, 5000, 5000, 5000, 10000))?
-    // No compression: with it, reading fails on some machines, and the documents are small.
-    let c = there(smooth.win.win_http_connect(s, .Some(smooth.win.wide(host)), port, 0))?
-    defer close(c)
-    let r = there(smooth.win.win_http_open_request(c, .Some(smooth.win.wide("GET")), .Some(smooth.win.wide(path)), .None, .None, .None, flags))?
+/// A connection that stays open from one question to the next.
+@derive(Copy)
+pub struct Line { session: u64, to: u64 }
+pub fn Line.open(host: str) -> Line needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let s = session()?
+    let c = smooth.win.win_http_connect(s, .Some(smooth.win.wide(host)), 443, 0)
+    if c == 0 {
+        let e = smooth.win.last()
+        close(s)
+        fail e
+    }
+    Line { session: s, to: c }
+}
+pub fn Line.close(l: Line) needs { smooth.win.Os } {
+    close(l.to)
+    close(l.session)
+}
+/// Reads an answer and throws it away. `more` hears how much came each time, and says whether to go on.
+pub fn Line.fetch(l: Line, path: str, more: u64 -> bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let mark = smooth.win.Pool.mark()
+    defer smooth.win.Pool.drain(mark)
+    let r = there(smooth.win.win_http_open_request(l.to, .Some(smooth.win.wide("GET")), .Some(smooth.win.wide(path)), .None, .None, .None, smooth.win.WINHTTP_FLAG_SECURE))?
     defer close(r)
     done(smooth.win.win_http_send_request_raw(r, 0, 0, 0, 0, 0, 0) != 0)?
+    answered(r)?
+    drained(r, more)?
+}
+/// Sends `size` bytes that mean nothing.
+pub fn Line.send(l: Line, path: str, size: u32, more: u64 -> bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let mark = smooth.win.Pool.mark()
+    defer smooth.win.Pool.drain(mark)
+    let r = there(smooth.win.win_http_open_request(l.to, .Some(smooth.win.wide("POST")), .Some(smooth.win.wide(path)), .None, .None, .None, smooth.win.WINHTTP_FLAG_SECURE))?
+    defer close(r)
+    done(smooth.win.win_http_send_request_raw(r, 0, 0, 0, 0, size, 0) != 0)?
+    let noise = noise()
+    let n = smooth.win.scratch(8)
+    let left = size
+    while left > 0 {
+        smooth.win.set_word(n, 0, 0)
+        done(smooth.win.win_http_write_data_raw(r, noise, std.num.min(left, PIECE), n) != 0)?
+        let went = std.num.min(smooth.win.read<u32>(n), left)
+        // Cutting it off here also ends the connection.
+        if went == 0 || !more(went.to_u64()) { return }
+        left -= went
+    }
+    answered(r)?
+    drained(r, { _ => true })?
+}
+/// Small, so that slow lines are counted closely as well.
+priv const PIECE: u32 = 16384
+/// Something no machine on the way can make smaller.
+@overflow(wrap)
+priv fn noise() -> u64 needs { smooth.win.Os } {
+    let at = smooth.win.scratch(PIECE.to_u64())
+    let x = smooth.win.now() | 1
+    for i in 0..PIECE.to_u64() / 8 {
+        x = x ^ x << 13
+        x = x ^ x >> 7
+        x = x ^ x << 17
+        smooth.win.set_word(at, i, x)
+    }
+    at
+}
+priv fn drained(r: u64, more: u64 -> bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let n = smooth.win.scratch(8)
+    let room = smooth.win.scratch(65536)
+    loop {
+        smooth.win.set_word(n, 0, 0)
+        done(smooth.win.win_http_read_data_raw(r, room, 65536, n) != 0)?
+        let got = smooth.win.read<u32>(n).to_u64()
+        if got == 0 || !more(got) { return }
+    }
+}
+priv fn session() -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let agent = smooth.win.wide("Smooth/${smooth.core.release.OWN}")
+    let s = there(smooth.win.win_http_open(.Some(agent), smooth.win.WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, .None, .None, 0))?
+    if !smooth.win.win_http_set_timeouts(s, 5000, 5000, 5000, 10000) {
+        let e = smooth.win.last()
+        close(s)
+        fail e
+    }
+    s
+}
+/// Waits for the answer, and is content only with a good one.
+priv fn answered(r: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
     done(smooth.win.win_http_receive_response(r, 0))?
     let code = smooth.win.scratch(8)
     let n = smooth.win.scratch(8)
@@ -48,6 +121,20 @@ priv fn ask(host: str, port: u16, path: str, flags: u32, limit: u64, so_far: u64
     done(smooth.win.win_http_query_headers_raw(r, smooth.win.WINHTTP_QUERY_STATUS_CODE | smooth.win.WINHTTP_QUERY_FLAG_NUMBER, 0, code, n, 0) != 0)?
     let answer = smooth.win.read<u32>(code)
     if answer != 200 { fail status(answer) }
+}
+
+/// Every handle in here is closed whatever happens; a connection left open would stay for good.
+priv fn ask(host: str, port: u16, path: str, flags: u32, limit: u64, so_far: u64 -> ()) -> Vec<u8> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let s = session()?
+    defer close(s)
+    // No compression: with it, reading fails on some machines, and the documents are small.
+    let c = there(smooth.win.win_http_connect(s, .Some(smooth.win.wide(host)), port, 0))?
+    defer close(c)
+    let r = there(smooth.win.win_http_open_request(c, .Some(smooth.win.wide("GET")), .Some(smooth.win.wide(path)), .None, .None, .None, flags))?
+    defer close(r)
+    done(smooth.win.win_http_send_request_raw(r, 0, 0, 0, 0, 0, 0) != 0)?
+    answered(r)?
+    let n = smooth.win.scratch(8)
     let out: Vec<u8> = []
     let room = smooth.win.scratch(16384)
     loop {

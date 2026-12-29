@@ -1,0 +1,206 @@
+/// How fast the internet is, measured with a server of Cloudflare: how long an answer takes, and how
+/// much several connections at once can fetch and send in a few seconds.
+namespace smooth.platform.speed
+
+/// A `Test`, told to the main loop whenever there is something new.
+pub const TESTED: u32 = 428
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Stage { Ping, Down, Up, Done, Failed }
+@derive(Eq, Show, std.Json)
+pub struct Test {
+    pub stage: Stage = .Ping
+    /// Bytes per second.
+    pub down: f64 = 0.0
+    pub up: f64 = 0.0
+    /// Milliseconds.
+    pub ping: f64 = 0.0
+    /// How much was fetched and sent for it, in bytes.
+    pub used: u64 = 0
+    /// How much of the test is over, from 0 to 1.
+    pub part: f32 = 0.0
+    /// When it was over, in seconds since 1970.
+    pub at: i64 = 0
+    /// Why there is no result: the server had too much to do, or nobody answered.
+    pub busy: bool = false
+}
+pub fn Test.runs(t: Test) -> bool { t.stage is .Ping | .Down | .Up }
+
+pub extern service Calls {
+    @c_symbol("smooth_speed") fn test_p() -> std.ffi.CFn<fn(u64) -> u32>;
+    @c_symbol("smooth_speed_line") fn line_p() -> std.ffi.CFn<fn(u64) -> u32>;
+}
+
+priv const HOST: str = "speed.cloudflare.com"
+/// One connection alone is often slower than the line.
+priv const LINES: u64 = 6
+/// The server refuses to send much more at once.
+priv const FETCH: u64 = 25_000_000
+priv const SEND: u32 = 10_000_000
+priv const MS: u64 = 1_000_000
+/// Connections begin slowly, so this much of the beginning does not count.
+priv const WARM: u64 = 1200 * MS
+priv const LONG: u64 = 5000 * MS
+/// On a fast line less time is enough, and it costs less.
+priv const SHORT: u64 = 3000 * MS
+priv const PLENTY: u64 = 350_000_000
+priv const PINGS: u64 = 9
+
+// What the connections share, in words: a lock, whether to stop, how many are busy, bytes, which way,
+// and the last error.
+priv const LOCK: u64 = 0
+priv const STOP: u64 = 1
+priv const BUSY: u64 = 2
+priv const BYTES: u64 = 3
+priv const UP: u64 = 4
+priv const WRONG: u64 = 5
+priv const WORDS: u64 = 6
+/// Added to the error, which is a negative number.
+priv const SHIFT: i64 = 1 << 32
+
+pub fn begin() needs { smooth.win.Os, Calls } { smooth.win.spawn(Calls.test_p().raw(), 0) }
+
+@c_fn("smooth_speed")
+pub fn on_test(_arg: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, Calls } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let t = Test {}
+            let shared: Vec<u64> = []
+            measure(mut t, mut shared) catch { e => {
+                t.stage = .Failed
+                t.busy = refused(e)
+            } }
+            t.at = smooth.platform.util.now()
+            t.part = 1.0
+            say(t)
+            // The last ones may still be waiting for an answer.
+            for s in shared {
+                for _i in 0..400u64 { if read(s, BUSY) != 0 { smooth.win.Base.pause(50) } }
+                if read(s, BUSY) == 0 {
+                    smooth.win.Base.pause(50)
+                    smooth.win.free(s)
+                }
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+    0
+}
+/// 429, and 403 for those who come too often.
+pub fn refused(e: smooth.win.Hr) -> bool { e == smooth.platform.web.status(429) || e == smooth.platform.web.status(403) }
+priv fn say(t: Test) needs { smooth.win.Os } { smooth.win.tell(TESTED, std.json.encode(t)) }
+
+priv fn measure(mut t: Test, mut shared: Vec<u64>) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
+    t.ping = ping()?
+    t.part = 0.1
+    for up in [false, true] {
+        t.stage = if up { .Up } else { .Down }
+        say(t)
+        let s = smooth.win.alloc(WORDS * 8)
+        shared.push(s)
+        smooth.win.set_word(s, UP, if up { 1 } else { 0 })
+        smooth.win.set_word(s, BUSY, LINES)
+        smooth.win.set_word(s, WRONG, SHIFT.to_u64())
+        for _i in 0..LINES { smooth.win.spawn(Calls.line_p().raw(), s) }
+        let from = smooth.win.now()
+        let seen: Vec<(u64, u64)> = [(0, 0)]
+        let before = t.used
+        loop {
+            smooth.win.Base.pause(200)
+            let (time, bytes) = (smooth.win.now() - from, read(s, BYTES))
+            seen.push((time, bytes))
+            t.used = before + bytes
+            let v = lately(seen)
+            let over = (time.to_f32() / LONG.to_f32()).max(bytes.to_f32() / PLENTY.to_f32() * (SHORT.to_f32() / LONG.to_f32())).min(1.0)
+            if up { t.up = v } else { t.down = v }
+            t.part = (if up { 0.55 } else { 0.1 }) + 0.45 * over
+            // All of them have given up.
+            if time >= LONG || time >= SHORT && bytes >= PLENTY || read(s, BUSY) == 0 { break }
+            say(t)
+        }
+        write(s, STOP, 1)
+        let v = steady(seen, WARM)
+        if v <= 0.0 { fail smooth.win.Hr { code: (read(s, WRONG).to_i64() - SHIFT).to_i32() } }
+        if up { t.up = v } else { t.down = v }
+    }
+    t.stage = .Done
+}
+/// Bytes per second once the connections are up to speed. `seen`: nanoseconds, and the bytes until then.
+pub fn steady(seen: Vec<(u64, u64)>, warm: u64) -> f64 {
+    if seen.len() < 2 { return 0.0 }
+    let last = seen[seen.len() - 1]
+    let first = seen[0]
+    for x in seen { if x.0 <= warm { first = x } }
+    // It ended before that.
+    if first.0 == last.0 { first = seen[0] }
+    if last.0 <= first.0 { return 0.0 }
+    (last.1 - first.1).to_f64() * 1e9 / (last.0 - first.0).to_f64()
+}
+/// The same for the last second or so, to show while it runs.
+priv fn lately(seen: Vec<(u64, u64)>) -> f64 { steady(seen.slice(seen.len().saturating_sub(6), seen.len()), 0) }
+
+priv fn read(s: u64, n: u64) -> u64 needs { smooth.win.Mem } {
+    smooth.win.Base.lock(s + LOCK * 8)
+    let v = smooth.win.word(s, n)
+    smooth.win.Base.unlock(s + LOCK * 8)
+    v
+}
+priv fn write(s: u64, n: u64, v: u64) needs { smooth.win.Mem } {
+    smooth.win.Base.lock(s + LOCK * 8)
+    smooth.win.set_word(s, n, v)
+    smooth.win.Base.unlock(s + LOCK * 8)
+}
+/// Counts bytes; `false` when it is time to stop.
+priv fn count(s: u64, bytes: u64) -> bool needs { smooth.win.Mem } {
+    smooth.win.Base.lock(s + LOCK * 8)
+    smooth.win.set_word(s, BYTES, smooth.win.word(s, BYTES) + bytes)
+    let on = smooth.win.word(s, STOP) == 0
+    smooth.win.Base.unlock(s + LOCK * 8)
+    on
+}
+
+/// The time between question and answer, in milliseconds: the middle one of several.
+priv fn ping() -> f64 needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let l = smooth.platform.web.Line.open(HOST)?
+    defer l.close()
+    let all: Vec<u64> = []
+    for i in 0..PINGS {
+        let from = smooth.win.now()
+        // Answered at once; what sends the data thinks for tens of milliseconds first.
+        l.fetch("/cdn-cgi/trace", { _ => true })?
+        // The first one also had to find the server and to shake hands.
+        if i > 0 { all.push(smooth.win.now() - from) }
+    }
+    middle(all).to_f64() / 1e6
+}
+pub fn middle(all: Vec<u64>) -> u64 {
+    if all.is_empty() { return 0 }
+    let v = all.clone()
+    v.sort()
+    v[v.len() / 2]
+}
+
+/// One of the connections, until it is told to stop.
+@c_fn("smooth_speed_line")
+pub fn on_line(s: u64) -> u32 {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            carry(s) catch { e => { write(s, WRONG, (e.code.to_i64() + SHIFT).to_u64()) } }
+        }
+        smooth.win.pool_free(at)
+        smooth.win.Base.lock(s + LOCK * 8)
+        smooth.win.set_word(s, BUSY, smooth.win.word(s, BUSY) - 1)
+        smooth.win.Base.unlock(s + LOCK * 8)
+    } }
+    0
+}
+priv fn carry(s: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let l = smooth.platform.web.Line.open(HOST)?
+    defer l.close()
+    let up = smooth.win.word(s, UP) != 0
+    while read(s, STOP) == 0 {
+        if up { l.send("/__up", SEND, { n => count(s, n) })? } else { l.fetch("/__down?bytes=$FETCH", { n => count(s, n) })? }
+    }
+}

@@ -1,0 +1,26 @@
+namespace smooth.platform.speed_tests
+
+priv const S: u64 = 1_000_000_000
+
+test "the slow beginning does not count" {
+    // One second to warm up, then 100 bytes each second.
+    let seen: Vec<(u64, u64)> = [(0, 0), (S / 2, 5), (S, 10), (2 * S, 110), (3 * S, 210)]
+    assert smooth.platform.speed.steady(seen, S) == 100.0
+    assert smooth.platform.speed.steady(seen, 0) == 70.0
+    // It was over before it was warm.
+    assert smooth.platform.speed.steady([(0, 0), (S / 2, 50)], S) == 100.0
+    assert smooth.platform.speed.steady([(0, 0)], S) == 0.0 && smooth.platform.speed.steady([], S) == 0.0
+    // Nothing came.
+    assert smooth.platform.speed.steady([(0, 0), (2 * S, 0)], S) == 0.0
+}
+test "one late answer does not change the ping" {
+    assert smooth.platform.speed.middle([12, 11, 900, 13, 10]) == 12
+    assert smooth.platform.speed.middle([7]) == 7 && smooth.platform.speed.middle([]) == 0
+}
+test "a test on its way to the main loop" {
+    let t = smooth.platform.speed.Test { stage: .Up, down: 87.5e6, up: 12.25, ping: 9.5, used: 400_000_000, part: 0.5 }
+    let back: smooth.platform.speed.Test = std.json.decode(std.json.encode(t))?
+    assert back == t && back.runs()
+    assert !(smooth.platform.speed.Test { stage: .Done }).runs() && !(smooth.platform.speed.Test { stage: .Failed }).runs()
+    assert smooth.platform.speed.refused(smooth.platform.web.status(429)) && !smooth.platform.speed.refused(smooth.platform.web.status(500))
+}
