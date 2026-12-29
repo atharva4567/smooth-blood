@@ -58,6 +58,45 @@ test "overflow keeps room for more" {
     assert fit_apps(3, 40.0, 10.0, 0.0) == 0
 }
 
+test "an island changes places when its edge passes the middle of the next one" {
+    // 0–100, 108–208, 216–256, 264–564.
+    let r: Vec<Placed<u8>> = row([Item { kind: 'a', w: 100.0 }, Item { kind: 'b', w: 100.0 }, Item { kind: 'c', w: 40.0 }, Item { kind: 'd', w: 300.0 }], 564.0, 8.0)
+    assert r[0].x == 0.0 && r[3].x == 264.0
+    assert passed(r, 0, 57.0, 8.0) == 0 && passed(r, 0, 59.0, 8.0) == 1
+    assert passed(r, 0, 137.0, 8.0) == 2 && passed(r, 0, 2000.0, 8.0) == 3
+    assert passed(r, 3, 237.0, 8.0) == 3 && passed(r, 3, 235.0, 8.0) == 2 && passed(r, 3, -50.0, 8.0) == 0
+    // At rest nobody moves, however much wider it is than the others.
+    for i in 0u64..4 { assert passed(r, i, r[i].x, 8.0) == i }
+    assert passed(r, 9, 0.0, 8.0) == 9 && passed([r[0]], 0, 70.0, 8.0) == 0
+}
+test "it settles at once, wherever it is let go" {
+    let w: Vec<f32> = [128.0, 40.0, 262.0, 201.0, 40.0, 133.0]
+    for who in 0u64..6 {
+        for x in 0..90i32 {
+            let order: Vec<u64> = [0, 1, 2, 3, 4, 5]
+            let left = x.to_f32() * 10.0
+            for turn in 0..3i32 {
+                let items: Vec<Item<u64>> = []
+                for o in order { items.push(Item { kind: o, w: w[o] }) }
+                let r = row(items, 1100.0, 8.0)
+                let at = (order.find_index { o => o == who }) ?? 0
+                r[at].x = left
+                let to = passed(r, at, left, 8.0)
+                // Never back and forth.
+                assert turn == 0 || to == at
+                order = reorder(order, r, at, to)
+                assert order.len() == 6 && order[to] == who
+            }
+        }
+    }
+}
+test "those without room keep their place in the order" {
+    let r: Vec<Placed<u8>> = row([Item { kind: 'a', w: 10.0 }, Item { kind: 'c', w: 10.0 }, Item { kind: 'd', w: 10.0 }], 100.0, 8.0)
+    let order: Vec<u8> = ['a', 'b', 'c', 'd']
+    assert reorder(order, r, 0, 1) == ['b', 'c', 'a', 'd']
+    assert reorder(order, r, 2, 0) == ['d', 'a', 'b', 'c']
+    assert reorder(order, r, 1, 1) == order && reorder(order, r, 1, 7) == order
+}
 test "neighbours wait for the pointer" {
     let c: [f32; 4] = [20.0, 60.0, 100.0, 140.0]
     assert drop_index(c, 1, 95.0) == 1

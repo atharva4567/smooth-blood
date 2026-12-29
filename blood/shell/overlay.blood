@@ -39,12 +39,12 @@ pub struct Flight {
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(w: smooth.shell.state.What) -> Option<smooth.core.config.Island> {
     match w {
-        .Home | .Start | .Code | .Clips | .Shot | .Update => .Some(.Pill)
+        .Home | .Code | .Clips | .Shot | .Update => .Some(.Pill)
         .Quick(_) => .Some(.Status)
         _ => .None
     }
 }
-pub fn in_the_middle(w: smooth.shell.state.What) -> bool { w is .Settings(_) | .Welcome(_) | .Switcher }
+pub fn in_the_middle(w: smooth.shell.state.What) -> bool { w is .Start | .Settings(_) | .Welcome(_) | .Switcher }
 
 /// How much of the bar a screen shows.
 @derive(Copy, Eq)
@@ -80,10 +80,11 @@ pub fn Side.shows(s: Side, i: smooth.core.config.Island) -> bool {
     }
 }
 
-/// An island under the pointer while it is being dragged, and the pointer's place.
+/// An island while it is being dragged, and where its left edge would be.
 @derive(Copy)
 pub struct HeldIsland {
     pub island: smooth.core.config.Island
+    pub monitor: u64
     pub x: f32
 }
 pub struct Shown {
@@ -309,12 +310,14 @@ pub fn Overlay.refresh(mut o: Overlay, st: smooth.shell.state.State, motion: smo
         let (w, h) = smooth.shell.views.size(st, fonts, o.ctx, p.what)
         grown = .Some(smooth.shell.layout.Grown { island, w, h })
     }
+    // It is dragged on one screen; on the others it only changes places.
+    let drag: Option<HeldIsland> = if shown.held is .Some(h) && h.monitor == o.m.id { .Some(h) } else { .None }
     let ctx = o.ctx
     let places = smooth.shell.layout.islands(st, fonts, mut ctx, grown)
     o.ctx = ctx
     for p in mut places {
         if o.alone && p.island is .Pill { p.r.x = ((ctx.w - p.r.w) / 2.0).round() }
-        if shown.held is .Some(h) { if h.island == p.island { p.r.x = h.x - p.r.w / 2.0 } }
+        if drag is .Some(h) { if h.island == p.island { p.r.x = smooth.shell.layout.kept(ctx, h.x, p.r.w) } }
     }
     let bottom = at_bottom(st)
     let edge: (f32, f32) = if bottom { (0.5f32, 1.0f32) } else { (0.5f32, 0.0f32) }
@@ -332,7 +335,7 @@ pub fn Overlay.refresh(mut o: Overlay, st: smooth.shell.state.State, motion: smo
         if panel is .Some(q) && grows_from(q.what) is .Some(from) { if from == i { what = q.what.clone() } }
         let k = old.find_index { b => b.island == i }
         if k is .Some(n) {
-            let held = if shown.held is .Some(h) { h.island == i } else { false }
+            let held = if drag is .Some(h) { h.island == i } else { false }
             let b = old.remove(n) catch { _ => continue }
             let opens = !opened(b.s.what) && opened(what)
             // Growing swings a little, going back does not.
@@ -410,6 +413,7 @@ priv struct Deck {
 priv fn Deck.place(d: Deck, st: smooth.shell.state.State, p: Panel) -> smooth.shapes.Rect needs { Stage } {
     let ctx = d.cx.ctx
     let s = smooth.shell.views.size(st, d.cx.gfx.fonts, ctx, p.what)
+    if p.what is .Start { return smooth.shell.layout.finder(st, ctx, s, smooth.shell.views.start.resting(st, ctx)) }
     if in_the_middle(p.what) { return smooth.shell.layout.middle(ctx, s) }
     match p.what {
         .Menu(_) => smooth.shell.layout.at(st, ctx, p.from.x, p.from.y, s)
@@ -443,6 +447,17 @@ priv fn Deck.settle(d: Deck, st: smooth.shell.state.State, style: smooth.compose
             leaving.push(Leaving { s: move s, c: [] })
         }
     }
+}
+
+/// Only the island on the pointer has moved, so nothing else is looked at. `false` if it is not here.
+pub fn Overlay.carry(mut o: Overlay, st: smooth.shell.state.State, motion: smooth.motion.Motion, h: HeldIsland) -> bool needs { Stage } fails { smooth.win.Hr } {
+    let .Some(n) = o.bar.find_index({ b => b.island == h.island }) else { return false }
+    let cx = o.cx(motion)
+    let r = o.bar[n].s.rect
+    r.x = smooth.shell.layout.kept(o.ctx, h.x, r.w)
+    o.bar[n].s.update(cx, st, .Island(h.island), r, 0, .None)?
+    o.mask(st)
+    true
 }
 
 /// The picture of a carried window, if any of it is on this screen.

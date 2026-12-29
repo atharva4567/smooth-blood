@@ -82,7 +82,7 @@ priv fn widget_topics(i: smooth.core.config.Island) -> u32 {
         .Github => GITHUB
         .ScreenTime => SCREEN | ICONS | VIEW
         .Wallpaper => WALL | ICONS
-        .Pill | .Status => VIEW
+        .Pill | .Status | .Search => VIEW
     }
 }
 

@@ -13,6 +13,12 @@ test "a click changes what it says and nothing else" {
     // Never twice.
     smooth.shell.change.apply(mut c, .Island(.Ai, true))
     assert std.json.encode(c) == std.json.encode(was)
+    // Search goes before the apps.
+    smooth.shell.change.apply(mut c, .Island(.Search, true))
+    let at = c.bar.order.find_index({ i => i == .Search }) ?? 99
+    assert at + 1 < c.bar.order.len() && c.bar.order[at + 1] == .Apps
+    smooth.shell.change.apply(mut c, .Island(.Search, false))
+    assert std.json.encode(c) == std.json.encode(was)
     c.feeds.calendars = ["a", "b"]
     smooth.shell.change.apply(mut c, .NoCalendar(5))
     smooth.shell.change.apply(mut c, .NoCalendar(0))

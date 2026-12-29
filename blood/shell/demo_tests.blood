@@ -15,7 +15,7 @@ priv fn known() -> Vec<(str, smooth.shell.state.What)> {
         ("about", .Settings(.About)), ("settings-general", .Settings(.General)), ("settings-look", .Settings(.Look)), ("settings-bar", .Settings(.Bar)),
         ("settings-home", .Settings(.Home)), ("settings-search", .Settings(.Search)), ("settings-alerts", .Settings(.Alerts)), ("settings-keys", .Settings(.Keys)),
         ("settings-ai", .Settings(.Ai)), ("settings-feeds", .Settings(.Feeds)), ("settings-privacy", .Settings(.Privacy)), ("settings-about", .Settings(.About)),
-        ("widget-status", .Widget(.Status)), ("widget-pill", .Widget(.Pill)), ("widget-apps", .Widget(.Apps)), ("widget-memory", .Widget(.Memory)),
+        ("widget-status", .Widget(.Status)), ("widget-search", .Widget(.Search)), ("widget-pill", .Widget(.Pill)), ("widget-apps", .Widget(.Apps)), ("widget-memory", .Widget(.Memory)),
         ("widget-cpu", .Widget(.Cpu)), ("widget-disk", .Widget(.Disk)), ("widget-network", .Widget(.Network)), ("widget-network-testing", .Widget(.Network)), ("widget-network-new", .Widget(.Network)), ("widget-ai", .Widget(.Ai)),
         ("widget-github", .Widget(.Github)), ("widget-screentime", .Widget(.ScreenTime)), ("widget-wallpaper", .Widget(.Wallpaper)),
     ]

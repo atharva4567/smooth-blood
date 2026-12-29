@@ -10,7 +10,10 @@ pub enum Grab {
     Text(smooth.shell.state.Field, smooth.shell.ui.Slot)
     /// An app being moved along the bar.
     App(str, u64)
-    Island(smooth.core.config.Island)
+    /// An island being moved along the bar, and how far from its left edge it is held.
+    Island(smooth.core.config.Island, f32)
+    /// Pressed on an island where there is nothing to click. It can still be dragged.
+    Bare(Bare)
     /// A window hanging on the pointer by its picture.
     Window
 }
@@ -24,6 +27,12 @@ pub struct Pressed {
     y: f32
     drag: Option<str>
     take: Option<u64>
+}
+@derive(Copy)
+pub struct Bare {
+    island: smooth.core.config.Island
+    x: f32
+    y: f32
 }
 /// The slider and its box, and whether it is one of the thick ones.
 pub struct Sliding {
@@ -99,14 +108,16 @@ pub fn App.moved(mut a: App, h: u64, px: i32, py: i32) needs { World } {
         .Slide(s) => a.slide(s, x)
         .Text(f, slot) => a.place_caret(n, slot, f, x, true)
         .App(id, _) => a.drag_app(n, id, x)
-        .Island(i) => a.drag_island(n, i, x)
+        .Island(i, grip) => a.drag_island(n, i, x - grip)
+        .Bare(b) => { if away(x - b.x, y - b.y) > ISLAND_DRAG { a.take_island(n, b.island, b.x, x) } }
         .Window => ()
     }
 }
+priv fn away(dx: f32, dy: f32) -> f32 { (dx * dx + dy * dy).sqrt() }
 /// The pointer moves with the button held: far enough, and it is a drag.
 pub fn App.pulled(mut a: App, n: u64, p: Pressed, x: f32, y: f32) needs { World } {
     if p.button != .Left { return }
-    let far = ((x - p.x) * (x - p.x) + (y - p.y) * (y - p.y)).sqrt()
+    let far = away(x - p.x, y - p.y)
     if p.take is .Some(id) {
         if far > TAKE_DRAG {
             let scale = a.screens[n].scale
@@ -128,12 +139,10 @@ pub fn App.pulled(mut a: App, n: u64, p: Pressed, x: f32, y: f32) needs { World 
         return
     }
     if p.slot is .Bar(i) {
-        if far > ISLAND_DRAG && i != .Pill && a.shown.panel is .None {
-            a.hide_tip()
-            a.squeeze(n, p.slot, false)
+        // Not the panel that has grown out of it.
+        if far > ISLAND_DRAG && a.is_island(n, p.slot) {
             a.feel(n, p.slot, p.place, .None)
-            a.grab = .Island(i)
-            a.drag_island(n, i, x)
+            a.take_island(n, i, p.x, x)
         }
         return
     }
@@ -327,6 +336,10 @@ pub fn App.press(mut a: App, h: u64, button: smooth.shell.win.Button, px: i32, p
     let (.Some(spot), .Some(r), .Some(place)) = (spot, r, t.place) else {
         // On an empty part of the bar the right button still means the bar's menu.
         if a.is_island(n, slot) && button == .Right { a.open_menu(.Bar, a.screens[n].m.id, x, y) } else { a.set_field(a.home_field()) }
+        if button == .Left && slot is .Bar(i) && a.is_island(n, slot) {
+            smooth.shell.win.capture(.Some(h))
+            a.grab = .Bare(Bare { island: i, x, y })
+        }
         return
     }
     let left = button == .Left
@@ -389,7 +402,7 @@ pub fn App.release(mut a: App, h: u64, button: smooth.shell.win.Button, px: i32,
         }
         .Slide(s) => a.slide_end(s.what)
         .App(_, _) => a.drop_app(n)
-        .Island(_) => a.drop_island()
+        .Island(_, _) => a.drop_island()
         .Window => a.drop_window()
         _ => ()
     }
@@ -423,15 +436,19 @@ pub fn App.clicked(mut a: App, n: u64, p: Pressed, x: f32, y: f32) -> bool needs
     }
     true
 }
-pub fn App.drop_island(mut a: App) {
+pub fn App.drop_island(mut a: App) needs { World } {
     a.shown.held = .None
     a.dirty |= smooth.shell.views.VIEW
+    if a.before != 0 && a.shown.panel is .None {
+        if !a.run.hands_off && a.ours(smooth.platform.wins.foreground()) && smooth.platform.wins.exists(a.before) { smooth.platform.wins.activate(a.before) }
+        a.before = 0
+    }
 }
 /// The button was released where we could not see it.
 pub fn App.let_go(mut a: App) needs { World } {
     let grab = std.mem.replace(mut a.grab, .None)
     match grab {
-        .None | .Text(_, _) => ()
+        .None | .Text(_, _) | .Bare(_) => ()
         .Press(p) => {
             if a.index(p.win) is .Some(n) {
                 a.squeeze(n, p.slot, false)
@@ -440,7 +457,7 @@ pub fn App.let_go(mut a: App) needs { World } {
         }
         .Slide(s) => a.slide_end(s.what)
         .App(_, win) => { if a.index(win) is .Some(n) { a.drop_app(n) } }
-        .Island(_) => a.drop_island()
+        .Island(_, _) => a.drop_island()
         .Window => {
             a.shown.cargo = .None
             a.dirty |= smooth.shell.views.VIEW
@@ -515,26 +532,42 @@ pub fn App.drop_app(mut a: App, n: u64) needs { World } {
     for o in a.st.order { if had.contains(o) { pins.push(o.clone()) } }
     if pins != had { a.set({ mut c => { c.bar.pins = .Some(pins.clone()) } }) }
 }
-pub fn App.drag_island(mut a: App, n: u64, i: smooth.core.config.Island, x: f32) needs { World } {
-    a.shown.held = .Some(smooth.shell.overlay.HeldIsland { island: i, x })
+/// An island pressed at `from` comes along with the pointer, which is at `x` by now.
+pub fn App.take_island(mut a: App, n: u64, i: smooth.core.config.Island, from: f32, x: f32) needs { World } {
+    let r: smooth.shapes.Rect = if a.screens[n].island(i) is .Some(r) { r } else { return }
+    a.hide_tip()
+    if a.shown.panel is .Some(_) {
+        // Whoever had the keyboard gets it back at the end, not in the middle of this.
+        let before = a.before
+        a.close(false)
+        a.before = before
+    }
+    // Without a bounce: that is around where it was, and it is about to be somewhere else.
+    let _ = a.on(n, .Bar(i), { _, cx, mut s => s.glass.press(false, cx.motion.feedback()) catch { _ => () } })
+    // It starts from where it is, however fast the pointer has left.
+    let grip = from - r.x + (x - from).clamp(-ISLAND_DRAG, ISLAND_DRAG)
+    a.grab = .Island(i, grip)
     a.dirty |= smooth.shell.views.VIEW
-    // The first island to the right of the pointer comes after it.
-    let next: Option<smooth.core.config.Island> = .None
-    let best: f32 = 1.0e9
-    for b in a.screens[n].bar {
-        if b.island != i && b.s.rect.cx() > x && b.s.rect.x < best {
-            best = b.s.rect.x
-            next = .Some(b.island)
+    a.drag_island(n, i, x - grip)
+}
+/// The left edge of a dragged island is to be at `x`.
+pub fn App.drag_island(mut a: App, n: u64, i: smooth.core.config.Island, x: f32) needs { World } {
+    let held = smooth.shell.overlay.HeldIsland { island: i, monitor: a.screens[n].m.id, x }
+    a.shown.held = .Some(held)
+    let row: Vec<smooth.core.layout.Placed<smooth.core.config.Island>> = []
+    for b in a.screens[n].bar { row.push(smooth.core.layout.Placed { kind: b.island, x: b.s.rect.x, w: b.s.rect.w }) }
+    if (row.find_index { p => p.kind == i }) is .Some(at) {
+        let to = smooth.core.layout.passed(row, at, smooth.shell.layout.kept(a.screens[n].ctx, x, row[at].w), smooth.shell.layout.GAP)
+        let order = smooth.core.layout.reorder(a.st.cfg.bar.order, row, at, to)
+        if order != a.st.cfg.bar.order {
+            a.set({ mut c => { c.bar.order = order.clone() } })
+            a.dirty |= smooth.shell.views.VIEW
         }
     }
-    let order: Vec<smooth.core.config.Island> = []
-    for o in a.st.cfg.bar.order {
-        if o == i { continue }
-        if next == .Some(o) { order.push(i) }
-        order.push(o)
-    }
-    if !order.contains(i) { order.push(i) }
-    if order != a.st.cfg.bar.order { a.set({ mut c => { c.bar.order = order.clone() } }) }
+    if a.dirty != 0 { return }
+    // Nothing else has changed, so there is no need to look at everything.
+    let there = a.screens[n].carry(a.st, a.motion, held) catch { _ => false }
+    if !there { a.dirty |= smooth.shell.views.VIEW }
 }
 
 pub fn App.wheel(mut a: App, h: u64, delta: i32, px: i32, py: i32) needs { World } {

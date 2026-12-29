@@ -1,5 +1,9 @@
 namespace smooth.shell.overlay
 
+test "start and search open in the middle and the rest where it was" {
+    assert in_the_middle(.Start) && grows_from(.Start) is .None
+    assert !in_the_middle(.Home) && grows_from(.Home) == .Some(.Pill) && grows_from(.Clips) == .Some(.Pill)
+}
 test "the bar leaves only when nobody needs it" {
     let away = Scene { away: true }
     assert Side.of(Scene { news: true, middle: true }) == .Here

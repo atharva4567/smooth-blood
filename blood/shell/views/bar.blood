@@ -54,6 +54,7 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, i: smooth.
         let says = detail(st, i)
         // Without words on it, it says them when pointed at.
         if i == .Ai && st.cfg.ai.detail == .Rings { ui.out.spots[n].tip = .Some(says.clone()) }
+        if i == .Search { ui.out.spots[n].tip = .Some(smooth.core.i18n.tr("Search")) }
         ui.out.spots[n].detail = says
         if i == .Pill && st.pill() is .Shot && st.shot is .Some(s) { ui.out.spots[n].take = .Some(s.id) }
     }
@@ -84,6 +85,7 @@ priv fn detail(st: smooth.shell.state.State, i: smooth.core.config.Island) -> st
 priv fn whole(st: smooth.shell.state.State, i: smooth.core.config.Island) -> Option<(str, smooth.shell.state.Act)> needs { smooth.shell.state.View } {
     let name = match i {
         .Pill => return .Some(whole_pill(st))
+        .Search => return .Some((smooth.core.i18n.tr("Search"), .Toggle(.Start)))
         .Memory => "Memory"
         .Cpu => "Processor"
         .Disk => "Disks"
@@ -247,6 +249,11 @@ priv fn island(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.S
     if i == .Pill { return pill(mut f, mut ui, st) }
     if i == .Apps { return apps(mut f, mut ui, st) }
     if i == .Status { return status(mut f, mut ui, st) }
+    if i == .Search {
+        // Round, and no larger than it has to be.
+        if f.add(f.h) is .Some(r) { ui.p.icon(smooth.shell.g.SEARCH, r, 15.0, c.text) }
+        return
+    }
     f.gap(10.0)
     match i {
         .Memory => {

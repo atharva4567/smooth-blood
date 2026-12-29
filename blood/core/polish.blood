@@ -333,7 +333,7 @@ pub fn find(en: str) -> Option<str> {
         "Remember what I copy" => .Some("Zapamiętuj, co kopiuję"),
         "Passwords from password managers are always skipped" => .Some("Hasła z menedżerów haseł są zawsze pomijane"),
         "What goes online" => .Some("Co łączy się z internetem"),
-        "GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser." => .Some("GitHub jest pytany o nowe wersje, chyba że to wyłączysz. Reszta tylko, gdy ją włączysz: pogoda (Open-Meteo), kalendarze spod dodanych adresów, publiczna aktywność z GitHuba. Szukanie w internecie otwiera Twoją przeglądarkę."),
+        "GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. The speed test asks Cloudflare when you start it. Web searches open in your browser." => .Some("GitHub jest pytany o nowe wersje, chyba że to wyłączysz. Reszta tylko, gdy ją włączysz: pogoda (Open-Meteo), kalendarze spod dodanych adresów, publiczna aktywność z GitHuba. Test prędkości łączy się z Cloudflare, gdy go uruchomisz. Szukanie w internecie otwiera Twoją przeglądarkę."),
         "Your data" => .Some("Twoje dane"),
         "Open folder" => .Some("Otwórz folder"),
         "Version" => .Some("Wersja"),

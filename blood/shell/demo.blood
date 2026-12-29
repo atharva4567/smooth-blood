@@ -22,6 +22,10 @@ priv fn island(s: str) -> Option<smooth.core.config.Island> {
 /// no such name.
 pub fn pick(mut st: smooth.shell.state.State, name: str) -> Option<Vec<smooth.shell.state.What>> needs { Made } {
     if name == "bar" { return .Some([]) }
+    if name == "bar-search" {
+        smooth.shell.change.apply(mut st.cfg, .Island(.Search, true))
+        return .Some([])
+    }
     let what: Option<smooth.shell.state.What> = match name {
         "home" => .Some(.Home)
         "month" => {

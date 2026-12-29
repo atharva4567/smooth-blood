@@ -14,8 +14,10 @@ test "round trip" {
 }
 
 test "the names in the file stay the same" {
-    let c = Config.parse("[bar]\norder = [\"screen-time\", \"pill\", \"apps\", \"status\"]\n[search]\nengine = \"duck-duck-go\"\n[general]\nclock = \"h24\"\n[weather.town]\nname = \"London\"\nregion = \"England\"\nlat = 51.5\nlon = -0.1\n")
-    assert c.bar.order[0] == Island.ScreenTime
+    let c = Config.parse("[bar]\norder = [\"screen-time\", \"pill\", \"search\", \"apps\", \"status\"]\n[search]\nengine = \"duck-duck-go\"\n[general]\nclock = \"h24\"\n[weather.town]\nname = \"London\"\nregion = \"England\"\nlat = 51.5\nlon = -0.1\n")
+    assert c.bar.order[0] == Island.ScreenTime && c.bar.order[2] == Island.Search
+    // Nobody gets it without asking.
+    assert !Config {}.bar.order.contains(Island.Search)
     assert c.search.engine == Engine.DuckDuckGo
     assert c.general.clock == Clock.H24
     assert c.weather.town is .Some(t) && t.area == "England"

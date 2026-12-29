@@ -149,6 +149,7 @@ pub fn island_name(i: smooth.core.config.Island) -> str needs { smooth.core.i18n
         .Github => "GitHub"
         .ScreenTime => "Screen time"
         .Wallpaper => "Wallpaper"
+        .Search => "Search"
     })
 }
 
@@ -446,7 +447,7 @@ priv fn privacy(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.
     note(mut l, ui, smooth.core.i18n.tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."))
     toggle(mut l, mut ui, smooth.core.i18n.tr("Remember what I copy"), smooth.core.i18n.tr("Passwords from password managers are always skipped"), st.cfg.feeds.clipboard, .Clipboard)
     section(mut l, ui, smooth.core.i18n.tr("What goes online"))
-    note(mut l, ui, smooth.core.i18n.tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."))
+    note(mut l, ui, smooth.core.i18n.tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. The speed test asks Cloudflare when you start it. Web searches open in your browser."))
     button(mut l, mut ui, smooth.core.i18n.tr("Your data"), "", smooth.core.i18n.tr("Open folder"), .Url(smooth.platform.util.backward(smooth.platform.util.data_dir())))
 }
 

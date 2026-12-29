@@ -873,7 +873,8 @@ pub fn App.aside(mut a: App) needs { World } {
             a.revealed = .Some(id)
             a.after(.Look, 400)
         }
-        let panel: Option<bool> = if a.shown.panel is .Some(p) && p.monitor == id { .Some(smooth.shell.overlay.in_the_middle(p.what)) } else { .None }
+        // Start is in the middle too, but the bar comes out with it.
+        let panel: Option<bool> = if a.shown.panel is .Some(p) && p.monitor == id { .Some(smooth.shell.overlay.in_the_middle(p.what) && !(p.what is .Start)) } else { .None }
         let cargo = if a.shown.cargo is .Some(c) { a.screens[n].concerns(c) } else { false }
         if a.taking is .Some(t) && a.screens[n].touches(t.size, t.at) { cargo = true }
         let menu = if a.shown.menu is .Some(p) { p.monitor == id } else { false }

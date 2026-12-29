@@ -1,6 +1,6 @@
 Package {
     name: "smooth.shell"
-    version: "0.4.3"
+    version: "0.4.4"
     deps: [
         Dep { name: "smooth.win", allow_ffi: true }
         Dep { name: "smooth.platform", allow_ffi: true }

@@ -66,6 +66,9 @@ pub fn islands(st: smooth.shell.state.State, fonts: smooth.compose.Fonts, mut ct
     out
 }
 
+/// An island on the pointer stays on the screen.
+pub fn kept(ctx: smooth.shell.ui.Ctx, x: f32, w: f32) -> f32 { x.min(ctx.w - w - MARGIN).max(MARGIN) }
+
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, from: smooth.shapes.Rect, s: (f32, f32), gap: f32) -> smooth.shapes.Rect {
     let pill = smooth.shell.views.bar.PILL_H
@@ -82,6 +85,16 @@ pub fn at(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, x: f32, y: f32
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y }
     smooth.shapes.rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
+/// Start, in the middle of the screen but never over the bar. What is found takes its place without
+/// moving the field that is being written in: `resting` is the height with nothing written.
+pub fn finder(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, s: (f32, f32), resting: f32) -> smooth.shapes.Rect {
+    let r = middle(ctx, s)
+    let bottom = st.cfg.bar.edge == .Bottom
+    let least = if bottom { MARGIN } else { STRIP }
+    let most = ctx.h - s.1 - (if bottom { STRIP } else { MARGIN })
+    r.y = middle(ctx, (s.0, resting)).y.min(most).max(least)
+    r
 }
 pub fn middle(ctx: smooth.shell.ui.Ctx, s: (f32, f32)) -> smooth.shapes.Rect {
     smooth.shapes.rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)

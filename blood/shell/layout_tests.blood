@@ -50,6 +50,41 @@ test "a full bar gives up widgets before apps" {
         smooth.win.pool_free(at)
     } }
 }
+test "the search is a small round one" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, smooth.core.i18n.Chosen(true) } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let fonts = smooth.compose.fonts()?
+            let h = smooth.shell.views.bar.H
+            assert smooth.shell.views.bar.size(state(), fonts, screen(1920.0, 1080.0), .Search) == (h, h)
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+test "start is in the middle and its field stays where it is" {
+    let st = state()
+    let sizes: Vec<(f32, f32)> = [(1920.0, 1080.0), (1536.0, 864.0), (1366.0, 768.0), (1080.0, 1920.0)]
+    for top in [false, true] {
+        st.cfg.bar.edge = if top { .Top } else { .Bottom }
+        for (w, h) in sizes {
+            let ctx = screen(w, h)
+            let rest = 560.0f32
+            let start = smooth.shell.layout.finder(st, ctx, (640.0, rest), rest)
+            let found = smooth.shell.layout.finder(st, ctx, (800.0, 478.0), rest)
+            assert (start.cx() - w / 2.0).abs() <= 1.0 && (found.cx() - w / 2.0).abs() <= 1.0
+            assert (start.cy() - h / 2.0).abs() <= 13.0 && start.y == found.y
+            // As high as it gets, it still leaves the bar alone.
+            let r = smooth.shell.layout.finder(st, ctx, (640.0, h - 90.0), h - 90.0)
+            if top { assert r.y >= smooth.shell.layout.STRIP && r.bottom() <= h } else { assert r.y >= 0.0 && r.bottom() <= h - smooth.shell.layout.STRIP }
+        }
+    }
+}
+test "a dragged island stays on the screen" {
+    let ctx = screen(1366.0, 768.0)
+    let m = smooth.shell.layout.MARGIN
+    assert smooth.shell.layout.kept(ctx, 500.0, 200.0) == 500.0
+    assert smooth.shell.layout.kept(ctx, -80.0, 200.0) == m && smooth.shell.layout.kept(ctx, 1300.0, 200.0) == 1366.0 - 200.0 - m
+}
 test "panels and menus stay on the screen" {
     let (ctx, st) = (screen(1366.0, 768.0), state())
     let m = smooth.shell.layout.MARGIN

@@ -96,7 +96,11 @@ pub fn apply(mut c: smooth.core.config.Config, change: Change) {
         .Hide(v) => { c.bar.hide = v }
         .Island(i, on) => {
             c.bar.order.retain { x => x != i }
-            if on { c.bar.order.push(i) }
+            if on {
+                // Search belongs next to the apps it finds; everything else begins at the end.
+                let at: Option<u64> = if i == .Search { c.bar.order.find_index { x => x == .Apps } } else { .None }
+                c.bar.order.insert(at ?? c.bar.order.len(), i) catch { _ => () }
+            }
         }
         .ShowApp(id) => c.bar.hidden_apps.retain { x => x != id }
         .FocusMinutes(v) => { c.home.focus_minutes = v }

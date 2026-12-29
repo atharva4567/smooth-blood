@@ -75,6 +75,38 @@ pub fn drop_index(centres: [f32], origin: u64, x: f32) -> u64 {
     i
 }
 
+/// Where in the row the one being dragged belongs, with its left edge at `x`. A neighbour gives way
+/// once the edge that comes towards it passes its middle, wherever the pointer holds the other.
+pub fn passed<K: std.Copy>(row: [Placed<K>], at: u64, x: f32, gap: f32) -> u64 {
+    if at >= row.len() { return at }
+    let w = row[at].w
+    // Its place, which it has left empty.
+    let home = if at > 0 { row[at - 1].x + row[at - 1].w + gap } else if at + 1 < row.len() { row[at + 1].x - gap - w } else { x }
+    let to = at
+    if x > home {
+        while to + 1 < row.len() && x + w > row[to + 1].x + row[to + 1].w / 2.0 { to += 1 }
+    } else {
+        while to > 0 && x < row[to - 1].x + row[to - 1].w / 2.0 { to -= 1 }
+    }
+    to
+}
+/// The order after that. `order` may name some that are not in the row, for want of room.
+pub fn reorder<K: std.Copy + std.Eq>(order: [K], row: [Placed<K>], at: u64, to: u64) -> Vec<K> {
+    let out: Vec<K> = []
+    if at == to || at >= row.len() || to >= row.len() {
+        for o in order { out.push(o.clone()) }
+        return out
+    }
+    let (who, next) = (row[at].kind, row[to].kind)
+    for o in order {
+        if o == who { continue }
+        if o == next && to < at { out.push(who.clone()) }
+        out.push(o.clone())
+        if o == next && to > at { out.push(who.clone()) }
+    }
+    out
+}
+
 pub fn move_item<T>(mut v: Vec<T>, origin: u64, to: u64) {
     if origin >= v.len() || to >= v.len() { return }
     let i = origin
