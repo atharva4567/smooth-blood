@@ -31,6 +31,8 @@ priv const LINGER: u64 = 2_500_000_000
 priv const AGAIN: u64 = 5_000_000_000
 /// The Snipping Tool tells about its screenshot too.
 priv const SNIPPING: str = "Microsoft.ScreenSketch_"
+/// How long something deleted can be brought back, in milliseconds.
+priv const UNDO: u64 = 15_000
 /// How many large pictures stay in memory while the list is open.
 priv const LARGE: u64 = 12
 
@@ -65,11 +67,13 @@ pub fn App.keep_as(mut a: App, k: smooth.core.stash.Kind, p: Option<smooth.core.
 }
 /// The list has changed, and these pictures are no longer in it.
 pub fn App.forget_pictures(mut a: App, gone: Vec<str>) needs { World } {
-    let ours = file("stash")
-    for p in gone {
+    let ours = smooth.platform.util.forward(file("stash"))
+    for name in gone {
+        // The list has them with `\`.
+        let p = smooth.platform.util.forward(name)
         if !p.starts_with("$ours/") { continue }
-        a.drop_icon("preview:$p")
-        a.drop_icon("${smooth.shell.icons.BIG}$p")
+        a.drop_icon("preview:$name")
+        a.drop_icon("${smooth.shell.icons.BIG}$name")
         std.sys.Fs.remove(p) catch { _ => () }
         // Its folder goes with it; one that is not empty stays by itself.
         let dir = std.path.parent(p) catch { _ => "" }
@@ -80,6 +84,34 @@ pub fn App.forget_pictures(mut a: App, gone: Vec<str>) needs { World } {
     a.unsaved.stash = true
     a.after(.Save, 500)
     a.dirty |= smooth.shell.views.LISTS
+}
+/// These were taken out of the list by the user, who has a moment to think again.
+pub fn App.set_aside(mut a: App, items: Vec<smooth.core.stash.Item>) needs { World } {
+    if items.is_empty() { return }
+    a.st.gone.push(items.clone())
+    a.later(.Gone, UNDO)
+    a.forget_pictures([])
+}
+/// Bring back what was deleted last.
+pub fn App.bring_back(mut a: App) needs { World } {
+    let items = a.st.gone.pop() catch { _ => return }
+    a.st.stash.put_back(items)
+    a.cancel(.Gone)
+    if !a.st.gone.is_empty() { a.after(.Gone, UNDO) }
+    a.forget_pictures([])
+    if !a.shows(.Clips) { return }
+    if (a.st.clips.find_index { c => items.any({ i => i.id == c }) }) is .Some(n) { a.st.selected = n }
+    a.reveal = true
+    a.dirty |= smooth.shell.views.VIEW
+}
+/// The moment is over; now the files of pictures go as well.
+pub fn App.gone_for_good(mut a: App) needs { World } {
+    a.cancel(.Gone)
+    let all: Vec<smooth.core.stash.Item> = []
+    for g in a.st.gone { all.append_cloned(g) }
+    if all.is_empty() { return }
+    a.st.gone.clear()
+    a.forget_pictures(a.st.stash.unused(all))
 }
 /// Large pictures come in one by one while somebody goes through the list.
 pub fn App.thin_out(mut a: App) {
@@ -133,7 +165,12 @@ pub fn App.point_clip(mut a: App) {
 }
 /// The keyboard in the list; `false` when the key means nothing there.
 pub fn App.clips_key(mut a: App, k: u16, ctrl: bool) -> bool needs { World } {
-    if !a.shows(.Clips) || a.focus is .Some(_) || a.shown.menu is .Some(_) { return false }
+    if !a.shows(.Clips) || a.shown.menu is .Some(_) { return false }
+    if k == smooth.win.VK_Z && ctrl && !a.st.gone.is_empty() {
+        a.bring_back()
+        return true
+    }
+    if a.focus is .Some(_) { return false }
     let at = a.st.selected
     let grid = a.st.sort is .Pictures
     let row: u64 = if grid { smooth.shell.views.clips.COLS } else { 1 }

@@ -21,6 +21,30 @@ test "moves up and forgets" {
     assert s.items.len() == 1
 }
 
+test "comes back where it was" {
+    let s = Stash {}
+    for i in 0..5u64 { s.push(if i == 2 { image(2) } else { text("$i") }, i.to_i64() / 2, .None) }
+    s.items[1].pinned = true
+    let before = s.items.clone()
+    let one = s.take(s.items[2].id)
+    assert one.len() == 1 && s.items.len() == 4 && s.unused(one) == ["2.png"]
+    let rest = s.clear()
+    assert rest.len() == 3 && s.items.len() == 1
+    s.put_back(rest)
+    s.put_back(one)
+    assert s.items == before && s.unused(one).is_empty()
+
+    // Copied again in the meantime: it is there once, and still kept if it was.
+    let kept = s.take(before[1].id)
+    let picture = s.take(before[2].id)
+    s.push(before[1].kind, 9, .None)
+    s.push(before[2].kind, 9, .None)
+    assert s.unused(picture).is_empty()
+    s.put_back(kept)
+    s.put_back(picture)
+    assert s.items.len() == 5 && s.items[1].kind == before[1].kind && s.items[1].pinned && !s.items[0].pinned
+}
+
 test "texts do not push pictures out" {
     let s = Stash {}
     s.push(.Image("a.png"), 1, .Some(SHOT))

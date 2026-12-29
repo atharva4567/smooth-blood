@@ -19,6 +19,13 @@ pub fn question(st: smooth.shell.state.State, id: str) -> str needs { smooth.cor
     smooth.core.i18n.tr("Uninstall {}?").replace("{}", name)
 }
 
+/// Says how much goes, and that not all of it does.
+pub fn clearing(st: smooth.shell.state.State) -> str needs { smooth.core.i18n.Lang } {
+    let n = st.stash.loose()
+    let all = smooth.core.i18n.tr(if n < st.stash.items.len() { "Clear {}? Kept ones stay." } else { "Clear {}?" })
+    all.replace("{}", smooth.core.i18n.plural(n, "item", "items", "rzecz", "rzeczy", "rzeczy"))
+}
+
 priv fn item(glyph: u16, label: str, move act: smooth.shell.state.Act) -> Option<Item> { .Some(Item { glyph, label: label.clone(), act }) }
 /// One that ends or deletes something.
 priv fn bad(glyph: u16, label: str, move act: smooth.shell.state.Act) -> Option<Item> { .Some(Item { glyph, label: label.clone(), act, bad: true }) }
@@ -42,6 +49,12 @@ priv fn items(st: smooth.shell.state.State, m: smooth.shell.state.Menu) -> Vec<O
             item(QUESTION, question(st, id), .None),
             .None,
             bad(smooth.shell.g.DELETE, smooth.core.i18n.tr("Uninstall"), .Uninstall(id.clone())),
+            item(smooth.shell.g.CLOSE, smooth.core.i18n.tr("Cancel"), .None),
+        ]
+        .StashClear => [
+            item(QUESTION, clearing(st), .None),
+            .None,
+            bad(smooth.shell.g.DELETE, smooth.core.i18n.tr("Clear all"), .StashClear),
             item(smooth.shell.g.CLOSE, smooth.core.i18n.tr("Cancel"), .None),
         ]
         .File(path) => [

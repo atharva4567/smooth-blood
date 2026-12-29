@@ -14,22 +14,34 @@ pub struct Away {
 /// happens inside, so neither has to know about the other.
 pub struct Carrier {
     pub visual: smooth.win.IContainerVisual
+    /// How far away and how large it is: `x`, `y`, `s`. One number for both sides, because two that
+    /// move on their own can end up apart, and then everything on the glass is squeezed.
+    props: smooth.win.ICompositionPropertySet
     /// From when on nothing of it can be seen.
     gone: Option<u64>
+    /// When it has surely arrived.
+    due: Option<u64>
 }
 pub fn Carrier.new(gfx: Gfx, glass: Glass) -> Carrier needs { smooth.win.Os } fails { smooth.win.Hr } {
-    let v = gfx.compositor.create_container_visual()?
+    let c = gfx.compositor
+    let v = c.create_container_visual()?
+    let props = c.create_property_set()?
+    for (n, at) in [("x", 0.0f32), ("y", 0.0), ("s", 1.0)] { props.insert_scalar(n, at)? }
     add(v.p, glass.root.p)?
     glass.rest(v.p)?
-    Carrier { visual: v.keep(), gone: .None }
+    animate(v.p, "Offset", formula(c, "Vector3(c.x, c.y, 0)", "c", props.p)?)?
+    animate(v.p, "Scale", formula(c, "Vector3(c.s, c.s, 1)", "c", props.p)?)?
+    Carrier { visual: v.keep(), props: props.keep(), gone: .None, due: .None }
 }
 pub fn Carrier.drop(c: Carrier) needs { smooth.win.Os } {
     take_out(c.visual.p)
     c.visual.drop()
+    c.props.drop()
 }
 /// Out of sight, at once.
 pub fn Carrier.stow(mut c: Carrier) needs { smooth.win.Os } fails { smooth.win.Hr } {
     c.gone = .Some(smooth.win.now())
+    c.due = .None
     fade(c.visual.p, .None, 0.0, 0, 0)?
 }
 /// Come from there to where it belongs. If it has not quite left yet, it just turns around.
@@ -37,21 +49,34 @@ pub fn Carrier.enter(mut c: Carrier, start: Away, on: Option<smooth.motion.Sprin
     let hidden = if c.gone is .Some(t) { smooth.win.now() >= t } else { false }
     c.gone = .None
     let wait: u64 = if hidden { after } else { 0 }
-    let v = c.visual.p
-    go(v, "Offset.X", when(hidden, start.x), 0.0, on, wait)?
-    go(v, "Offset.Y", when(hidden, start.y), 0.0, on, wait)?
-    scale(v, when(hidden, start.scale), 1.0, on, wait)?
-    fade(v, when(hidden, 0.0), 1.0, time, wait)?
+    let p = c.props.p
+    go(p, "x", when(hidden, start.x), 0.0, on, wait)?
+    go(p, "y", when(hidden, start.y), 0.0, on, wait)?
+    go(p, "s", when(hidden, start.scale), 1.0, on, wait)?
+    fade(c.visual.p, when(hidden, 0.0), 1.0, time, wait)?
+    let way: u64 = if on is .Some(s) { (s.settle(0.0005) * 1e9).to_u64() } else { 0 }
+    c.due = .Some(smooth.win.now() + wait + std.num.max(way, time) + 100 * smooth.motion.MS)
+}
+/// Once it should have arrived, it has: whatever became of the movement, it is in its place and
+/// of its size. Returns when to call again.
+pub fn Carrier.tick(mut c: Carrier, now: u64) -> Option<u64> needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if c.due is .Some(t) && now >= t {
+        c.due = .None
+        for (n, at) in [("x", 0.0f32), ("y", 0.0), ("s", 1.0)] { put(c.props.p, n, at)? }
+        fade(c.visual.p, .None, 1.0, 0, 0)?
+    }
+    c.due
 }
 priv fn when(yes: bool, v: f32) -> Option<f32> { if yes { .Some(v) } else { .None } }
 /// Go there and disappear.
 pub fn Carrier.leave(mut c: Carrier, to: Away, on: Option<smooth.motion.Spring>, after: u64, time: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
     c.gone = .Some(smooth.win.now() + after + time)
-    let v = c.visual.p
-    go(v, "Offset.X", .None, to.x, on, after)?
-    go(v, "Offset.Y", .None, to.y, on, after)?
-    scale(v, .None, to.scale, on, after)?
-    fade(v, .None, 0.0, time, after)?
+    c.due = .None
+    let p = c.props.p
+    go(p, "x", .None, to.x, on, after)?
+    go(p, "y", .None, to.y, on, after)?
+    go(p, "s", .None, to.scale, on, after)?
+    fade(c.visual.p, .None, 0.0, time, after)?
 }
 
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.

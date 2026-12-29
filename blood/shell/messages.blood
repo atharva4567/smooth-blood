@@ -53,6 +53,7 @@ pub fn App.event(mut a: App, e: smooth.shell.win.Ev) needs { World } {
         }
         .Ending => {
             a.screen_time()
+            a.gone_for_good()
             a.save()
         }
         .Call(c) => if c is .Quit { a.quit() } else { a.open(.Settings(.General), .None, .None) }

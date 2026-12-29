@@ -142,7 +142,13 @@ pub fn limit(ai: smooth.core.config.Ai, used: f32) -> str needs { smooth.core.i1
     let p = percent(ai.shown(used / 100.0))
     if ai.count == .Left { smooth.core.i18n.tr("{} left").replace("{}", p) } else { p }
 }
-pub fn speed(v: f64) -> str needs { smooth.core.i18n.Lang } { "${smooth.shell.ui.bytes(v.max(0.0).to_u64())}/s" }
+/// Bytes per second in the units connections are sold in: millions of bits, not of bytes.
+pub fn speed(v: f64) -> str needs { smooth.core.i18n.Lang } {
+    let m = v.max(0.0) * 8.0 / 1e6
+    let (n, unit) = if m >= 999.5 { (m / 1000.0, "Gbps") } else { (m, "Mbps") }
+    let s = std.text.fmt_f64_fixed(n, if n >= 99.95 { 0 } else { 1 })
+    "${if smooth.core.i18n.Lang.polish() { s.replace(".", ",") } else { s }} $unit"
+}
 
 priv fn gauge(mut f: Flow, ui: smooth.shell.ui.Ui, v: f32, glyph: u16) needs { smooth.win.Os } {
     if f.add(24.0) is .Some(r) {
@@ -272,11 +278,11 @@ priv fn island(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.S
         .Network => {
             f.text(ui, "↓", 13.0, 600, c.accent)
             f.gap(4.0)
-            f.sized(ui, speed(st.stats.down), "88.8 MB/s", 12.5, 400, c.text)
+            f.sized(ui, speed(st.stats.down), "88.8 Mbps", 12.5, 400, c.text)
             f.gap(8.0)
             f.text(ui, "↑", 13.0, 600, c.accent)
             f.gap(4.0)
-            f.sized(ui, speed(st.stats.up), "88.8 MB/s", 12.5, 400, c.text)
+            f.sized(ui, speed(st.stats.up), "88.8 Mbps", 12.5, 400, c.text)
         }
         .Ai => if limits(mut f, ui, st) { return }
         .Github => {

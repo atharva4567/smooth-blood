@@ -4,6 +4,8 @@ namespace smooth.platform.tray
 
 // Words of `smooth.win.shared`.
 priv const WINDOW: u64 = 43
+/// The window that stands in for the taskbar; 0 while there is none.
+pub fn host() -> u64 needs { smooth.win.Os } { smooth.win.shared(WINDOW) }
 /// Where the icons are while the window is there: a length, and the list as JSON.
 priv const ICONS: u64 = 44
 

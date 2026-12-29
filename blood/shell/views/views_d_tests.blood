@@ -149,6 +149,15 @@ test "home" {
             // Only what the user has added can be deleted.
             assert (s.front.spots.any { p => p.act is .EventDelete(0) })
 
+            // What was just cleared can come back, with something left or nothing.
+            let less = st.clone()
+            less.gone.push(less.stash.take(less.stash.items[0].id))
+            let s = paint(g, "home_undo", less, .Home, 1920.0, 1080.0)?
+            assert s.spot("Undo").act is .StashUndo && !s.has("Clear everything")
+            less.gone.push(less.stash.clear())
+            less.stash.items.clear()
+            assert paint(g, "home_undo_all", less, .Home, 1920.0, 1080.0)?.spot("Undo").act is .StashUndo
+
             // With a cover, and by day.
             st.cover = .Some(smooth.shell.state.Cover { id: "1", picture: smooth.compose.Bitmap.new(1, 1, [40, 120, 220, 255]), color: .Some(smooth.shapes.rgb(0xdc7828)) })
             st.pal = smooth.shapes.Palette.new(false, st.accent, st.cfg.look.tint)
@@ -227,6 +236,15 @@ test "menus" {
             let s = paint(g, "menu_uninstall", st, .Menu(.Uninstall("paint")), 1366.0, 768.0)?
             // The question itself does nothing.
             assert s.front.spots.len() == 2 && s.spot("Uninstall").act is .Uninstall(_) && s.spot("Cancel").act is .None
+
+            // Clearing what was copied asks first, and says what stays.
+            let all = st.stash.items.len()
+            st.stash.items[0].pinned = true
+            assert st.stash.loose() == all - 1 && smooth.shell.views.menu.clearing(st) == "Clear ${all - 1} items? Kept ones stay."
+            let s = paint(g, "menu_clear", st, .Menu(.StashClear), 1366.0, 768.0)?
+            assert s.front.spots.len() == 2 && s.spot("Clear all").act is .StashClear && s.spot("Cancel").act is .None
+            st.stash.items[0].pinned = false
+            assert smooth.shell.views.menu.clearing(st) == "Clear $all items?"
 
             assert paint(g, "menu_file", st, .Menu(.File(r"C:\a.txt")), 1366.0, 768.0)?.front.spots.len() == 3
             assert paint(g, "menu_bar", st, .Menu(.Bar), 1366.0, 768.0)?.has("Update Smooth")

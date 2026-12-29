@@ -47,10 +47,11 @@ pub fn pick(mut st: smooth.shell.state.State, name: str) -> Option<Vec<smooth.sh
             if name == "stuck" { st.update.stage = .Failed(smooth.core.i18n.tr("What arrived is not what was published")) }
             .Some(.Update)
         }
-        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+        "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "clips-undo" | "shot" | "pill-shot" => {
             copy(mut st)
             if name.ends_with("pictures") { st.sort = .Pictures }
             if name.ends_with("search") { st.set_draft(.Clips, "the") }
+            if name.ends_with("undo") { st.gone.push(st.stash.clear()) }
             if name.ends_with("empty") { st.stash = smooth.core.stash.Stash {} }
             st.field = .Some(.Clips)
             st.clips = st.stash.find(st.draft(.Clips), st.sort)
@@ -85,6 +86,7 @@ pub fn pick(mut st: smooth.shell.state.State, name: str) -> Option<Vec<smooth.sh
         "menu" => .Some(.Menu(.App("Notes")))
         "menu-start" => .Some(.Menu(.StartApp("Notes")))
         "menu-uninstall" => .Some(.Menu(.Uninstall("Notes")))
+        "menu-clear" => .Some(.Menu(.StashClear))
         "tip" => .Some(.Tip("Visual Studio Code"))
         "welcome0" => .Some(.Welcome(0))
         "welcome1" => .Some(.Welcome(1))

@@ -34,7 +34,7 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
     let _ = top.cut_right(10.0)
     ui.field(st, top, .Clips, smooth.core.i18n.tr("Search what you copied"), .Some(smooth.shell.g.SEARCH), 15.0)
     let _ = a.cut_top(12.0)
-    foot(ui, st, a.cut_bottom(20.0))
+    foot(mut ui, st, a.cut_bottom(20.0))
     let _ = a.cut_bottom(12.0)
 
     if st.clips.is_empty() { return nothing(mut ui, st, a) }
@@ -49,12 +49,30 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
     ui.out.body = .Some(smooth.shell.ui.Body { r: a, h: st.clips.len().to_f32() * ROW + HEAD * heads })
     if st.selected < st.clips.len() && st.stash.get(st.clips[st.selected]) is .Some(i) { closer(mut ui, st, i, side) }
 }
-/// The keys, and how many there are.
-priv fn foot(ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, place: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+/// The keys, how many there are, and the way to be rid of them.
+priv fn foot(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, place: smooth.shapes.Rect) needs { smooth.shell.state.View } {
     let c = ui.c
     let a = place
+    if st.stash.loose() > 0 {
+        let all = smooth.core.i18n.tr("Clear all")
+        let b = a.cut_right(ui.p.measure(all, 12.0, 600) + 24.0)
+        ui.button(b.inset(0.0, -3.0), .None, all, .Quiet, .Open(.Menu(.StashClear)))
+        let _ = a.cut_right(10.0)
+    }
     let n = smooth.core.i18n.plural(st.clips.len(), "item", "items", "rzecz", "rzeczy", "rzeczy")
     ui.right(n, a.cut_right(ui.p.measure(n, 11.5, 400) + 4.0), 11.5, 400, c.faint)
+    // For a moment the way back is worth more than the keys.
+    if !st.gone.is_empty() {
+        let count = smooth.core.i18n.plural(st.gone[st.gone.len() - 1].len(), "item", "items", "rzecz", "rzeczy", "rzeczy")
+        let said = smooth.core.i18n.tr("{} deleted").replace("{}", count)
+        ui.text(said, a.cut_left(ui.p.measure(said, 12.0, 400) + 12.0), 12.0, 400, c.dim)
+        let undo = smooth.core.i18n.tr("Undo")
+        ui.button(a.cut_left(ui.p.measure(undo, 13.0, 600) + 28.0).inset(0.0, -3.0), .None, undo, .Normal, .StashUndo)
+        let _ = a.cut_left(10.0)
+        let k = a.cut_left(ui.p.measure("Ctrl + Z", 11.0, 600) + 12.0)
+        ui.plate(k, 6.0, c.track)
+        return ui.center("Ctrl + Z", k, 11.0, 600, c.dim)
+    }
     for (key, what) in [("Enter", "Paste"), ("Ctrl + Enter", "Only copy"), ("Ctrl + P", "Keep"), ("Del", "Delete"), ("Esc", "Close")] {
         let k = a.cut_left(ui.p.measure(key, 11.0, 600) + 12.0)
         ui.plate(k, 6.0, c.track)

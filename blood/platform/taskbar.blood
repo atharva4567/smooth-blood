@@ -24,17 +24,29 @@ pub fn explorer_bars() -> Vec<u64> needs { smooth.win.Os } {
 }
 
 priv fn data(h: u64) -> smooth.win.APPBARDATA { smooth.win.APPBARDATA { cb_size: smooth.win.SIZEOF_APPBARDATA, h_wnd: h } }
+/// Ask Explorer. Windows looks for its window by name and puts the question where only the program
+/// it finds can read it. The tray host has the same name, so it steps back for as long as this takes.
+priv fn ask(what: u32, mut d: smooth.win.APPBARDATA) -> u64 needs { smooth.win.Os } {
+    let host = smooth.platform.tray.host()
+    if host != 0 { place(host, smooth.win.HWND_BOTTOM) }
+    let r = smooth.win.sh_app_bar_message(what, mut d)
+    if host != 0 { place(host, smooth.win.HWND_TOPMOST) }
+    r
+}
+priv fn place(h: u64, after: u64) needs { smooth.win.Os } {
+    let _ = smooth.win.set_window_pos(h, after, 0, 0, 0, 0, smooth.win.SWP_NOMOVE | smooth.win.SWP_NOSIZE | smooth.win.SWP_NOACTIVATE)
+}
 /// `ABS_…`: whether the taskbar hides by itself.
 pub fn state() -> u32 needs { smooth.win.Os } {
     let d = data(0)
-    smooth.win.sh_app_bar_message(smooth.win.ABM_GETSTATE, mut d).to_u32()
+    ask(smooth.win.ABM_GETSTATE, mut d).to_u32()
 }
 priv fn set_state(state: u32) needs { smooth.win.Os } {
     let bars = explorer_bars()
     if bars.is_empty() { return }
     let d = data(bars[0])
     d.l_param = state.to_i64()
-    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_SETSTATE, mut d)
+    let _ = ask(smooth.win.ABM_SETSTATE, mut d)
 }
 
 pub fn hidden() -> bool needs { smooth.win.Os } { smooth.platform.util.is_file(note()) }
@@ -114,7 +126,7 @@ pub struct Strip {
 pub fn Strip.new(h: u64, message: u32) -> Strip needs { smooth.win.Os } {
     let d = data(h)
     d.u_callback_message = message
-    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_NEW, mut d)
+    let _ = ask(smooth.win.ABM_NEW, mut d)
     Strip { hwnd: h, message }
 }
 /// The part of a monitor that is taken.
@@ -128,9 +140,9 @@ pub fn Strip.set(s: Strip, m: smooth.platform.util.Monitor, top: bool, height: i
     d.u_edge = if top { smooth.win.ABE_TOP } else { smooth.win.ABE_BOTTOM }
     d.rc = strip_of(m, top, height)
     // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
-    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_SETPOS, mut d)
+    let _ = ask(smooth.win.ABM_SETPOS, mut d)
 }
 pub fn Strip.drop(s: Strip) needs { smooth.win.Os } {
     let d = data(s.hwnd)
-    let _ = smooth.win.sh_app_bar_message(smooth.win.ABM_REMOVE, mut d)
+    let _ = ask(smooth.win.ABM_REMOVE, mut d)
 }

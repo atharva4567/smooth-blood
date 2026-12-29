@@ -67,6 +67,22 @@ test "copied things in a list, and each of them closer" {
                 assert i is .Some(x) && smooth.shell.views.look_tests.has(out, "Draw on it") == (x.kind is .Image(_))
                 assert out.body is .Some(b) && b.h == 9.0 * 56.0 + 2.0 * 28.0
             }
+            // The way to be rid of all of them, as long as there is something to clear.
+            let clear = smooth.shell.views.look_tests.paint(g, st, ctx, size, "clips-clear", { mut ui => smooth.shell.views.clips.draw(mut ui, st) })?
+            let asks = clear.spots.any { s => s.act is .Open(.Menu(.StashClear)) }
+            assert asks && smooth.shell.views.look_tests.has(clear, "Clear all")
+            // Something was deleted: the way back stands where the keys were.
+            assert !smooth.shell.views.look_tests.has(clear, "Undo")
+            let less = st.clone()
+            less.gone.push(less.stash.take(less.clips[2]))
+            less.clips = less.stash.find("", .All)
+            let back = smooth.shell.views.look_tests.paint(g, less, ctx, size, "clips-undo", { mut ui => smooth.shell.views.clips.draw(mut ui, less) })?
+            smooth.shell.views.look_tests.check_inside(back, size)
+            assert back.spots.any({ s => s.act is .StashUndo }) && smooth.shell.views.look_tests.has(back, "Clear all")
+            let kept = st.clone()
+            for i in mut kept.stash.items { i.pinned = true }
+            let none = smooth.shell.views.look_tests.paint(g, kept, ctx, size, "clips-kept", { mut ui => smooth.shell.views.clips.draw(mut ui, kept) })?
+            assert !smooth.shell.views.look_tests.has(none, "Clear all")
             st.selected = 3
             let list = (440.0f32, 560.0f32)
             let out = smooth.shell.views.look_tests.paint(g, st, ctx, list, "clips-list", { mut ui => smooth.shell.views.clips.body(mut ui, st) })?

@@ -1,0 +1,10 @@
+namespace smooth.shell.views.bar_tests
+
+test "speeds are in the units of an internet plan" {
+    provide { smooth.core.i18n.English } {
+        let said = [(-5.0f64, "0.0 Mbps"), (0.0, "0.0 Mbps"), (12_500.0, "0.1 Mbps"), (683_000.0, "5.5 Mbps"), (12_490_000.0, "99.9 Mbps"), (12_499_999.0, "100 Mbps"),
+            (87_500_000.0, "700 Mbps"), (124_900_000.0, "999 Mbps"), (125_000_000.0, "1.0 Gbps"), (312_500_000.0, "2.5 Gbps")]
+        for (v, s) in said { assert smooth.shell.views.bar.speed(v) == s }
+    }
+    provide { smooth.core.i18n.Polish } { assert smooth.shell.views.bar.speed(683_000.0) == "5,5 Mbps" }
+}

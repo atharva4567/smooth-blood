@@ -837,6 +837,7 @@ priv fn ticks(mut v: Vec<smooth.shell.surface.Surface>, now: u64, was: Option<u6
 pub fn Overlay.tick(mut o: Overlay, now: u64) -> Option<u64> needs { Stage } {
     let next: Option<u64> = .None
     for b in mut o.bar { next = smooth.shell.surface.sooner(next, b.s.tick(now)) }
+    for r in mut o.rides { next = smooth.shell.surface.sooner(next, r.c.tick(now) catch { _ => .None }) }
     next = ticks(mut o.pop, now, next)
     next = ticks(mut o.sheet, now, next)
     next = ticks(mut o.menu, now, next)

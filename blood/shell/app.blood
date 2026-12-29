@@ -57,6 +57,8 @@ pub enum Tick {
     Agents
     /// Is there a new version?
     Update
+    /// What was deleted from the list of copied things cannot come back any more.
+    Gone
     /// What an update has left behind can go.
     Clean
     Save
@@ -502,6 +504,7 @@ pub fn App.tick(mut a: App, t: Tick) needs { World } {
             a.dirty |= smooth.shell.views.PILL | smooth.shell.views.NOTES
         }
         .Paste => a.go_on_pasting()
+        .Gone => a.gone_for_good()
         .Land => a.land()
         .Level => a.level()
         .Windows => {
@@ -1189,6 +1192,7 @@ pub fn App.quit(mut a: App) { a.over = true }
 /// The last thing it does.
 pub fn App.leave(mut a: App) needs { World } {
     a.screen_time()
+    a.gone_for_good()
     a.save()
     smooth.platform.audio.stop_listening()
     smooth.platform.keys.stop()

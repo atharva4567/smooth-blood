@@ -118,7 +118,12 @@ test "everything the compositor is asked for exists" {
             let away = smooth.compose.Away { x: 0.0, y: 60.0, scale: 0.9 }
             c.stow()?
             c.enter(away, spring, 1_000_000, 1_000_000)?
+            // Put in its place once it must have arrived, and only then.
+            assert c.tick(smooth.win.now())? is .Some(_)
+            assert c.tick(smooth.win.now() + 10_000_000_000)? is .None
+            c.enter(away, spring, 0, 1_000_000)?
             c.leave(away, spring, 0, 1_000_000)?
+            assert c.tick(smooth.win.now() + 10_000_000_000)? is .None
 
             let f = smooth.compose.Frame.new(g, 800.0, 200.0, 2.0, red)?
             f.go(place, 8.0, spring, 1_000_000)?

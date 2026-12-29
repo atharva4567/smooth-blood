@@ -122,13 +122,14 @@ pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } 
             a.forget_pictures([])
         }
         .StashDelete(id) => {
-            let gone = a.st.stash.remove(id)
-            a.forget_pictures(gone)
+            let gone = a.st.stash.take(id)
+            a.set_aside(gone)
         }
         .StashClear => {
             let gone = a.st.stash.clear()
-            a.forget_pictures(gone)
+            a.set_aside(gone)
         }
+        .StashUndo => a.bring_back()
         .TodoDone(i) => {
             if i < a.st.todos.len() { a.st.todos[i].done = !a.st.todos[i].done }
             a.todos_changed()

@@ -42,6 +42,8 @@ pub enum Menu {
     Bar,
     Power,
     Stash(u64),
+    /// Asks before everything that was copied is gone.
+    StashClear,
     /// A program that may have nothing but its icon in the notification area.
     Tray(u32),
 }
@@ -106,6 +108,8 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    /// Bring back what was deleted last.
+    StashUndo,
     Sort(smooth.core.stash.Sort),
     /// Draw on a picture.
     Edit(str),
@@ -335,6 +339,8 @@ pub struct State {
     pub own: Vec<smooth.core.store.OwnEvent> = Vec.new()
     pub todos: Vec<smooth.core.store.Todo> = Vec.new()
     pub stash: smooth.core.stash.Stash = smooth.core.stash.Stash {}
+    /// What was just deleted from it, one entry for each time; the last one comes back first.
+    pub gone: Vec<Vec<smooth.core.stash.Item>> = Vec.new()
     pub screen: smooth.core.store.ScreenTime = smooth.core.store.ScreenTime {}
     pub accounts: Vec<smooth.core.usage.Plan> = Vec.new()
     pub found: Found = Found {}

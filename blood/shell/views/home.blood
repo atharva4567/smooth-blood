@@ -99,6 +99,10 @@ priv fn lists(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, on: smoo
         return
     }
     match on {
+        .Stash if !st.gone.is_empty() => {
+            ui.empty(smooth.shapes.rect(list.x, list.y, list.w, list.h - 34.0), smooth.shell.g.STASH, smooth.core.i18n.tr("Nothing here yet"), smooth.core.i18n.tr("What you copy waits here for you"))
+            ui.button(list.cut_bottom(34.0).center(120.0, 28.0), .None, smooth.core.i18n.tr("Undo"), .Normal, .StashUndo)
+        }
         .Stash => ui.empty(list, smooth.shell.g.STASH, smooth.core.i18n.tr("Nothing here yet"), smooth.core.i18n.tr("What you copy waits here for you"))
         .Todo => ui.empty(list, smooth.shell.g.TODO, smooth.core.i18n.tr("All done"), smooth.core.i18n.tr("Write down what you must not forget"))
         .Notes => {
@@ -219,7 +223,11 @@ pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
             for i in st.stash.items { kept(mut ui, st, i, a.cut_top(h)) }
             let two = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)
             ui.button(two[0], .None, smooth.core.i18n.tr("Show everything"), .Quiet, .Open(.Clips))
-            ui.button(two[1], .None, smooth.core.i18n.tr("Clear everything"), .Quiet, .StashClear)
+            if st.gone.is_empty() {
+                ui.button(two[1], .None, smooth.core.i18n.tr("Clear everything"), .Quiet, .StashClear)
+            } else {
+                ui.button(two[1], .None, smooth.core.i18n.tr("Undo"), .Normal, .StashUndo)
+            }
         }
         .Todo => for i in 0..st.todos.len() { todo(mut ui, st.todos[i], i, a.cut_top(h)) }
         .Notes => {

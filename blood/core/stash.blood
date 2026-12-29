@@ -225,16 +225,39 @@ priv fn trim(mut s: Stash, image: bool) -> Vec<str> {
     images(gone)
 }
 pub fn Stash.get(s: Stash, id: u64) -> Option<Item> { s.items.find { i => i.id == id } }
-pub fn Stash.remove(mut s: Stash, id: u64) -> Vec<str> {
+pub fn Stash.remove(mut s: Stash, id: u64) -> Vec<str> { images(s.take(id)) }
+/// Takes it out, to be put back or forgotten.
+pub fn Stash.take(mut s: Stash, id: u64) -> Vec<Item> {
     let gone = s.items.filter { i => i.id == id }
     s.items.retain { i => i.id != id }
-    images(gone)
+    gone
+}
+/// Puts things back where they were. What was copied again meanwhile is there already.
+pub fn Stash.put_back(mut s: Stash, gone: Vec<Item>) {
+    for x in gone {
+        if (s.items.find_index { i => i.kind == x.kind }) is .Some(n) {
+            if x.pinned { s.items[n].pinned = true }
+            continue
+        }
+        let to = s.items.find_index({ i => i.at < x.at || i.at == x.at && i.id < x.id }) ?? s.items.len()
+        s.items.insert(to, x.clone()) catch { _ => () }
+    }
+}
+/// The image files of these that nothing in the list needs. The same picture copied again has the same file.
+pub fn Stash.unused(s: Stash, gone: Vec<Item>) -> Vec<str> {
+    images(gone).filter { p => !s.items.any({ i => i.kind == .Image(p.clone()) }) }
+}
+/// How many `clear` would take.
+pub fn Stash.loose(s: Stash) -> u64 {
+    let n: u64 = 0
+    for i in s.items { if !i.pinned { n += 1 } }
+    n
 }
 /// Pinned things survive.
-pub fn Stash.clear(mut s: Stash) -> Vec<str> {
+pub fn Stash.clear(mut s: Stash) -> Vec<Item> {
     let gone = s.items.filter { i => !i.pinned }
     s.items.retain { i => i.pinned }
-    images(gone)
+    gone
 }
 /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
 pub fn Stash.find(s: Stash, query: str, sort: Sort) -> Vec<u64> needs { smooth.core.i18n.Lang } {

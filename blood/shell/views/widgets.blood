@@ -99,7 +99,8 @@ priv fn network(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, whole:
     let r = a.cut_top(138.0)
     let _ = a.cut_top(12.0)
     ui.card(r)
-    let peak: f32 = 65536.0
+    // One million bits.
+    let peak: f32 = 125000.0
     for t in st.traffic { peak = peak.max(t.0).max(t.1) }
     let down: Vec<f32> = []
     let up: Vec<f32> = []
