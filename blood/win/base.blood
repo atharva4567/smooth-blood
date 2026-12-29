@@ -6,7 +6,9 @@ pub struct Guid {
     pub a: u32 = 0
     pub b: u16 = 0
     pub c: u16 = 0
-    pub d: u64 = 0
+    // Two halves: one number of 64 bits would move whatever follows it in a structure of Windows.
+    pub d: u32 = 0
+    pub e: u32 = 0
 }
 
 /// Windows did not do it. The number says why.
@@ -288,7 +290,7 @@ pub fn List.at(this: List, i: u64) -> u64 needs { Os } fails { Hr } {
 pub fn List.push(this: List, item: u64) needs { Os } fails { Hr } { ok(Base.put(slot(this.p, 13), this.p, item))? }
 pub fn List.clear(this: List) needs { Os } fails { Hr } { ok(Base.call(slot(this.p, 15), this.p))? }
 
-const ASYNC: Guid = Guid { a: 0x00000036, b: 0, c: 0, d: 0x46000000_000000C0 }
+const ASYNC: Guid = Guid { a: 0x00000036, b: 0, c: 0, d: 0x000000C0, e: 0x46000000 }
 
 /// Waits for an `IAsyncOperation` or `IAsyncAction` for some milliseconds.
 pub fn wait(op: u64, ms: u32) needs { Os } fails { Hr } {
@@ -380,8 +382,8 @@ priv fn change(base: u64, by: i64) -> u64 needs { std.Unsafe, Base } {
     Base.unlock(base + 24)
     n
 }
-pub const UNKNOWN: Guid = Guid { a: 0, b: 0, c: 0, d: 0x46000000_000000C0 }
-const AGILE: Guid = Guid { a: 0x94ea2b94, b: 0xe9cc, c: 0x49e0, d: 0x905b8fca_64eeffc0 }
+pub const UNKNOWN: Guid = Guid { a: 0, b: 0, c: 0, d: 0x000000C0, e: 0x46000000 }
+const AGILE: Guid = Guid { a: 0x94ea2b94, b: 0xe9cc, c: 0x49e0, d: 0x64eeffc0, e: 0x905b8fca }
 
 @c_fn("smooth_query")
 pub fn on_query(this: u64, iid: Guid, out: std.ffi.MutPtr<u64>) -> i32 {

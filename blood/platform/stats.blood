@@ -26,21 +26,25 @@ pub struct Process {
     pub memory: u64
 }
 
-/// Received, sent, and when that was.
+/// All an adapter has received and sent so far.
 @derive(Copy)
-struct Traffic {
+struct Adapter {
+    id: u64
     down: u64
     up: u64
-    at: u64
 }
 pub struct Sampler {
     priv idle: u64
     priv total: u64
-    priv net: Option<Traffic>
+    priv net: Vec<Adapter>
+    /// When that was; 0 before the first look.
+    priv net_at: u64
+    /// The last speeds: down and up, in bytes per second.
+    priv rate: (f64, f64)
     priv per_process: Map<u32, u64>
     priv process_total: u64
 }
-pub fn Sampler.new() -> Sampler { Sampler { idle: 0, total: 0, net: .None, per_process: Map.new(), process_total: 0 } }
+pub fn Sampler.new() -> Sampler { Sampler { idle: 0, total: 0, net: [], net_at: 0, rate: (0.0, 0.0), per_process: Map.new(), process_total: 0 } }
 
 /// Idle and all, in units of 100 nanoseconds.
 priv fn cpu_times() -> (u64, u64) needs { smooth.win.Os } {
@@ -59,15 +63,7 @@ pub fn Sampler.sample(mut s: Sampler) -> Stats needs { smooth.win.Os } {
     s.total = total
     let m = smooth.win.MEMORYSTATUSEX { dw_length: smooth.win.SIZEOF_MEMORYSTATUSEX }
     let _ = smooth.win.global_memory_status_ex(mut m)
-    let (rx, tx) = traffic()
-    let now = smooth.win.now()
-    let (down, up) = (0.0f64, 0.0f64)
-    if s.net is .Some(old) {
-        let t = (now.saturating_sub(old.at).to_f64() / 1e9).max(0.001)
-        down = rx.saturating_sub(old.down).to_f64() / t
-        up = tx.saturating_sub(old.up).to_f64() / t
-    }
-    s.net = .Some(Traffic { down: rx, up: tx, at: now })
+    let (down, up) = s.speeds(adapters(), smooth.win.now())
     Stats {
         cpu: if first || dt == 0 { 0.0 } else { 1.0 - di.to_f32() / dt.to_f32() }
         mem_used: m.ull_total_phys.saturating_sub(m.ull_avail_phys)
@@ -133,14 +129,54 @@ priv fn measure(pid: u32, at: u64) -> Option<(str, u64, u64)> needs { smooth.win
     .Some((smooth.platform.util.process_path(pid) ?? "", smooth.win.word(at, 2) + smooth.win.word(at, 3), c.private_usage))
 }
 
-priv fn traffic() -> (u64, u64) needs { smooth.win.Os } {
-    // Only the interface that leads to the internet; virtual ones would count twice.
-    let i: u32 = 0
-    if smooth.win.get_best_interface(0x01010101, mut i) != 0 { return (0, 0) }
-    let row = smooth.win.MIB_IF_ROW2 { interface_index: i }
-    if smooth.win.get_if_entry2(mut row) != 0 { return (0, 0) }
-    (row.in_octets, row.out_octets)
+/// Down and up in bytes per second since the last look. Each adapter is compared with itself, so
+/// going from a cable to Wi-Fi does not look like traffic.
+pub fn Sampler.speeds(mut s: Sampler, move all: Vec<Adapter>, now: u64) -> (f64, f64) {
+    let passed = now.saturating_sub(s.net_at)
+    // A few packets in no time at all would say nothing.
+    if s.net_at != 0 && passed < SHORT { return s.rate }
+    let (down, up) = (0u64, 0u64)
+    // After a long break there would only be an average of all of it.
+    if s.net_at != 0 && passed < LONG {
+        for a in all {
+            if (s.net.find { b => b.id == a.id }) is .Some(old) {
+                down += a.down.saturating_sub(old.down)
+                up += a.up.saturating_sub(old.up)
+            }
+        }
+    }
+    let t = std.num.max(passed, 1).to_f64() / 1e9
+    s.net = move all
+    s.net_at = now
+    s.rate = (down.to_f64() / t, up.to_f64() / t)
+    s.rate
 }
+priv const SHORT: u64 = 200_000_000
+priv const LONG: u64 = 10_000_000_000
+
+/// The adapters one can touch: what goes through a VPN or a virtual machine passes them as well, and
+/// would count twice.
+priv fn adapters() -> Vec<Adapter> needs { smooth.win.Os } {
+    let out: Vec<Adapter> = []
+    let table: u64 = 0
+    if smooth.win.get_if_table2(mut table) == 0 {
+        for i in 0..smooth.win.word(table, 0) & 0xFFFFFFFF {
+            let row = smooth.win.read<smooth.win.MIB_IF_ROW2>(table + 8 + i * smooth.win.SIZEOF_MIB_IF_ROW2.to_u64())
+            // Hardware, and not one of the filters in front of it, which repeat its numbers.
+            if row.interface_and_oper_status_flags._bitfield & 3 == 1 { out.push(adapter(row)) }
+        }
+        smooth.win.free_mib_table(table)
+    }
+    // No hardware, as in some virtual machines: whatever leads to the internet.
+    if out.is_empty() {
+        let i: u32 = 0
+        if smooth.win.get_best_interface(0x01010101, mut i) != 0 { return out }
+        let row = smooth.win.MIB_IF_ROW2 { interface_index: i }
+        if smooth.win.get_if_entry2(mut row) == 0 { out.push(adapter(row)) }
+    }
+    out
+}
+priv fn adapter(row: smooth.win.MIB_IF_ROW2) -> Adapter { Adapter { id: row.interface_index.to_u64(), down: row.in_octets, up: row.out_octets } }
 
 pub fn disks() -> Vec<Disk> needs { smooth.win.Os } {
     let mask = smooth.win.get_logical_drives()

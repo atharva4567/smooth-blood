@@ -135,8 +135,8 @@ priv fn devices(e: smooth.win.IMMDeviceEnumerator) -> Vec<Device> needs { smooth
 
 /// The part of Windows that chooses the output. It is not in the documentation, but the only way,
 /// and the same since Windows 7.
-priv const POLICY: smooth.win.Guid = smooth.win.Guid { a: 0x870af99c, b: 0x171d, c: 0x4f9e, d: 0xc92b0cf4_3de60daf }
-priv const POLICY_CONFIG: smooth.win.Guid = smooth.win.Guid { a: 0xf8679f50, b: 0x850a, c: 0x41cf, d: 0xc8900229_0f43729c }
+priv const POLICY: smooth.win.Guid = smooth.win.Guid { a: 0x870af99c, b: 0x171d, c: 0x4f9e, d: 0x3de60daf, e: 0xc92b0cf4 }
+priv const POLICY_CONFIG: smooth.win.Guid = smooth.win.Guid { a: 0xf8679f50, b: 0x850a, c: 0x41cf, d: 0x0f43729c, e: 0xc8900229 }
 priv fn policy() -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
     smooth.win.own(smooth.win.co_create_instance(POLICY, 0, smooth.win.CLSCTX_ALL, POLICY_CONFIG)?)
 }

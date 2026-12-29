@@ -189,6 +189,7 @@ pub extern service Win {
     fn find_window_ex_w(hwndparent: u64, hwndchildafter: u64, @ptr lpszclass: Option<[u16]>, @ptr lpszwindow: Option<[u16]>) -> u64 = "FindWindowExW";
     fn find_window_w(@ptr lpclassname: Option<[u16]>, @ptr lpwindowname: Option<[u16]>) -> u64 = "FindWindowW";
     fn format_message_w_raw(dwflags: u32, lpsource: u64, dwmessageid: u32, dwlanguageid: u32, lpbuffer: u64, nsize: u32, arguments: u64) -> u32 = "FormatMessageW";
+    fn free_mib_table(memory: u64) = "FreeMibTable";
     fn get_ancestor(hwnd: u64, gaflags: u32) -> u64 = "GetAncestor";
     fn get_application_user_model_id(hprocess: u64, mut applicationusermodelidlength: u32, applicationusermodelid: u64) -> u32 = "GetApplicationUserModelId";
     fn get_async_key_state(vkey: i32) -> i16 = "GetAsyncKeyState";
@@ -217,6 +218,7 @@ pub extern service Win {
     fn get_full_path_name_w_raw(lpfilename: u64, nbufferlength: u32, lpbuffer: u64, lpfilepart: u64) -> u32 = "GetFullPathNameW";
     fn get_icon_info(hicon: u64, mut piconinfo: ICONINFO) -> i32 = "GetIconInfo";
     fn get_if_entry2(mut row: MIB_IF_ROW2) -> u32 = "GetIfEntry2";
+    fn get_if_table2(mut table: u64) -> u32 = "GetIfTable2";
     fn get_key_state(nvirtkey: i32) -> i16 = "GetKeyState";
     fn get_last_active_popup(hwnd: u64) -> u64 = "GetLastActivePopup";
     fn get_last_error() -> u32 = "GetLastError";
@@ -598,13 +600,13 @@ pub const AUDCLNT_SHAREMODE_SHARED: i32 = 0
 pub const AUDCLNT_STREAMFLAGS_LOOPBACK: u32 = 131072
 pub const AnimationDelayBehavior_SetInitialValueBeforeDelay: i32 = 1
 pub const AnimationIterationBehavior_Forever: i32 = 1
-pub const ApplicationActivationManager: Guid = Guid { a: 0x45ba127d, b: 0x10a8, c: 0x46ea, d: 0x3c947890ea56b78a }
+pub const ApplicationActivationManager: Guid = Guid { a: 0x45ba127d, b: 0x10a8, c: 0x46ea, d: 0xea56b78a, e: 0x3c947890 }
 pub const AudioSessionStateActive: i32 = 1
 pub const AudioSessionStateExpired: i32 = 2
 pub const AudioSessionStateInactive: i32 = 0
-pub const BHID_DataObject: Guid = Guid { a: 0xb8c0bd9f, b: 0xed24, c: 0x455c, d: 0xc4e84f0c39d5e683 }
-pub const BHID_EnumItems: Guid = Guid { a: 0x94f60519, b: 0x2850, c: 0x4924, d: 0x398086845ed15aaa }
-pub const BHID_SFUIObject: Guid = Guid { a: 0x3981e225, b: 0xf559, c: 0x11d3, d: 0xd537684fc0003a8e }
+pub const BHID_DataObject: Guid = Guid { a: 0xb8c0bd9f, b: 0xed24, c: 0x455c, d: 0x39d5e683, e: 0xc4e84f0c }
+pub const BHID_EnumItems: Guid = Guid { a: 0x94f60519, b: 0x2850, c: 0x4924, d: 0x5ed15aaa, e: 0x39808684 }
+pub const BHID_SFUIObject: Guid = Guid { a: 0x3981e225, b: 0xf559, c: 0x11d3, d: 0xc0003a8e, e: 0xd537684f }
 pub const BI_BITFIELDS: u32 = 3
 pub const CBM_INIT: i32 = 4
 pub const CFS_EXCLUDE: u32 = 128
@@ -614,15 +616,15 @@ pub const CF_HDROP: u16 = 15
 pub const CF_UNICODETEXT: u16 = 13
 pub const CLSCTX_ALL: u32 = 23
 pub const CLSCTX_INPROC_SERVER: u32 = 1
-pub const CLSID_D2D1GaussianBlur: Guid = Guid { a: 0x1feb6d69, b: 0x2fe6, c: 0x4ac9, d: 0xa5a6e7937f1d588c }
-pub const CLSID_D2D1Saturation: Guid = Guid { a: 0x5cb2d9cf, b: 0x327d, c: 0x459f, d: 0xf76b08b2c040cea0 }
-pub const CLSID_DragDropHelper: Guid = Guid { a: 0x4657278a, b: 0x411b, c: 0x11d2, d: 0xd018d94fc0009a83 }
-pub const CLSID_WICImagingFactory: Guid = Guid { a: 0xcacaf262, b: 0x9370, c: 0x4615, d: 0x0a4cda39559f3ba1 }
+pub const CLSID_D2D1GaussianBlur: Guid = Guid { a: 0x1feb6d69, b: 0x2fe6, c: 0x4ac9, d: 0x7f1d588c, e: 0xa5a6e793 }
+pub const CLSID_D2D1Saturation: Guid = Guid { a: 0x5cb2d9cf, b: 0x327d, c: 0x459f, d: 0xc040cea0, e: 0xf76b08b2 }
+pub const CLSID_DragDropHelper: Guid = Guid { a: 0x4657278a, b: 0x411b, c: 0x11d2, d: 0xc0009a83, e: 0xd018d94f }
+pub const CLSID_WICImagingFactory: Guid = Guid { a: 0xcacaf262, b: 0x9370, c: 0x4615, d: 0x559f3ba1, e: 0x0a4cda39 }
 pub const COINIT_APARTMENTTHREADED: i32 = 2
 pub const COINIT_MULTITHREADED: i32 = 0
 pub const CREATE_ALWAYS: u32 = 2
 pub const CS_DBLCLKS: u32 = 8
-pub const CUIAutomation: Guid = Guid { a: 0xff48dba4, b: 0x60ef, c: 0x4201, d: 0x4e59ef3e105487aa }
+pub const CUIAutomation: Guid = Guid { a: 0xff48dba4, b: 0x60ef, c: 0x4201, d: 0x105487aa, e: 0x4e59ef3e }
 pub const CompositionMappingMode_Absolute: i32 = 0
 pub const CompositionStretch_Fill: i32 = 1
 pub const CompositionStretch_None: i32 = 0
@@ -656,7 +658,7 @@ pub const D3D11_SDK_VERSION: u32 = 7
 pub const D3D_DRIVER_TYPE_HARDWARE: i32 = 1
 pub const D3D_DRIVER_TYPE_WARP: i32 = 5
 pub const DEVICE_STATE_ACTIVE: u32 = 1
-pub const DEVPKEY_Device_FriendlyName: DEVPROPKEY = DEVPROPKEY { fmtid: Guid { a: 0xa45c254e, b: 0xdf1c, c: 0x4efd, d: 0xe050a846d1672080 }, pid: 14 }
+pub const DEVPKEY_Device_FriendlyName: DEVPROPKEY = DEVPROPKEY { fmtid: Guid { a: 0xa45c254e, b: 0xdf1c, c: 0x4efd, d: 0xd1672080, e: 0xe050a846 }, pid: 14 }
 pub const DIB_RGB_COLORS: u32 = 0
 pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: u64 = 0xfffffffffffffffc
 pub const DVASPECT_CONTENT: u32 = 1
@@ -682,7 +684,7 @@ pub const DWRITE_TRIMMING_GRANULARITY_CHARACTER: i32 = 1
 pub const DWRITE_WORD_WRAPPING_NO_WRAP: i32 = 1
 pub const DWRITE_WORD_WRAPPING_WRAP: i32 = 0
 pub const DXGI_FORMAT_B8G8R8A8_UNORM: i32 = 87
-pub const DesktopWallpaper: Guid = Guid { a: 0xc2cf3110, b: 0x460e, c: 0x4fc1, d: 0xbdc49c0c1c8ad0b9 }
+pub const DesktopWallpaper: Guid = Guid { a: 0xc2cf3110, b: 0x460e, c: 0x4fc1, d: 0x1c8ad0b9, e: 0xbdc49c0c }
 pub const DeviceInformationKind_Device: i32 = 3
 pub const DirectXAlphaMode_Premultiplied: i32 = 1
 pub const DirectXPixelFormat_B8G8R8A8UIntNormalized: i32 = 87
@@ -705,10 +707,10 @@ pub const FILE_APPEND_DATA: u32 = 4
 pub const FILE_SHARE_DELETE: u32 = 4
 pub const FILE_SHARE_READ: u32 = 1
 pub const FILE_SHARE_WRITE: u32 = 2
-pub const FOLDERID_AppsFolder: Guid = Guid { a: 0x1e87508d, b: 0x89c2, c: 0x42f0, d: 0x58ca500f5a647e8a }
+pub const FOLDERID_AppsFolder: Guid = Guid { a: 0x1e87508d, b: 0x89c2, c: 0x42f0, d: 0x5a647e8a, e: 0x58ca500f }
 pub const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 4096
 pub const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 512
-pub const FileOpenDialog: Guid = Guid { a: 0xdc1c5a9c, b: 0xe88a, c: 0x4dde, d: 0xf7ae202af860a1a5 }
+pub const FileOpenDialog: Guid = Guid { a: 0xdc1c5a9c, b: 0xe88a, c: 0x4dde, d: 0xf860a1a5, e: 0xf7ae202a }
 pub const FolderDepth_Deep: i32 = 1
 pub const GA_ROOT: u32 = 2
 pub const GA_ROOTOWNER: u32 = 3
@@ -717,10 +719,10 @@ pub const GENERIC_WRITE: u32 = 1073741824
 pub const GIL_FORSHELL: u32 = 2
 pub const GIL_NOTFILENAME: u32 = 8
 pub const GMEM_MOVEABLE: u32 = 2
-pub const GUID_CONSOLE_DISPLAY_STATE: Guid = Guid { a: 0x6fe69556, b: 0x704a, c: 0x47a0, d: 0x47da6f938dc2248f }
-pub const GUID_ContainerFormatPng: Guid = Guid { a: 0x1b7cfaf4, b: 0x713f, c: 0x473c, d: 0xafae5f423761cdbb }
-pub const GUID_WICPixelFormat32bppBGRA: Guid = Guid { a: 0x6fddc324, b: 0x4e03, c: 0x4bfe, d: 0x0fc98d76773d85b1 }
-pub const GUID_WICPixelFormat32bppPBGRA: Guid = Guid { a: 0x6fddc324, b: 0x4e03, c: 0x4bfe, d: 0x10c98d76773d85b1 }
+pub const GUID_CONSOLE_DISPLAY_STATE: Guid = Guid { a: 0x6fe69556, b: 0x704a, c: 0x47a0, d: 0x8dc2248f, e: 0x47da6f93 }
+pub const GUID_ContainerFormatPng: Guid = Guid { a: 0x1b7cfaf4, b: 0x713f, c: 0x473c, d: 0x3761cdbb, e: 0xafae5f42 }
+pub const GUID_WICPixelFormat32bppBGRA: Guid = Guid { a: 0x6fddc324, b: 0x4e03, c: 0x4bfe, d: 0x773d85b1, e: 0x0fc98d76 }
+pub const GUID_WICPixelFormat32bppPBGRA: Guid = Guid { a: 0x6fddc324, b: 0x4e03, c: 0x4bfe, d: 0x773d85b1, e: 0x10c98d76 }
 pub const GWL_EXSTYLE: i32 = -20
 pub const GWL_STYLE: i32 = -16
 pub const GW_OWNER: u32 = 4
@@ -732,7 +734,7 @@ pub const HWND_BROADCAST: u64 = 65535
 pub const HWND_TOPMOST: u64 = 0xffffffffffffffff
 pub const HeapOptimizeResources: i32 = 3
 @derive(Copy, Eq) pub struct IAdaptiveNotificationText { pub p: u64 }
-pub const IID_IAdaptiveNotificationText: Guid = Guid { a: 0x46d4a3be, b: 0x609a, c: 0x4326, d: 0xa3342087debf0ba4 }
+pub const IID_IAdaptiveNotificationText: Guid = Guid { a: 0x46d4a3be, b: 0x609a, c: 0x4326, d: 0xdebf0ba4, e: 0xa3342087 }
 /// The same object as `IAdaptiveNotificationText`.
 pub fn IAdaptiveNotificationText.of(p: u64) -> IAdaptiveNotificationText needs { Os } fails { Hr } { IAdaptiveNotificationText { p: query(p, IID_IAdaptiveNotificationText)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -745,7 +747,7 @@ pub fn IAdaptiveNotificationText.text(this: IAdaptiveNotificationText) -> str ne
     take_hstring(out)
 }
 @derive(Copy, Eq) pub struct IApplicationActivationManager { pub p: u64 }
-pub const IID_IApplicationActivationManager: Guid = Guid { a: 0x2e941141, b: 0x7f97, c: 0x4756, d: 0x3d4a89deec9d1dba }
+pub const IID_IApplicationActivationManager: Guid = Guid { a: 0x2e941141, b: 0x7f97, c: 0x4756, d: 0xec9d1dba, e: 0x3d4a89de }
 /// The same object as `IApplicationActivationManager`.
 pub fn IApplicationActivationManager.of(p: u64) -> IApplicationActivationManager needs { Os } fails { Hr } { IApplicationActivationManager { p: query(p, IID_IApplicationActivationManager)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -758,7 +760,7 @@ pub fn IApplicationActivationManager.activate_for_file(this: IApplicationActivat
     out
 }
 @derive(Copy, Eq) pub struct IAudioCaptureClient { pub p: u64 }
-pub const IID_IAudioCaptureClient: Guid = Guid { a: 0xc8adbd64, b: 0xe71e, c: 0x48a0, d: 0x17d35c395c18dea4 }
+pub const IID_IAudioCaptureClient: Guid = Guid { a: 0xc8adbd64, b: 0xe71e, c: 0x48a0, d: 0x5c18dea4, e: 0x17d35c39 }
 /// The same object as `IAudioCaptureClient`.
 pub fn IAudioCaptureClient.of(p: u64) -> IAudioCaptureClient needs { Os } fails { Hr } { IAudioCaptureClient { p: query(p, IID_IAudioCaptureClient)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -773,7 +775,7 @@ pub fn IAudioCaptureClient.get_next_packet_size(this: IAudioCaptureClient) -> u3
     out
 }
 @derive(Copy, Eq) pub struct IAudioClient { pub p: u64 }
-pub const IID_IAudioClient: Guid = Guid { a: 0x1cb9ad4c, b: 0xdbfa, c: 0x4c32, d: 0xb203a768f5c278b1 }
+pub const IID_IAudioClient: Guid = Guid { a: 0x1cb9ad4c, b: 0xdbfa, c: 0x4c32, d: 0xf5c278b1, e: 0xb203a768 }
 /// The same object as `IAudioClient`.
 pub fn IAudioClient.of(p: u64) -> IAudioClient needs { Os } fails { Hr } { IAudioClient { p: query(p, IID_IAudioClient)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -791,7 +793,7 @@ pub fn IAudioClient.get_service(this: IAudioClient, p0: Guid) -> u64 needs { Os 
     out
 }
 @derive(Copy, Eq) pub struct IAudioEndpointVolume { pub p: u64 }
-pub const IID_IAudioEndpointVolume: Guid = Guid { a: 0x5cdf2c82, b: 0x841e, c: 0x4546, d: 0x9a227840f70c2297 }
+pub const IID_IAudioEndpointVolume: Guid = Guid { a: 0x5cdf2c82, b: 0x841e, c: 0x4546, d: 0xf70c2297, e: 0x9a227840 }
 /// The same object as `IAudioEndpointVolume`.
 pub fn IAudioEndpointVolume.of(p: u64) -> IAudioEndpointVolume needs { Os } fails { Hr } { IAudioEndpointVolume { p: query(p, IID_IAudioEndpointVolume)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -813,7 +815,7 @@ pub fn IAudioEndpointVolume.get_mute(this: IAudioEndpointVolume) -> i32 needs { 
     out
 }
 @derive(Copy, Eq) pub struct IAudioSessionControl2 { pub p: u64 }
-pub const IID_IAudioSessionControl2: Guid = Guid { a: 0xbfb7ff88, b: 0x7239, c: 0x4fc9, d: 0x6d9cbe50c907a28f }
+pub const IID_IAudioSessionControl2: Guid = Guid { a: 0xbfb7ff88, b: 0x7239, c: 0x4fc9, d: 0xc907a28f, e: 0x6d9cbe50 }
 /// The same object as `IAudioSessionControl2`.
 pub fn IAudioSessionControl2.of(p: u64) -> IAudioSessionControl2 needs { Os } fails { Hr } { IAudioSessionControl2 { p: query(p, IID_IAudioSessionControl2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -837,7 +839,7 @@ pub fn IAudioSessionControl2.get_process_id(this: IAudioSessionControl2) -> u32 
 }
 pub fn IAudioSessionControl2.is_system_sounds_session_raw(this: IAudioSessionControl2) -> i32 needs { Os } { Com.c8(slot(this.p, 15), this.p) }
 @derive(Copy, Eq) pub struct IAudioSessionManager2 { pub p: u64 }
-pub const IID_IAudioSessionManager2: Guid = Guid { a: 0x77aa99a0, b: 0x1bd6, c: 0x484f, d: 0x6f9b9a4c652cc78b }
+pub const IID_IAudioSessionManager2: Guid = Guid { a: 0x77aa99a0, b: 0x1bd6, c: 0x484f, d: 0x652cc78b, e: 0x6f9b9a4c }
 /// The same object as `IAudioSessionManager2`.
 pub fn IAudioSessionManager2.of(p: u64) -> IAudioSessionManager2 needs { Os } fails { Hr } { IAudioSessionManager2 { p: query(p, IID_IAudioSessionManager2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -850,7 +852,7 @@ pub fn IAudioSessionManager2.get_session_enumerator(this: IAudioSessionManager2)
     IAudioSessionEnumerator { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IBluetoothDeviceStatics2 { pub p: u64 }
-pub const IID_IBluetoothDeviceStatics2: Guid = Guid { a: 0xc29e8e2f, b: 0x4e14, c: 0x4477, d: 0xce7e5b7eb4b81baa }
+pub const IID_IBluetoothDeviceStatics2: Guid = Guid { a: 0xc29e8e2f, b: 0x4e14, c: 0x4477, d: 0xb4b81baa, e: 0xce7e5b7e }
 /// The same object as `IBluetoothDeviceStatics2`.
 pub fn IBluetoothDeviceStatics2.of(p: u64) -> IBluetoothDeviceStatics2 needs { Os } fails { Hr } { IBluetoothDeviceStatics2 { p: query(p, IID_IBluetoothDeviceStatics2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -863,7 +865,7 @@ pub fn IBluetoothDeviceStatics2.get_device_selector_from_pairing_state(this: IBl
     take_hstring(out)
 }
 @derive(Copy, Eq) pub struct IBluetoothLEDeviceStatics2 { pub p: u64 }
-pub const IID_IBluetoothLEDeviceStatics2: Guid = Guid { a: 0x5f12c06b, b: 0x3bac, c: 0x43e8, d: 0xc241bd71325616ad }
+pub const IID_IBluetoothLEDeviceStatics2: Guid = Guid { a: 0x5f12c06b, b: 0x3bac, c: 0x43e8, d: 0x325616ad, e: 0xc241bd71 }
 /// The same object as `IBluetoothLEDeviceStatics2`.
 pub fn IBluetoothLEDeviceStatics2.of(p: u64) -> IBluetoothLEDeviceStatics2 needs { Os } fails { Hr } { IBluetoothLEDeviceStatics2 { p: query(p, IID_IBluetoothLEDeviceStatics2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -876,7 +878,7 @@ pub fn IBluetoothLEDeviceStatics2.get_device_selector_from_pairing_state(this: I
     take_hstring(out)
 }
 @derive(Copy, Eq) pub struct ICompositionAnimation { pub p: u64 }
-pub const IID_ICompositionAnimation: Guid = Guid { a: 0x464c4c2c, b: 0x1caa, c: 0x4061, d: 0xca0315de3fe1409b }
+pub const IID_ICompositionAnimation: Guid = Guid { a: 0x464c4c2c, b: 0x1caa, c: 0x4061, d: 0x3fe1409b, e: 0xca0315de }
 /// The same object as `ICompositionAnimation`.
 pub fn ICompositionAnimation.of(p: u64) -> ICompositionAnimation needs { Os } fails { Hr } { ICompositionAnimation { p: query(p, IID_ICompositionAnimation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -886,7 +888,7 @@ pub fn ICompositionAnimation.statics(class: str) -> ICompositionAnimation needs 
 pub fn ICompositionAnimation.set_reference_parameter(this: ICompositionAnimation, p0: str, p1: u64) needs { Os } fails { Hr } { ok(Com.c15(slot(this.p, 12), this.p, hs(p0), p1))? }
 pub fn ICompositionAnimation.set_scalar_parameter(this: ICompositionAnimation, p0: str, p1: f32) needs { Os } fails { Hr } { ok(Com.c16(slot(this.p, 13), this.p, hs(p0), p1))? }
 @derive(Copy, Eq) pub struct ICompositionDrawingSurfaceInterop { pub p: u64 }
-pub const IID_ICompositionDrawingSurfaceInterop: Guid = Guid { a: 0xfd04e6e3, b: 0xfe0c, c: 0x4c3c, d: 0xee76a50176a019ab }
+pub const IID_ICompositionDrawingSurfaceInterop: Guid = Guid { a: 0xfd04e6e3, b: 0xfe0c, c: 0x4c3c, d: 0x76a019ab, e: 0xee76a501 }
 /// The same object as `ICompositionDrawingSurfaceInterop`.
 pub fn ICompositionDrawingSurfaceInterop.of(p: u64) -> ICompositionDrawingSurfaceInterop needs { Os } fails { Hr } { ICompositionDrawingSurfaceInterop { p: query(p, IID_ICompositionDrawingSurfaceInterop)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -898,7 +900,7 @@ pub fn ICompositionDrawingSurfaceInterop.end_draw(this: ICompositionDrawingSurfa
 pub fn ICompositionDrawingSurfaceInterop.resize(this: ICompositionDrawingSurfaceInterop, move p0: SIZE) needs { Os } fails { Hr } { ok(Com.c18(slot(this.p, 5), this.p, move p0))? }
 pub fn ICompositionDrawingSurfaceInterop.scroll(this: ICompositionDrawingSurfaceInterop, p0: u64, p1: u64, p2: i32, p3: i32) needs { Os } fails { Hr } { ok(Com.c19(slot(this.p, 6), this.p, p0, p1, p2, p3))? }
 @derive(Copy, Eq) pub struct ICompositionEffectSourceParameterFactory { pub p: u64 }
-pub const IID_ICompositionEffectSourceParameterFactory: Guid = Guid { a: 0xb3d9f276, b: 0xaba3, c: 0x4724, d: 0x1cdb647439d0f3ac }
+pub const IID_ICompositionEffectSourceParameterFactory: Guid = Guid { a: 0xb3d9f276, b: 0xaba3, c: 0x4724, d: 0x39d0f3ac, e: 0x1cdb6474 }
 /// The same object as `ICompositionEffectSourceParameterFactory`.
 pub fn ICompositionEffectSourceParameterFactory.of(p: u64) -> ICompositionEffectSourceParameterFactory needs { Os } fails { Hr } { ICompositionEffectSourceParameterFactory { p: query(p, IID_ICompositionEffectSourceParameterFactory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -911,7 +913,7 @@ pub fn ICompositionEffectSourceParameterFactory.create(this: ICompositionEffectS
     ICompositionEffectSourceParameter { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositionGradientBrush { pub p: u64 }
-pub const IID_ICompositionGradientBrush: Guid = Guid { a: 0x1d9709e0, b: 0xffc6, c: 0x4c0e, d: 0x98904c4d1434aba9 }
+pub const IID_ICompositionGradientBrush: Guid = Guid { a: 0x1d9709e0, b: 0xffc6, c: 0x4c0e, d: 0x1434aba9, e: 0x98904c4d }
 /// The same object as `ICompositionGradientBrush`.
 pub fn ICompositionGradientBrush.of(p: u64) -> ICompositionGradientBrush needs { Os } fails { Hr } { ICompositionGradientBrush { p: query(p, IID_ICompositionGradientBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -941,7 +943,7 @@ pub fn ICompositionGradientBrush.scale(this: ICompositionGradientBrush) -> Vecto
     out
 }
 @derive(Copy, Eq) pub struct ICompositionGradientBrush2 { pub p: u64 }
-pub const IID_ICompositionGradientBrush2: Guid = Guid { a: 0x899dd5a1, b: 0xb4c7, c: 0x4b33, d: 0x106dc2dd4a26b6a1 }
+pub const IID_ICompositionGradientBrush2: Guid = Guid { a: 0x899dd5a1, b: 0xb4c7, c: 0x4b33, d: 0x4a26b6a1, e: 0x106dc2dd }
 /// The same object as `ICompositionGradientBrush2`.
 pub fn ICompositionGradientBrush2.of(p: u64) -> ICompositionGradientBrush2 needs { Os } fails { Hr } { ICompositionGradientBrush2 { p: query(p, IID_ICompositionGradientBrush2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -950,7 +952,7 @@ pub fn ICompositionGradientBrush2.drop(this: ICompositionGradientBrush2) needs {
 pub fn ICompositionGradientBrush2.statics(class: str) -> ICompositionGradientBrush2 needs { Os } fails { Hr } { ICompositionGradientBrush2 { p: factory(class, IID_ICompositionGradientBrush2)? } }
 pub fn ICompositionGradientBrush2.set_mapping_mode(this: ICompositionGradientBrush2, p0: i32) needs { Os } fails { Hr } { ok(Com.c23(slot(this.p, 7), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionGraphicsDevice { pub p: u64 }
-pub const IID_ICompositionGraphicsDevice: Guid = Guid { a: 0xfb22c6e1, b: 0x80a2, c: 0x4667, d: 0x95feeef6eadb3699 }
+pub const IID_ICompositionGraphicsDevice: Guid = Guid { a: 0xfb22c6e1, b: 0x80a2, c: 0x4667, d: 0xeadb3699, e: 0x95feeef6 }
 /// The same object as `ICompositionGraphicsDevice`.
 pub fn ICompositionGraphicsDevice.of(p: u64) -> ICompositionGraphicsDevice needs { Os } fails { Hr } { ICompositionGraphicsDevice { p: query(p, IID_ICompositionGraphicsDevice)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -963,7 +965,7 @@ pub fn ICompositionGraphicsDevice.create_drawing_surface(this: ICompositionGraph
     ICompositionDrawingSurface { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositionGraphicsDeviceInterop { pub p: u64 }
-pub const IID_ICompositionGraphicsDeviceInterop: Guid = Guid { a: 0xa116ff71, b: 0xf8bf, c: 0x4c8a, d: 0xc8a9329a7770989c }
+pub const IID_ICompositionGraphicsDeviceInterop: Guid = Guid { a: 0xa116ff71, b: 0xf8bf, c: 0x4c8a, d: 0x7770989c, e: 0xc8a9329a }
 /// The same object as `ICompositionGraphicsDeviceInterop`.
 pub fn ICompositionGraphicsDeviceInterop.of(p: u64) -> ICompositionGraphicsDeviceInterop needs { Os } fails { Hr } { ICompositionGraphicsDeviceInterop { p: query(p, IID_ICompositionGraphicsDeviceInterop)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -972,7 +974,7 @@ pub fn ICompositionGraphicsDeviceInterop.drop(this: ICompositionGraphicsDeviceIn
 pub fn ICompositionGraphicsDeviceInterop.statics(class: str) -> ICompositionGraphicsDeviceInterop needs { Os } fails { Hr } { ICompositionGraphicsDeviceInterop { p: factory(class, IID_ICompositionGraphicsDeviceInterop)? } }
 pub fn ICompositionGraphicsDeviceInterop.set_rendering_device(this: ICompositionGraphicsDeviceInterop, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 4), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionNineGridBrush { pub p: u64 }
-pub const IID_ICompositionNineGridBrush: Guid = Guid { a: 0xf25154e4, b: 0xbc8c, c: 0x4be7, d: 0x86013cb885860fb8 }
+pub const IID_ICompositionNineGridBrush: Guid = Guid { a: 0xf25154e4, b: 0xbc8c, c: 0x4be7, d: 0x85860fb8, e: 0x86013cb8 }
 /// The same object as `ICompositionNineGridBrush`.
 pub fn ICompositionNineGridBrush.of(p: u64) -> ICompositionNineGridBrush needs { Os } fails { Hr } { ICompositionNineGridBrush { p: query(p, IID_ICompositionNineGridBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -982,7 +984,7 @@ pub fn ICompositionNineGridBrush.statics(class: str) -> ICompositionNineGridBrus
 pub fn ICompositionNineGridBrush.set_source(this: ICompositionNineGridBrush, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 21), this.p, p0))? }
 pub fn ICompositionNineGridBrush.set_insets(this: ICompositionNineGridBrush, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 26), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionObject { pub p: u64 }
-pub const IID_ICompositionObject: Guid = Guid { a: 0xbcb4ad45, b: 0x7609, c: 0x4550, d: 0xedfd682a00164f93 }
+pub const IID_ICompositionObject: Guid = Guid { a: 0xbcb4ad45, b: 0x7609, c: 0x4550, d: 0x00164f93, e: 0xedfd682a }
 /// The same object as `ICompositionObject`.
 pub fn ICompositionObject.of(p: u64) -> ICompositionObject needs { Os } fails { Hr } { ICompositionObject { p: query(p, IID_ICompositionObject)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1002,7 +1004,7 @@ pub fn ICompositionObject.properties(this: ICompositionObject) -> ICompositionPr
 pub fn ICompositionObject.start_animation(this: ICompositionObject, p0: str, p1: u64) needs { Os } fails { Hr } { ok(Com.c15(slot(this.p, 9), this.p, hs(p0), p1))? }
 pub fn ICompositionObject.stop_animation(this: ICompositionObject, p0: str) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 10), this.p, hs(p0)))? }
 @derive(Copy, Eq) pub struct ICompositionPropertySet { pub p: u64 }
-pub const IID_ICompositionPropertySet: Guid = Guid { a: 0xc9d6d202, b: 0x5f67, c: 0x4453, d: 0xc2d330d4ad9e1791 }
+pub const IID_ICompositionPropertySet: Guid = Guid { a: 0xc9d6d202, b: 0x5f67, c: 0x4453, d: 0xad9e1791, e: 0xc2d330d4 }
 /// The same object as `ICompositionPropertySet`.
 pub fn ICompositionPropertySet.of(p: u64) -> ICompositionPropertySet needs { Os } fails { Hr } { ICompositionPropertySet { p: query(p, IID_ICompositionPropertySet)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1011,7 +1013,7 @@ pub fn ICompositionPropertySet.drop(this: ICompositionPropertySet) needs { Os } 
 pub fn ICompositionPropertySet.statics(class: str) -> ICompositionPropertySet needs { Os } fails { Hr } { ICompositionPropertySet { p: factory(class, IID_ICompositionPropertySet)? } }
 pub fn ICompositionPropertySet.insert_scalar(this: ICompositionPropertySet, p0: str, p1: f32) needs { Os } fails { Hr } { ok(Com.c16(slot(this.p, 10), this.p, hs(p0), p1))? }
 @derive(Copy, Eq) pub struct ICompositionRoundedRectangleGeometry { pub p: u64 }
-pub const IID_ICompositionRoundedRectangleGeometry: Guid = Guid { a: 0x8770c822, b: 0x1d50, c: 0x4b8b, d: 0x5f93460e9a7c13b0 }
+pub const IID_ICompositionRoundedRectangleGeometry: Guid = Guid { a: 0x8770c822, b: 0x1d50, c: 0x4b8b, d: 0x9a7c13b0, e: 0x5f93460e }
 /// The same object as `ICompositionRoundedRectangleGeometry`.
 pub fn ICompositionRoundedRectangleGeometry.of(p: u64) -> ICompositionRoundedRectangleGeometry needs { Os } fails { Hr } { ICompositionRoundedRectangleGeometry { p: query(p, IID_ICompositionRoundedRectangleGeometry)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1032,7 +1034,7 @@ pub fn ICompositionRoundedRectangleGeometry.size(this: ICompositionRoundedRectan
 }
 pub fn ICompositionRoundedRectangleGeometry.set_size(this: ICompositionRoundedRectangleGeometry, move p0: Vector2) needs { Os } fails { Hr } { ok(Com.c22(slot(this.p, 11), this.p, move p0))? }
 @derive(Copy, Eq) pub struct ICompositionSpriteShape { pub p: u64 }
-pub const IID_ICompositionSpriteShape: Guid = Guid { a: 0x401b61bb, b: 0x0007, c: 0x4363, d: 0x3eb83f00cc6bf3b1 }
+pub const IID_ICompositionSpriteShape: Guid = Guid { a: 0x401b61bb, b: 0x0007, c: 0x4363, d: 0xcc6bf3b1, e: 0x3eb83f00 }
 /// The same object as `ICompositionSpriteShape`.
 pub fn ICompositionSpriteShape.of(p: u64) -> ICompositionSpriteShape needs { Os } fails { Hr } { ICompositionSpriteShape { p: query(p, IID_ICompositionSpriteShape)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1043,7 +1045,7 @@ pub fn ICompositionSpriteShape.set_fill_brush(this: ICompositionSpriteShape, p0:
 pub fn ICompositionSpriteShape.set_stroke_brush(this: ICompositionSpriteShape, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 13), this.p, p0))? }
 pub fn ICompositionSpriteShape.set_stroke_thickness(this: ICompositionSpriteShape, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 28), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionSurface { pub p: u64 }
-pub const IID_ICompositionSurface: Guid = Guid { a: 0x1527540d, b: 0x42c7, c: 0x47a6, d: 0xfb0da9798f6608a4 }
+pub const IID_ICompositionSurface: Guid = Guid { a: 0x1527540d, b: 0x42c7, c: 0x47a6, d: 0x8f6608a4, e: 0xfb0da979 }
 /// The same object as `ICompositionSurface`.
 pub fn ICompositionSurface.of(p: u64) -> ICompositionSurface needs { Os } fails { Hr } { ICompositionSurface { p: query(p, IID_ICompositionSurface)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1051,7 +1053,7 @@ pub fn ICompositionSurface.keep(this: ICompositionSurface) -> ICompositionSurfac
 pub fn ICompositionSurface.drop(this: ICompositionSurface) needs { Os } { release(this.p) }
 pub fn ICompositionSurface.statics(class: str) -> ICompositionSurface needs { Os } fails { Hr } { ICompositionSurface { p: factory(class, IID_ICompositionSurface)? } }
 @derive(Copy, Eq) pub struct ICompositionSurfaceBrush { pub p: u64 }
-pub const IID_ICompositionSurfaceBrush: Guid = Guid { a: 0xad016d79, b: 0x1e4c, c: 0x4c0d, d: 0x62c1878c3383299c }
+pub const IID_ICompositionSurfaceBrush: Guid = Guid { a: 0xad016d79, b: 0x1e4c, c: 0x4c0d, d: 0x3383299c, e: 0x62c1878c }
 /// The same object as `ICompositionSurfaceBrush`.
 pub fn ICompositionSurfaceBrush.of(p: u64) -> ICompositionSurfaceBrush needs { Os } fails { Hr } { ICompositionSurfaceBrush { p: query(p, IID_ICompositionSurfaceBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1068,7 +1070,7 @@ pub fn ICompositionSurfaceBrush.set_stretch(this: ICompositionSurfaceBrush, p0: 
 pub fn ICompositionSurfaceBrush.set_surface(this: ICompositionSurfaceBrush, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 13), this.p, p0))? }
 pub fn ICompositionSurfaceBrush.set_vertical_alignment_ratio(this: ICompositionSurfaceBrush, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 15), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionTarget { pub p: u64 }
-pub const IID_ICompositionTarget: Guid = Guid { a: 0xa1bea8ba, b: 0xd726, c: 0x4663, d: 0xa6ff27795e6b2981 }
+pub const IID_ICompositionTarget: Guid = Guid { a: 0xa1bea8ba, b: 0xd726, c: 0x4663, d: 0x5e6b2981, e: 0xa6ff2779 }
 /// The same object as `ICompositionTarget`.
 pub fn ICompositionTarget.of(p: u64) -> ICompositionTarget needs { Os } fails { Hr } { ICompositionTarget { p: query(p, IID_ICompositionTarget)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1082,7 +1084,7 @@ pub fn ICompositionTarget.root(this: ICompositionTarget) -> IVisual needs { Os }
 }
 pub fn ICompositionTarget.set_root(this: ICompositionTarget, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 7), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositor { pub p: u64 }
-pub const IID_ICompositor: Guid = Guid { a: 0xb403ca50, b: 0x7f8c, c: 0x4e83, d: 0xd836000645cc5f98 }
+pub const IID_ICompositor: Guid = Guid { a: 0xb403ca50, b: 0x7f8c, c: 0x4e83, d: 0x45cc5f98, e: 0xd8360006 }
 /// The same object as `ICompositor`.
 pub fn ICompositor.of(p: u64) -> ICompositor needs { Os } fails { Hr } { ICompositor { p: query(p, IID_ICompositor)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1145,7 +1147,7 @@ pub fn ICompositor.create_surface_brush(this: ICompositor) -> ICompositionSurfac
     ICompositionSurfaceBrush { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositor2 { pub p: u64 }
-pub const IID_ICompositor2: Guid = Guid { a: 0x735081dc, b: 0x5e24, c: 0x45da, d: 0xa0a949c32ce38fa3 }
+pub const IID_ICompositor2: Guid = Guid { a: 0x735081dc, b: 0x5e24, c: 0x45da, d: 0x2ce38fa3, e: 0xa0a949c3 }
 /// The same object as `ICompositor2`.
 pub fn ICompositor2.of(p: u64) -> ICompositor2 needs { Os } fails { Hr } { ICompositor2 { p: query(p, IID_ICompositor2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1178,7 +1180,7 @@ pub fn ICompositor2.create_step_easing_function_with_step_count(this: IComposito
     IStepEasingFunction { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositor3 { pub p: u64 }
-pub const IID_ICompositor3: Guid = Guid { a: 0xc9dd8ef0, b: 0x6eb1, c: 0x4e3c, d: 0xabd4649c5d6758a6 }
+pub const IID_ICompositor3: Guid = Guid { a: 0xc9dd8ef0, b: 0x6eb1, c: 0x4e3c, d: 0x5d6758a6, e: 0xabd4649c }
 /// The same object as `ICompositor3`.
 pub fn ICompositor3.of(p: u64) -> ICompositor3 needs { Os } fails { Hr } { ICompositor3 { p: query(p, IID_ICompositor3)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1191,7 +1193,7 @@ pub fn ICompositor3.create_host_backdrop_brush(this: ICompositor3) -> ICompositi
     ICompositionBackdropBrush { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositor4 { pub p: u64 }
-pub const IID_ICompositor4: Guid = Guid { a: 0xae47e78a, b: 0x7910, c: 0x4425, d: 0xe9dc8a755ba082a4 }
+pub const IID_ICompositor4: Guid = Guid { a: 0xae47e78a, b: 0x7910, c: 0x4425, d: 0x5ba082a4, e: 0xe9dc8a75 }
 /// The same object as `ICompositor4`.
 pub fn ICompositor4.of(p: u64) -> ICompositor4 needs { Os } fails { Hr } { ICompositor4 { p: query(p, IID_ICompositor4)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1214,7 +1216,7 @@ pub fn ICompositor4.create_spring_scalar_animation(this: ICompositor4) -> ISprin
     ISpringScalarNaturalMotionAnimation { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositor5 { pub p: u64 }
-pub const IID_ICompositor5: Guid = Guid { a: 0x48ea31ad, b: 0x7fcd, c: 0x4076, d: 0x9b2c854bcc909ca7 }
+pub const IID_ICompositor5: Guid = Guid { a: 0x48ea31ad, b: 0x7fcd, c: 0x4076, d: 0xcc909ca7, e: 0x9b2c854b }
 /// The same object as `ICompositor5`.
 pub fn ICompositor5.of(p: u64) -> ICompositor5 needs { Os } fails { Hr } { ICompositor5 { p: query(p, IID_ICompositor5)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1242,7 +1244,7 @@ pub fn ICompositor5.create_sprite_shape_with_geometry(this: ICompositor5, p0: u6
     ICompositionSpriteShape { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositor6 { pub p: u64 }
-pub const IID_ICompositor6: Guid = Guid { a: 0x7a38b2bd, b: 0xcec8, c: 0x4eeb, d: 0xc3ebed7ad0d80f83 }
+pub const IID_ICompositor6: Guid = Guid { a: 0x7a38b2bd, b: 0xcec8, c: 0x4eeb, d: 0xd0d80f83, e: 0xc3ebed7a }
 /// The same object as `ICompositor6`.
 pub fn ICompositor6.of(p: u64) -> ICompositor6 needs { Os } fails { Hr } { ICompositor6 { p: query(p, IID_ICompositor6)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1255,7 +1257,7 @@ pub fn ICompositor6.create_geometric_clip_with_geometry(this: ICompositor6, p0: 
     ICompositionGeometricClip { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositorDesktopInterop { pub p: u64 }
-pub const IID_ICompositorDesktopInterop: Guid = Guid { a: 0x29e691fa, b: 0x4567, c: 0x4dca, d: 0x0768eb07f2d019b3 }
+pub const IID_ICompositorDesktopInterop: Guid = Guid { a: 0x29e691fa, b: 0x4567, c: 0x4dca, d: 0xf2d019b3, e: 0x0768eb07 }
 /// The same object as `ICompositorDesktopInterop`.
 pub fn ICompositorDesktopInterop.of(p: u64) -> ICompositorDesktopInterop needs { Os } fails { Hr } { ICompositorDesktopInterop { p: query(p, IID_ICompositorDesktopInterop)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1268,7 +1270,7 @@ pub fn ICompositorDesktopInterop.create_desktop_window_target(this: ICompositorD
     IDesktopWindowTarget { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositorInterop { pub p: u64 }
-pub const IID_ICompositorInterop: Guid = Guid { a: 0x25297d5c, b: 0x3ad4, c: 0x4c9c, d: 0x302351386ae3cfb5 }
+pub const IID_ICompositorInterop: Guid = Guid { a: 0x25297d5c, b: 0x3ad4, c: 0x4c9c, d: 0x6ae3cfb5, e: 0x30235138 }
 /// The same object as `ICompositorInterop`.
 pub fn ICompositorInterop.of(p: u64) -> ICompositorInterop needs { Os } fails { Hr } { ICompositorInterop { p: query(p, IID_ICompositorInterop)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1281,7 +1283,7 @@ pub fn ICompositorInterop.create_graphics_device(this: ICompositorInterop, p0: u
     ICompositionGraphicsDevice { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositorWithRadialGradient { pub p: u64 }
-pub const IID_ICompositorWithRadialGradient: Guid = Guid { a: 0x98b9c1a7, b: 0x8e71, c: 0x4b53, d: 0x5bdc195dba69a8b4 }
+pub const IID_ICompositorWithRadialGradient: Guid = Guid { a: 0x98b9c1a7, b: 0x8e71, c: 0x4b53, d: 0xba69a8b4, e: 0x5bdc195d }
 /// The same object as `ICompositorWithRadialGradient`.
 pub fn ICompositorWithRadialGradient.of(p: u64) -> ICompositorWithRadialGradient needs { Os } fails { Hr } { ICompositorWithRadialGradient { p: query(p, IID_ICompositorWithRadialGradient)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1294,7 +1296,7 @@ pub fn ICompositorWithRadialGradient.create_radial_gradient_brush(this: IComposi
     ICompositionRadialGradientBrush { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IConnectionProfile { pub p: u64 }
-pub const IID_IConnectionProfile: Guid = Guid { a: 0x71ba143c, b: 0x598e, c: 0x49d0, d: 0x95c1dcaeeb8feb84 }
+pub const IID_IConnectionProfile: Guid = Guid { a: 0x71ba143c, b: 0x598e, c: 0x49d0, d: 0xeb8feb84, e: 0x95c1dcae }
 /// The same object as `IConnectionProfile`.
 pub fn IConnectionProfile.of(p: u64) -> IConnectionProfile needs { Os } fails { Hr } { IConnectionProfile { p: query(p, IID_IConnectionProfile)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1312,7 +1314,7 @@ pub fn IConnectionProfile.get_network_connectivity_level(this: IConnectionProfil
     out
 }
 @derive(Copy, Eq) pub struct IConnectionProfile2 { pub p: u64 }
-pub const IID_IConnectionProfile2: Guid = Guid { a: 0xe2045145, b: 0x4c9f, c: 0x400c, d: 0x8a88e2d6c77e5091 }
+pub const IID_IConnectionProfile2: Guid = Guid { a: 0xe2045145, b: 0x4c9f, c: 0x400c, d: 0xc77e5091, e: 0x8a88e2d6 }
 /// The same object as `IConnectionProfile2`.
 pub fn IConnectionProfile2.of(p: u64) -> IConnectionProfile2 needs { Os } fails { Hr } { IConnectionProfile2 { p: query(p, IID_IConnectionProfile2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1330,7 +1332,7 @@ pub fn IConnectionProfile2.get_signal_bars(this: IConnectionProfile2) -> u64 nee
     own(out)
 }
 @derive(Copy, Eq) pub struct IContainerVisual { pub p: u64 }
-pub const IID_IContainerVisual: Guid = Guid { a: 0x02f6bc74, b: 0xed20, c: 0x4773, d: 0x32db934a9bd4e6af }
+pub const IID_IContainerVisual: Guid = Guid { a: 0x02f6bc74, b: 0xed20, c: 0x4773, d: 0x9bd4e6af, e: 0x32db934a }
 /// The same object as `IContainerVisual`.
 pub fn IContainerVisual.of(p: u64) -> IContainerVisual needs { Os } fails { Hr } { IContainerVisual { p: query(p, IID_IContainerVisual)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1343,7 +1345,7 @@ pub fn IContainerVisual.children(this: IContainerVisual) -> IVisualCollection ne
     IVisualCollection { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ID2D1Device { pub p: u64 }
-pub const IID_ID2D1Device: Guid = Guid { a: 0x47dd575d, b: 0xac05, c: 0x4cdd, d: 0x4cf416cd029b4980 }
+pub const IID_ID2D1Device: Guid = Guid { a: 0x47dd575d, b: 0xac05, c: 0x4cdd, d: 0x029b4980, e: 0x4cf416cd }
 /// The same object as `ID2D1Device`.
 pub fn ID2D1Device.of(p: u64) -> ID2D1Device needs { Os } fails { Hr } { ID2D1Device { p: query(p, IID_ID2D1Device)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1357,7 +1359,7 @@ pub fn ID2D1Device.create_device_context(this: ID2D1Device, p0: i32) -> ID2D1Dev
 }
 pub fn ID2D1Device.clear_resources(this: ID2D1Device, p0: u32) needs { Os } { Com.c32(slot(this.p, 8), this.p, p0) }
 @derive(Copy, Eq) pub struct ID2D1DeviceContext { pub p: u64 }
-pub const IID_ID2D1DeviceContext: Guid = Guid { a: 0xe8f7fe7a, b: 0x191c, c: 0x466d, d: 0x98a9bd78569795ad }
+pub const IID_ID2D1DeviceContext: Guid = Guid { a: 0xe8f7fe7a, b: 0x191c, c: 0x466d, d: 0x569795ad, e: 0x98a9bd78 }
 /// The same object as `ID2D1DeviceContext`.
 pub fn ID2D1DeviceContext.of(p: u64) -> ID2D1DeviceContext needs { Os } fails { Hr } { ID2D1DeviceContext { p: query(p, IID_ID2D1DeviceContext)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1414,7 +1416,7 @@ pub fn ID2D1DeviceContext.set_dpi(this: ID2D1DeviceContext, p0: f32, p1: f32) ne
 pub fn ID2D1DeviceContext.get_size(this: ID2D1DeviceContext, mut p0: D2D_SIZE_F) needs { Os } { Com.c54(slot(this.p, 53), this.p, mut p0) }
 pub fn ID2D1DeviceContext.set_target(this: ID2D1DeviceContext, p0: u64) needs { Os } { Com.c52(slot(this.p, 74), this.p, p0) }
 @derive(Copy, Eq) pub struct ID2D1Factory { pub p: u64 }
-pub const IID_ID2D1Factory: Guid = Guid { a: 0x06152247, b: 0x6f50, c: 0x465a, d: 0x07603bfd8b114592 }
+pub const IID_ID2D1Factory: Guid = Guid { a: 0x06152247, b: 0x6f50, c: 0x465a, d: 0x8b114592, e: 0x07603bfd }
 /// The same object as `ID2D1Factory`.
 pub fn ID2D1Factory.of(p: u64) -> ID2D1Factory needs { Os } fails { Hr } { ID2D1Factory { p: query(p, IID_ID2D1Factory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1437,7 +1439,7 @@ pub fn ID2D1Factory.create_stroke_style(this: ID2D1Factory, p0: D2D1_STROKE_STYL
     ID2D1StrokeStyle { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ID2D1Factory1 { pub p: u64 }
-pub const IID_ID2D1Factory1: Guid = Guid { a: 0xbb12d362, b: 0xdaee, c: 0x4b9a, d: 0x1ffa1c40ba141daa }
+pub const IID_ID2D1Factory1: Guid = Guid { a: 0xbb12d362, b: 0xdaee, c: 0x4b9a, d: 0xba141daa, e: 0x1ffa1c40 }
 /// The same object as `ID2D1Factory1`.
 pub fn ID2D1Factory1.of(p: u64) -> ID2D1Factory1 needs { Os } fails { Hr } { ID2D1Factory1 { p: query(p, IID_ID2D1Factory1)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1465,7 +1467,7 @@ pub fn ID2D1Factory1.create_device(this: ID2D1Factory1, p0: u64) -> ID2D1Device 
     ID2D1Device { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ID2D1GeometrySink { pub p: u64 }
-pub const IID_ID2D1GeometrySink: Guid = Guid { a: 0x2cd9069f, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1GeometrySink: Guid = Guid { a: 0x2cd9069f, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1GeometrySink`.
 pub fn ID2D1GeometrySink.of(p: u64) -> ID2D1GeometrySink needs { Os } fails { Hr } { ID2D1GeometrySink { p: query(p, IID_ID2D1GeometrySink)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1479,7 +1481,7 @@ pub fn ID2D1GeometrySink.add_line(this: ID2D1GeometrySink, move p0: Vector2) nee
 pub fn ID2D1GeometrySink.add_bezier(this: ID2D1GeometrySink, p0: D2D1_BEZIER_SEGMENT) needs { Os } { Com.c60(slot(this.p, 11), this.p, p0) }
 pub fn ID2D1GeometrySink.add_arc(this: ID2D1GeometrySink, p0: D2D1_ARC_SEGMENT) needs { Os } { Com.c61(slot(this.p, 14), this.p, p0) }
 @derive(Copy, Eq) pub struct ID2D1RenderTarget { pub p: u64 }
-pub const IID_ID2D1RenderTarget: Guid = Guid { a: 0x2cd90694, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1RenderTarget: Guid = Guid { a: 0x2cd90694, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1RenderTarget`.
 pub fn ID2D1RenderTarget.of(p: u64) -> ID2D1RenderTarget needs { Os } fails { Hr } { ID2D1RenderTarget { p: query(p, IID_ID2D1RenderTarget)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1535,7 +1537,7 @@ pub fn ID2D1RenderTarget.end_draw(this: ID2D1RenderTarget, p0: u64, p1: u64) nee
 pub fn ID2D1RenderTarget.set_dpi(this: ID2D1RenderTarget, p0: f32, p1: f32) needs { Os } { Com.c53(slot(this.p, 51), this.p, p0, p1) }
 pub fn ID2D1RenderTarget.get_size(this: ID2D1RenderTarget, mut p0: D2D_SIZE_F) needs { Os } { Com.c54(slot(this.p, 53), this.p, mut p0) }
 @derive(Copy, Eq) pub struct ID2D1StrokeStyle { pub p: u64 }
-pub const IID_ID2D1StrokeStyle: Guid = Guid { a: 0x2cd9069d, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1StrokeStyle: Guid = Guid { a: 0x2cd9069d, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1StrokeStyle`.
 pub fn ID2D1StrokeStyle.of(p: u64) -> ID2D1StrokeStyle needs { Os } fails { Hr } { ID2D1StrokeStyle { p: query(p, IID_ID2D1StrokeStyle)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1543,7 +1545,7 @@ pub fn ID2D1StrokeStyle.keep(this: ID2D1StrokeStyle) -> ID2D1StrokeStyle needs {
 pub fn ID2D1StrokeStyle.drop(this: ID2D1StrokeStyle) needs { Os } { release(this.p) }
 pub fn ID2D1StrokeStyle.statics(class: str) -> ID2D1StrokeStyle needs { Os } fails { Hr } { ID2D1StrokeStyle { p: factory(class, IID_ID2D1StrokeStyle)? } }
 @derive(Copy, Eq) pub struct ID3D11Device { pub p: u64 }
-pub const IID_ID3D11Device: Guid = Guid { a: 0xdb6f6ddb, b: 0xac77, c: 0x4e88, d: 0x40f1bbf99d815382 }
+pub const IID_ID3D11Device: Guid = Guid { a: 0xdb6f6ddb, b: 0xac77, c: 0x4e88, d: 0x9d815382, e: 0x40f1bbf9 }
 /// The same object as `ID3D11Device`.
 pub fn ID3D11Device.of(p: u64) -> ID3D11Device needs { Os } fails { Hr } { ID3D11Device { p: query(p, IID_ID3D11Device)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1552,7 +1554,7 @@ pub fn ID3D11Device.drop(this: ID3D11Device) needs { Os } { release(this.p) }
 pub fn ID3D11Device.statics(class: str) -> ID3D11Device needs { Os } fails { Hr } { ID3D11Device { p: factory(class, IID_ID3D11Device)? } }
 pub fn ID3D11Device.get_device_removed_reason(this: ID3D11Device) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 39), this.p))? }
 @derive(Copy, Eq) pub struct IDCompositionDesktopDevice { pub p: u64 }
-pub const IID_IDCompositionDesktopDevice: Guid = Guid { a: 0x5f4633fe, b: 0x1e08, c: 0x4cb8, d: 0x02563f3324ce758c }
+pub const IID_IDCompositionDesktopDevice: Guid = Guid { a: 0x5f4633fe, b: 0x1e08, c: 0x4cb8, d: 0x24ce758c, e: 0x02563f33 }
 /// The same object as `IDCompositionDesktopDevice`.
 pub fn IDCompositionDesktopDevice.of(p: u64) -> IDCompositionDesktopDevice needs { Os } fails { Hr } { IDCompositionDesktopDevice { p: query(p, IID_IDCompositionDesktopDevice)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1576,7 +1578,7 @@ pub fn IDCompositionDesktopDevice.create_target_for_hwnd(this: IDCompositionDesk
     IDCompositionTarget { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IDCompositionTarget { pub p: u64 }
-pub const IID_IDCompositionTarget: Guid = Guid { a: 0xeacdd04c, b: 0x117e, c: 0x4e17, d: 0x893d0e2bb1d1f488 }
+pub const IID_IDCompositionTarget: Guid = Guid { a: 0xeacdd04c, b: 0x117e, c: 0x4e17, d: 0xb1d1f488, e: 0x893d0e2b }
 /// The same object as `IDCompositionTarget`.
 pub fn IDCompositionTarget.of(p: u64) -> IDCompositionTarget needs { Os } fails { Hr } { IDCompositionTarget { p: query(p, IID_IDCompositionTarget)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1585,7 +1587,7 @@ pub fn IDCompositionTarget.drop(this: IDCompositionTarget) needs { Os } { releas
 pub fn IDCompositionTarget.statics(class: str) -> IDCompositionTarget needs { Os } fails { Hr } { IDCompositionTarget { p: factory(class, IID_IDCompositionTarget)? } }
 pub fn IDCompositionTarget.set_root(this: IDCompositionTarget, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 3), this.p, p0))? }
 @derive(Copy, Eq) pub struct IDCompositionVisual2 { pub p: u64 }
-pub const IID_IDCompositionVisual2: Guid = Guid { a: 0xe8de1639, b: 0x4331, c: 0x4b26, d: 0x857a341d326a5fbc }
+pub const IID_IDCompositionVisual2: Guid = Guid { a: 0xe8de1639, b: 0x4331, c: 0x4b26, d: 0x326a5fbc, e: 0x857a341d }
 /// The same object as `IDCompositionVisual2`.
 pub fn IDCompositionVisual2.of(p: u64) -> IDCompositionVisual2 needs { Os } fails { Hr } { IDCompositionVisual2 { p: query(p, IID_IDCompositionVisual2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1598,7 +1600,7 @@ pub fn IDCompositionVisual2.set_clip(this: IDCompositionVisual2, p0: u64) needs 
 pub fn IDCompositionVisual2.add_visual(this: IDCompositionVisual2, p0: u64, p1: i32, p2: u64) needs { Os } fails { Hr } { ok(Com.c66(slot(this.p, 16), this.p, p0, p1, p2))? }
 pub fn IDCompositionVisual2.remove_visual(this: IDCompositionVisual2, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 17), this.p, p0))? }
 @derive(Copy, Eq) pub struct IDWriteFactory { pub p: u64 }
-pub const IID_IDWriteFactory: Guid = Guid { a: 0xb859ee5a, b: 0xd838, c: 0x4b5b, d: 0x48db937ddc1ae8a2 }
+pub const IID_IDWriteFactory: Guid = Guid { a: 0xb859ee5a, b: 0xd838, c: 0x4b5b, d: 0xdc1ae8a2, e: 0x48db937d }
 /// The same object as `IDWriteFactory`.
 pub fn IDWriteFactory.of(p: u64) -> IDWriteFactory needs { Os } fails { Hr } { IDWriteFactory { p: query(p, IID_IDWriteFactory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1627,7 +1629,7 @@ pub fn IDWriteFactory.create_ellipsis_trimming_sign(this: IDWriteFactory, p0: u6
     IDWriteInlineObject { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IDWriteFontCollection { pub p: u64 }
-pub const IID_IDWriteFontCollection: Guid = Guid { a: 0xa84cee02, b: 0x3eea, c: 0x4eee, d: 0xcc0f2aa0c18727a8 }
+pub const IID_IDWriteFontCollection: Guid = Guid { a: 0xa84cee02, b: 0x3eea, c: 0x4eee, d: 0xc18727a8, e: 0xcc0f2aa0 }
 /// The same object as `IDWriteFontCollection`.
 pub fn IDWriteFontCollection.of(p: u64) -> IDWriteFontCollection needs { Os } fails { Hr } { IDWriteFontCollection { p: query(p, IID_IDWriteFontCollection)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1636,7 +1638,7 @@ pub fn IDWriteFontCollection.drop(this: IDWriteFontCollection) needs { Os } { re
 pub fn IDWriteFontCollection.statics(class: str) -> IDWriteFontCollection needs { Os } fails { Hr } { IDWriteFontCollection { p: factory(class, IID_IDWriteFontCollection)? } }
 pub fn IDWriteFontCollection.find_family_name(this: IDWriteFontCollection, p0: Option<[u16]>, mut p1: u32, mut p2: i32) needs { Os } fails { Hr } { ok(Com.c70(slot(this.p, 5), this.p, p0, mut p1, mut p2))? }
 @derive(Copy, Eq) pub struct IDWriteTextFormat { pub p: u64 }
-pub const IID_IDWriteTextFormat: Guid = Guid { a: 0x9c906818, b: 0x31d7, c: 0x4fd3, d: 0x5ab55d225e7c51a1 }
+pub const IID_IDWriteTextFormat: Guid = Guid { a: 0x9c906818, b: 0x31d7, c: 0x4fd3, d: 0x5e7c51a1, e: 0x5ab55d22 }
 /// The same object as `IDWriteTextFormat`.
 pub fn IDWriteTextFormat.of(p: u64) -> IDWriteTextFormat needs { Os } fails { Hr } { IDWriteTextFormat { p: query(p, IID_IDWriteTextFormat)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1648,7 +1650,7 @@ pub fn IDWriteTextFormat.set_paragraph_alignment(this: IDWriteTextFormat, p0: i3
 pub fn IDWriteTextFormat.set_word_wrapping(this: IDWriteTextFormat, p0: i32) needs { Os } fails { Hr } { ok(Com.c23(slot(this.p, 5), this.p, p0))? }
 pub fn IDWriteTextFormat.set_trimming(this: IDWriteTextFormat, p0: DWRITE_TRIMMING, p1: u64) needs { Os } fails { Hr } { ok(Com.c71(slot(this.p, 9), this.p, p0, p1))? }
 @derive(Copy, Eq) pub struct IDWriteTextLayout { pub p: u64 }
-pub const IID_IDWriteTextLayout: Guid = Guid { a: 0x53737037, b: 0x6d14, c: 0x410b, d: 0x6109b72b180bfe9b }
+pub const IID_IDWriteTextLayout: Guid = Guid { a: 0x53737037, b: 0x6d14, c: 0x410b, d: 0x180bfe9b, e: 0x6109b72b }
 /// The same object as `IDWriteTextLayout`.
 pub fn IDWriteTextLayout.of(p: u64) -> IDWriteTextLayout needs { Os } fails { Hr } { IDWriteTextLayout { p: query(p, IID_IDWriteTextLayout)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1664,7 +1666,7 @@ pub fn IDWriteTextLayout.draw(this: IDWriteTextLayout, p0: u64, p1: u64, p2: f32
 pub fn IDWriteTextLayout.get_metrics(this: IDWriteTextLayout, mut p0: DWRITE_TEXT_METRICS) needs { Os } fails { Hr } { ok(Com.c74(slot(this.p, 60), this.p, mut p0))? }
 pub fn IDWriteTextLayout.hit_test_point(this: IDWriteTextLayout, p0: f32, p1: f32, mut p2: i32, mut p3: i32, mut p4: DWRITE_HIT_TEST_METRICS) needs { Os } fails { Hr } { ok(Com.c75(slot(this.p, 64), this.p, p0, p1, mut p2, mut p3, mut p4))? }
 @derive(Copy, Eq) pub struct IDWriteTypography { pub p: u64 }
-pub const IID_IDWriteTypography: Guid = Guid { a: 0x55f1112b, b: 0x1dc2, c: 0x4b3c, d: 0xb685ed9468f44195 }
+pub const IID_IDWriteTypography: Guid = Guid { a: 0x55f1112b, b: 0x1dc2, c: 0x4b3c, d: 0x68f44195, e: 0xb685ed94 }
 /// The same object as `IDWriteTypography`.
 pub fn IDWriteTypography.of(p: u64) -> IDWriteTypography needs { Os } fails { Hr } { IDWriteTypography { p: query(p, IID_IDWriteTypography)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1673,7 +1675,7 @@ pub fn IDWriteTypography.drop(this: IDWriteTypography) needs { Os } { release(th
 pub fn IDWriteTypography.statics(class: str) -> IDWriteTypography needs { Os } fails { Hr } { IDWriteTypography { p: factory(class, IID_IDWriteTypography)? } }
 pub fn IDWriteTypography.add_font_feature(this: IDWriteTypography, move p0: DWRITE_FONT_FEATURE) needs { Os } fails { Hr } { ok(Com.c76(slot(this.p, 3), this.p, move p0))? }
 @derive(Copy, Eq) pub struct IDXGIDevice { pub p: u64 }
-pub const IID_IDXGIDevice: Guid = Guid { a: 0x54ec77fa, b: 0x1377, c: 0x44e6, d: 0x4cc8445ffd88328c }
+pub const IID_IDXGIDevice: Guid = Guid { a: 0x54ec77fa, b: 0x1377, c: 0x44e6, d: 0xfd88328c, e: 0x4cc8445f }
 /// The same object as `IDXGIDevice`.
 pub fn IDXGIDevice.of(p: u64) -> IDXGIDevice needs { Os } fails { Hr } { IDXGIDevice { p: query(p, IID_IDXGIDevice)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1681,7 +1683,7 @@ pub fn IDXGIDevice.keep(this: IDXGIDevice) -> IDXGIDevice needs { Os } { let _ =
 pub fn IDXGIDevice.drop(this: IDXGIDevice) needs { Os } { release(this.p) }
 pub fn IDXGIDevice.statics(class: str) -> IDXGIDevice needs { Os } fails { Hr } { IDXGIDevice { p: factory(class, IID_IDXGIDevice)? } }
 @derive(Copy, Eq) pub struct IDXGIDevice3 { pub p: u64 }
-pub const IID_IDXGIDevice3: Guid = Guid { a: 0x6007896c, b: 0x3244, c: 0x4afd, d: 0x2350dabed3a618bf }
+pub const IID_IDXGIDevice3: Guid = Guid { a: 0x6007896c, b: 0x3244, c: 0x4afd, d: 0xd3a618bf, e: 0x2350dabe }
 /// The same object as `IDXGIDevice3`.
 pub fn IDXGIDevice3.of(p: u64) -> IDXGIDevice3 needs { Os } fails { Hr } { IDXGIDevice3 { p: query(p, IID_IDXGIDevice3)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1691,7 +1693,7 @@ pub fn IDXGIDevice3.statics(class: str) -> IDXGIDevice3 needs { Os } fails { Hr 
 pub fn IDXGIDevice3.trim(this: IDXGIDevice3) needs { Os } { Com.c51(slot(this.p, 17), this.p) }
 pub const IDYES: i32 = 6
 @derive(Copy, Eq) pub struct IDataObject { pub p: u64 }
-pub const IID_IDataObject: Guid = Guid { a: 0x0000010e, b: 0x0000, c: 0x0000, d: 0x46000000000000c0 }
+pub const IID_IDataObject: Guid = Guid { a: 0x0000010e, b: 0x0000, c: 0x0000, d: 0x000000c0, e: 0x46000000 }
 /// The same object as `IDataObject`.
 pub fn IDataObject.of(p: u64) -> IDataObject needs { Os } fails { Hr } { IDataObject { p: query(p, IID_IDataObject)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1703,7 +1705,7 @@ pub fn IDataObject.query_get_data_raw(this: IDataObject, p0: u64) -> i32 needs {
 pub fn IDataObject.set_data(this: IDataObject, p0: FORMATETC, p1: STGMEDIUM, p2: i32) needs { Os } fails { Hr } { ok(Com.c77(slot(this.p, 7), this.p, p0, p1, p2))? }
 pub fn IDataObject.set_data_raw(this: IDataObject, p0: u64, p1: u64, p2: i32) -> i32 needs { Os } { Com.c78(slot(this.p, 7), this.p, p0, p1, p2) }
 @derive(Copy, Eq) pub struct IDataReaderFactory { pub p: u64 }
-pub const IID_IDataReaderFactory: Guid = Guid { a: 0xd7527847, b: 0x57da, c: 0x4e15, d: 0x98a0996680064c91 }
+pub const IID_IDataReaderFactory: Guid = Guid { a: 0xd7527847, b: 0x57da, c: 0x4e15, d: 0x80064c91, e: 0x98a09966 }
 /// The same object as `IDataReaderFactory`.
 pub fn IDataReaderFactory.of(p: u64) -> IDataReaderFactory needs { Os } fails { Hr } { IDataReaderFactory { p: query(p, IID_IDataReaderFactory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1716,7 +1718,7 @@ pub fn IDataReaderFactory.create_data_reader(this: IDataReaderFactory, p0: u64) 
     IDataReader { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IDataWriterFactory { pub p: u64 }
-pub const IID_IDataWriterFactory: Guid = Guid { a: 0x338c67c2, b: 0x8b84, c: 0x4c2b, d: 0x1f7a8467877b509c }
+pub const IID_IDataWriterFactory: Guid = Guid { a: 0x338c67c2, b: 0x8b84, c: 0x4c2b, d: 0x877b509c, e: 0x1f7a8467 }
 /// The same object as `IDataWriterFactory`.
 pub fn IDataWriterFactory.of(p: u64) -> IDataWriterFactory needs { Os } fails { Hr } { IDataWriterFactory { p: query(p, IID_IDataWriterFactory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1729,7 +1731,7 @@ pub fn IDataWriterFactory.create_data_writer(this: IDataWriterFactory, p0: u64) 
     IDataWriter { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IDeploymentResult { pub p: u64 }
-pub const IID_IDeploymentResult: Guid = Guid { a: 0x2563b9ae, b: 0xb77d, c: 0x4c1f, d: 0xf35e51ade6207b8a }
+pub const IID_IDeploymentResult: Guid = Guid { a: 0x2563b9ae, b: 0xb77d, c: 0x4c1f, d: 0xe6207b8a, e: 0xf35e51ad }
 /// The same object as `IDeploymentResult`.
 pub fn IDeploymentResult.of(p: u64) -> IDeploymentResult needs { Os } fails { Hr } { IDeploymentResult { p: query(p, IID_IDeploymentResult)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1742,7 +1744,7 @@ pub fn IDeploymentResult.extended_error_code(this: IDeploymentResult) -> i32 nee
     out
 }
 @derive(Copy, Eq) pub struct IDesktopWallpaper { pub p: u64 }
-pub const IID_IDesktopWallpaper: Guid = Guid { a: 0xb92b56a9, b: 0x8b55, c: 0x4e14, d: 0x3bf9b6bb9901899a }
+pub const IID_IDesktopWallpaper: Guid = Guid { a: 0xb92b56a9, b: 0x8b55, c: 0x4e14, d: 0x9901899a, e: 0x3bf9b6bb }
 /// The same object as `IDesktopWallpaper`.
 pub fn IDesktopWallpaper.of(p: u64) -> IDesktopWallpaper needs { Os } fails { Hr } { IDesktopWallpaper { p: query(p, IID_IDesktopWallpaper)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1776,7 +1778,7 @@ pub fn IDesktopWallpaper.get_background_color(this: IDesktopWallpaper) -> u32 ne
     out
 }
 @derive(Copy, Eq) pub struct IDeviceInformation { pub p: u64 }
-pub const IID_IDeviceInformation: Guid = Guid { a: 0xaba0fb95, b: 0x4398, c: 0x489d, d: 0x1f01270913e6448e }
+pub const IID_IDeviceInformation: Guid = Guid { a: 0xaba0fb95, b: 0x4398, c: 0x489d, d: 0x13e6448e, e: 0x1f012709 }
 /// The same object as `IDeviceInformation`.
 pub fn IDeviceInformation.of(p: u64) -> IDeviceInformation needs { Os } fails { Hr } { IDeviceInformation { p: query(p, IID_IDeviceInformation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1800,7 +1802,7 @@ pub fn IDeviceInformation.properties(this: IDeviceInformation) -> u64 needs { Os
 }
 pub fn IDeviceInformation.update(this: IDeviceInformation, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 12), this.p, p0))? }
 @derive(Copy, Eq) pub struct IDeviceInformationStatics { pub p: u64 }
-pub const IID_IDeviceInformationStatics: Guid = Guid { a: 0xc17f100e, b: 0x3a46, c: 0x4a78, d: 0x9073b9c99d761380 }
+pub const IID_IDeviceInformationStatics: Guid = Guid { a: 0xc17f100e, b: 0x3a46, c: 0x4a78, d: 0x9d761380, e: 0x9073b9c9 }
 /// The same object as `IDeviceInformationStatics`.
 pub fn IDeviceInformationStatics.of(p: u64) -> IDeviceInformationStatics needs { Os } fails { Hr } { IDeviceInformationStatics { p: query(p, IID_IDeviceInformationStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1813,7 +1815,7 @@ pub fn IDeviceInformationStatics.find_all_async_aqs_filter_and_additional_proper
     own(out)
 }
 @derive(Copy, Eq) pub struct IDeviceInformationStatics2 { pub p: u64 }
-pub const IID_IDeviceInformationStatics2: Guid = Guid { a: 0x493b4f34, b: 0xa84f, c: 0x45fd, d: 0xf9d11bcbd1156791 }
+pub const IID_IDeviceInformationStatics2: Guid = Guid { a: 0x493b4f34, b: 0xa84f, c: 0x45fd, d: 0xd1156791, e: 0xf9d11bcb }
 /// The same object as `IDeviceInformationStatics2`.
 pub fn IDeviceInformationStatics2.of(p: u64) -> IDeviceInformationStatics2 needs { Os } fails { Hr } { IDeviceInformationStatics2 { p: query(p, IID_IDeviceInformationStatics2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1826,7 +1828,7 @@ pub fn IDeviceInformationStatics2.find_all_async_with_kind_aqs_filter_and_additi
     own(out)
 }
 @derive(Copy, Eq) pub struct IDropTarget { pub p: u64 }
-pub const IID_IDropTarget: Guid = Guid { a: 0x00000122, b: 0x0000, c: 0x0000, d: 0x46000000000000c0 }
+pub const IID_IDropTarget: Guid = Guid { a: 0x00000122, b: 0x0000, c: 0x0000, d: 0x000000c0, e: 0x46000000 }
 /// The same object as `IDropTarget`.
 pub fn IDropTarget.of(p: u64) -> IDropTarget needs { Os } fails { Hr } { IDropTarget { p: query(p, IID_IDropTarget)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1838,7 +1840,7 @@ pub fn IDropTarget.drag_over(this: IDropTarget, p0: u32, move p1: POINTL, mut p2
 pub fn IDropTarget.drag_leave(this: IDropTarget) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 5), this.p))? }
 pub fn IDropTarget.drop_raw(this: IDropTarget, p0: u64, p1: u32, move p2: POINTL, p3: u64) -> i32 needs { Os } { Com.c87(slot(this.p, 6), this.p, p0, p1, move p2, p3) }
 @derive(Copy, Eq) pub struct IDropTargetHelper { pub p: u64 }
-pub const IID_IDropTargetHelper: Guid = Guid { a: 0x4657278b, b: 0x411b, c: 0x11d2, d: 0xd018d94fc0009a83 }
+pub const IID_IDropTargetHelper: Guid = Guid { a: 0x4657278b, b: 0x411b, c: 0x11d2, d: 0xc0009a83, e: 0xd018d94f }
 /// The same object as `IDropTargetHelper`.
 pub fn IDropTargetHelper.of(p: u64) -> IDropTargetHelper needs { Os } fails { Hr } { IDropTargetHelper { p: query(p, IID_IDropTargetHelper)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1851,7 +1853,7 @@ pub fn IDropTargetHelper.drag_over(this: IDropTargetHelper, p0: POINT, p1: u32) 
 pub fn IDropTargetHelper.drop_raw(this: IDropTargetHelper, p0: u64, p1: u64, p2: u32) -> i32 needs { Os } { Com.c90(slot(this.p, 6), this.p, p0, p1, p2) }
 pub fn IDropTargetHelper.show(this: IDropTargetHelper, p0: i32) needs { Os } fails { Hr } { ok(Com.c23(slot(this.p, 7), this.p, p0))? }
 @derive(Copy, Eq) pub struct IEnumShellItems { pub p: u64 }
-pub const IID_IEnumShellItems: Guid = Guid { a: 0x70629033, b: 0xe363, c: 0x4a28, d: 0xd7e60680b70d67a5 }
+pub const IID_IEnumShellItems: Guid = Guid { a: 0x70629033, b: 0xe363, c: 0x4a28, d: 0xb70d67a5, e: 0xd7e60680 }
 /// The same object as `IEnumShellItems`.
 pub fn IEnumShellItems.of(p: u64) -> IEnumShellItems needs { Os } fails { Hr } { IEnumShellItems { p: query(p, IID_IEnumShellItems)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1861,7 +1863,7 @@ pub fn IEnumShellItems.statics(class: str) -> IEnumShellItems needs { Os } fails
 pub fn IEnumShellItems.next(this: IEnumShellItems, p0: u32, mut p1: [u64], p2: u64) needs { Os } fails { Hr } { ok(Com.c91(slot(this.p, 3), this.p, p0, mut p1, p2))? }
 pub fn IEnumShellItems.next_raw(this: IEnumShellItems, p0: u32, p1: u64, p2: u64) -> i32 needs { Os } { Com.c92(slot(this.p, 3), this.p, p0, p1, p2) }
 @derive(Copy, Eq) pub struct IExtractIconW { pub p: u64 }
-pub const IID_IExtractIconW: Guid = Guid { a: 0x000214fa, b: 0x0000, c: 0x0000, d: 0x46000000000000c0 }
+pub const IID_IExtractIconW: Guid = Guid { a: 0x000214fa, b: 0x0000, c: 0x0000, d: 0x000000c0, e: 0x46000000 }
 /// The same object as `IExtractIconW`.
 pub fn IExtractIconW.of(p: u64) -> IExtractIconW needs { Os } fails { Hr } { IExtractIconW { p: query(p, IID_IExtractIconW)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1871,7 +1873,7 @@ pub fn IExtractIconW.statics(class: str) -> IExtractIconW needs { Os } fails { H
 pub fn IExtractIconW.get_icon_location_raw(this: IExtractIconW, p0: u32, p1: u64, p2: u32, p3: u64, p4: u64) -> i32 needs { Os } { Com.c93(slot(this.p, 3), this.p, p0, p1, p2, p3, p4) }
 pub fn IExtractIconW.extract_raw(this: IExtractIconW, p0: u64, p1: u32, p2: u64, p3: u64, p4: u32) -> i32 needs { Os } { Com.c94(slot(this.p, 4), this.p, p0, p1, p2, p3, p4) }
 @derive(Copy, Eq) pub struct IFileOpenDialog { pub p: u64 }
-pub const IID_IFileOpenDialog: Guid = Guid { a: 0xd57c7288, b: 0xd4ad, c: 0x4768, d: 0x60d93295969d02be }
+pub const IID_IFileOpenDialog: Guid = Guid { a: 0xd57c7288, b: 0xd4ad, c: 0x4768, d: 0x969d02be, e: 0x60d93295 }
 /// The same object as `IFileOpenDialog`.
 pub fn IFileOpenDialog.of(p: u64) -> IFileOpenDialog needs { Os } fails { Hr } { IFileOpenDialog { p: query(p, IID_IFileOpenDialog)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1887,7 +1889,7 @@ pub fn IFileOpenDialog.get_result(this: IFileOpenDialog) -> IShellItem needs { O
 }
 pub fn IFileOpenDialog.close(this: IFileOpenDialog, p0: i32) needs { Os } fails { Hr } { ok(Com.c23(slot(this.p, 23), this.p, p0))? }
 @derive(Copy, Eq) pub struct IGlobalSystemMediaTransportControlsSession { pub p: u64 }
-pub const IID_IGlobalSystemMediaTransportControlsSession: Guid = Guid { a: 0x7148c835, b: 0x9b14, c: 0x5ae2, d: 0xa8e1141c9bdc85ab }
+pub const IID_IGlobalSystemMediaTransportControlsSession: Guid = Guid { a: 0x7148c835, b: 0x9b14, c: 0x5ae2, d: 0x9bdc85ab, e: 0xa8e1141c }
 /// The same object as `IGlobalSystemMediaTransportControlsSession`.
 pub fn IGlobalSystemMediaTransportControlsSession.of(p: u64) -> IGlobalSystemMediaTransportControlsSession needs { Os } fails { Hr } { IGlobalSystemMediaTransportControlsSession { p: query(p, IID_IGlobalSystemMediaTransportControlsSession)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1953,7 +1955,7 @@ pub fn IGlobalSystemMediaTransportControlsSession.media_properties_changed(this:
 }
 pub fn IGlobalSystemMediaTransportControlsSession.remove_media_properties_changed(this: IGlobalSystemMediaTransportControlsSession, p0: i64) needs { Os } fails { Hr } { ok(Com.c98(slot(this.p, 30), this.p, p0))? }
 @derive(Copy, Eq) pub struct IGlobalSystemMediaTransportControlsSessionManager { pub p: u64 }
-pub const IID_IGlobalSystemMediaTransportControlsSessionManager: Guid = Guid { a: 0xcace8eac, b: 0xe86e, c: 0x504a, d: 0x49ce1bfff85f31ab }
+pub const IID_IGlobalSystemMediaTransportControlsSessionManager: Guid = Guid { a: 0xcace8eac, b: 0xe86e, c: 0x504a, d: 0xf85f31ab, e: 0x49ce1bff }
 /// The same object as `IGlobalSystemMediaTransportControlsSessionManager`.
 pub fn IGlobalSystemMediaTransportControlsSessionManager.of(p: u64) -> IGlobalSystemMediaTransportControlsSessionManager needs { Os } fails { Hr } { IGlobalSystemMediaTransportControlsSessionManager { p: query(p, IID_IGlobalSystemMediaTransportControlsSessionManager)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1983,7 +1985,7 @@ pub fn IGlobalSystemMediaTransportControlsSessionManager.sessions_changed(this: 
 }
 pub fn IGlobalSystemMediaTransportControlsSessionManager.remove_sessions_changed(this: IGlobalSystemMediaTransportControlsSessionManager, p0: i64) needs { Os } fails { Hr } { ok(Com.c98(slot(this.p, 11), this.p, p0))? }
 @derive(Copy, Eq) pub struct IGlobalSystemMediaTransportControlsSessionManagerStatics { pub p: u64 }
-pub const IID_IGlobalSystemMediaTransportControlsSessionManagerStatics: Guid = Guid { a: 0x2050c4ee, b: 0x11a0, c: 0x57de, d: 0x458233707cc9d7ae }
+pub const IID_IGlobalSystemMediaTransportControlsSessionManagerStatics: Guid = Guid { a: 0x2050c4ee, b: 0x11a0, c: 0x57de, d: 0x7cc9d7ae, e: 0x45823370 }
 /// The same object as `IGlobalSystemMediaTransportControlsSessionManagerStatics`.
 pub fn IGlobalSystemMediaTransportControlsSessionManagerStatics.of(p: u64) -> IGlobalSystemMediaTransportControlsSessionManagerStatics needs { Os } fails { Hr } { IGlobalSystemMediaTransportControlsSessionManagerStatics { p: query(p, IID_IGlobalSystemMediaTransportControlsSessionManagerStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -1996,7 +1998,7 @@ pub fn IGlobalSystemMediaTransportControlsSessionManagerStatics.request_async(th
     own(out)
 }
 @derive(Copy, Eq) pub struct IGlobalSystemMediaTransportControlsSessionMediaProperties { pub p: u64 }
-pub const IID_IGlobalSystemMediaTransportControlsSessionMediaProperties: Guid = Guid { a: 0x68856cf6, b: 0xadb4, c: 0x54b2, d: 0xb6ac0779830516ac }
+pub const IID_IGlobalSystemMediaTransportControlsSessionMediaProperties: Guid = Guid { a: 0x68856cf6, b: 0xadb4, c: 0x54b2, d: 0x830516ac, e: 0xb6ac0779 }
 /// The same object as `IGlobalSystemMediaTransportControlsSessionMediaProperties`.
 pub fn IGlobalSystemMediaTransportControlsSessionMediaProperties.of(p: u64) -> IGlobalSystemMediaTransportControlsSessionMediaProperties needs { Os } fails { Hr } { IGlobalSystemMediaTransportControlsSessionMediaProperties { p: query(p, IID_IGlobalSystemMediaTransportControlsSessionMediaProperties)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2018,21 +2020,21 @@ pub fn IGlobalSystemMediaTransportControlsSessionMediaProperties.thumbnail(this:
     ok(Com.c0(slot(this.p, 15), this.p, mut out))?
     IRandomAccessStreamReference { p: own(out) }
 }
-pub const IID_IIterable_String: Guid = Guid { a: 0xe2fcc7c1, b: 0x3bfc, c: 0x5a0b, d: 0x7ecbd169e772b0b2 }
-pub const IID_IIterator_String: Guid = Guid { a: 0x8c304ebb, b: 0x6615, c: 0x50a4, d: 0x363244cd9e872988 }
-pub const IID_IReference_Boolean: Guid = Guid { a: 0x3c00fd60, b: 0x2950, c: 0x5939, d: 0x8a1ba0c5122d1aa2 }
-pub const IID_IReference_Single: Guid = Guid { a: 0x719cc2ba, b: 0x3e76, c: 0x5def, d: 0xa85e145ad8381a9f }
-pub const IID_IReference_UInt8: Guid = Guid { a: 0xe5198cc8, b: 0x2873, c: 0x55f5, d: 0x62ad4a9eff84a1b0 }
-pub const IID_IVector_CompositionColorGradientStop: Guid = Guid { a: 0xbf2e107e, b: 0xf3db, c: 0x56cd, d: 0x52d5069412c1ed91 }
-pub const IID_IVector_CompositionShape: Guid = Guid { a: 0x42d4219a, b: 0xbe1b, c: 0x5091, d: 0x2dfc400827901e8f }
-pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSessionManager_CurrentSessionChangedEventArgs: Guid = Guid { a: 0x228bd0ed, b: 0x1fa2, c: 0x5e9b, d: 0x3b1073615642eca6 }
-pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSessionManager_SessionsChangedEventArgs: Guid = Guid { a: 0x2e2a8630, b: 0xdc8c, c: 0x530a, d: 0x9e024b4d98bc4697 }
-pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_MediaPropertiesChangedEventArgs: Guid = Guid { a: 0x0f2ce2b7, b: 0xafa7, c: 0x5ed0, d: 0x5f3a9bcf408cb68c }
-pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_PlaybackInfoChangedEventArgs: Guid = Guid { a: 0x2bdf1426, b: 0xd41f, c: 0x5896, d: 0x9273fab0c0ef7f89 }
-pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_TimelinePropertiesChangedEventArgs: Guid = Guid { a: 0xe8bf62af, b: 0xfac1, c: 0x5fff, d: 0x7e77ae91f10b5390 }
-pub const IID_TypedEventHandler_Radio_Object: Guid = Guid { a: 0xfc6aa329, b: 0xb586, c: 0x5ebb, d: 0x18dfeb846b3f859e }
+pub const IID_IIterable_String: Guid = Guid { a: 0xe2fcc7c1, b: 0x3bfc, c: 0x5a0b, d: 0xe772b0b2, e: 0x7ecbd169 }
+pub const IID_IIterator_String: Guid = Guid { a: 0x8c304ebb, b: 0x6615, c: 0x50a4, d: 0x9e872988, e: 0x363244cd }
+pub const IID_IReference_Boolean: Guid = Guid { a: 0x3c00fd60, b: 0x2950, c: 0x5939, d: 0x122d1aa2, e: 0x8a1ba0c5 }
+pub const IID_IReference_Single: Guid = Guid { a: 0x719cc2ba, b: 0x3e76, c: 0x5def, d: 0xd8381a9f, e: 0xa85e145a }
+pub const IID_IReference_UInt8: Guid = Guid { a: 0xe5198cc8, b: 0x2873, c: 0x55f5, d: 0xff84a1b0, e: 0x62ad4a9e }
+pub const IID_IVector_CompositionColorGradientStop: Guid = Guid { a: 0xbf2e107e, b: 0xf3db, c: 0x56cd, d: 0x12c1ed91, e: 0x52d50694 }
+pub const IID_IVector_CompositionShape: Guid = Guid { a: 0x42d4219a, b: 0xbe1b, c: 0x5091, d: 0x27901e8f, e: 0x2dfc4008 }
+pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSessionManager_CurrentSessionChangedEventArgs: Guid = Guid { a: 0x228bd0ed, b: 0x1fa2, c: 0x5e9b, d: 0x5642eca6, e: 0x3b107361 }
+pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSessionManager_SessionsChangedEventArgs: Guid = Guid { a: 0x2e2a8630, b: 0xdc8c, c: 0x530a, d: 0x98bc4697, e: 0x9e024b4d }
+pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_MediaPropertiesChangedEventArgs: Guid = Guid { a: 0x0f2ce2b7, b: 0xafa7, c: 0x5ed0, d: 0x408cb68c, e: 0x5f3a9bcf }
+pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_PlaybackInfoChangedEventArgs: Guid = Guid { a: 0x2bdf1426, b: 0xd41f, c: 0x5896, d: 0xc0ef7f89, e: 0x9273fab0 }
+pub const IID_TypedEventHandler_GlobalSystemMediaTransportControlsSession_TimelinePropertiesChangedEventArgs: Guid = Guid { a: 0xe8bf62af, b: 0xfac1, c: 0x5fff, d: 0xf10b5390, e: 0x7e77ae91 }
+pub const IID_TypedEventHandler_Radio_Object: Guid = Guid { a: 0xfc6aa329, b: 0xb586, c: 0x5ebb, d: 0x6b3f859e, e: 0x18dfeb84 }
 @derive(Copy, Eq) pub struct IInvokeProvider { pub p: u64 }
-pub const IID_IInvokeProvider: Guid = Guid { a: 0x54fcb24b, b: 0xe18e, c: 0x47a2, d: 0xa29975e7cbecd3b4 }
+pub const IID_IInvokeProvider: Guid = Guid { a: 0x54fcb24b, b: 0xe18e, c: 0x47a2, d: 0xcbecd3b4, e: 0xa29975e7 }
 /// The same object as `IInvokeProvider`.
 pub fn IInvokeProvider.of(p: u64) -> IInvokeProvider needs { Os } fails { Hr } { IInvokeProvider { p: query(p, IID_IInvokeProvider)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2042,7 +2044,7 @@ pub fn IInvokeProvider.statics(class: str) -> IInvokeProvider needs { Os } fails
 pub fn IInvokeProvider.invoke(this: IInvokeProvider) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 3), this.p))? }
 pub fn IInvokeProvider.invoke_raw(this: IInvokeProvider) -> i32 needs { Os } { Com.c8(slot(this.p, 3), this.p) }
 @derive(Copy, Eq) pub struct IKeyFrameAnimation { pub p: u64 }
-pub const IID_IKeyFrameAnimation: Guid = Guid { a: 0x126e7f22, b: 0x3ae9, c: 0x4540, d: 0x844a4a8aaede8a9a }
+pub const IID_IKeyFrameAnimation: Guid = Guid { a: 0x126e7f22, b: 0x3ae9, c: 0x4540, d: 0xaede8a9a, e: 0x844a4a8a }
 /// The same object as `IKeyFrameAnimation`.
 pub fn IKeyFrameAnimation.of(p: u64) -> IKeyFrameAnimation needs { Os } fails { Hr } { IKeyFrameAnimation { p: query(p, IID_IKeyFrameAnimation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2058,7 +2060,7 @@ pub fn IKeyFrameAnimation.duration(this: IKeyFrameAnimation) -> TimeSpan needs {
 pub fn IKeyFrameAnimation.set_duration(this: IKeyFrameAnimation, move p0: TimeSpan) needs { Os } fails { Hr } { ok(Com.c99(slot(this.p, 9), this.p, move p0))? }
 pub fn IKeyFrameAnimation.set_iteration_behavior(this: IKeyFrameAnimation, p0: i32) needs { Os } fails { Hr } { ok(Com.c23(slot(this.p, 11), this.p, p0))? }
 @derive(Copy, Eq) pub struct IKeyFrameAnimation3 { pub p: u64 }
-pub const IID_IKeyFrameAnimation3: Guid = Guid { a: 0x845bf0b4, b: 0xd8de, c: 0x462f, d: 0x5affc6430dc85387 }
+pub const IID_IKeyFrameAnimation3: Guid = Guid { a: 0x845bf0b4, b: 0xd8de, c: 0x462f, d: 0x0dc85387, e: 0x5affc643 }
 /// The same object as `IKeyFrameAnimation3`.
 pub fn IKeyFrameAnimation3.of(p: u64) -> IKeyFrameAnimation3 needs { Os } fails { Hr } { IKeyFrameAnimation3 { p: query(p, IID_IKeyFrameAnimation3)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2067,7 +2069,7 @@ pub fn IKeyFrameAnimation3.drop(this: IKeyFrameAnimation3) needs { Os } { releas
 pub fn IKeyFrameAnimation3.statics(class: str) -> IKeyFrameAnimation3 needs { Os } fails { Hr } { IKeyFrameAnimation3 { p: factory(class, IID_IKeyFrameAnimation3)? } }
 pub fn IKeyFrameAnimation3.set_delay_behavior(this: IKeyFrameAnimation3, p0: i32) needs { Os } fails { Hr } { ok(Com.c23(slot(this.p, 7), this.p, p0))? }
 @derive(Copy, Eq) pub struct IMMDevice { pub p: u64 }
-pub const IID_IMMDevice: Guid = Guid { a: 0xd666063f, b: 0x1587, c: 0x4e43, d: 0x3f3607e848b9f181 }
+pub const IID_IMMDevice: Guid = Guid { a: 0xd666063f, b: 0x1587, c: 0x4e43, d: 0x48b9f181, e: 0x3f3607e8 }
 /// The same object as `IMMDevice`.
 pub fn IMMDevice.of(p: u64) -> IMMDevice needs { Os } fails { Hr } { IMMDevice { p: query(p, IID_IMMDevice)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2095,7 +2097,7 @@ pub fn IMMDevice.get_state(this: IMMDevice) -> u32 needs { Os } fails { Hr } {
     out
 }
 @derive(Copy, Eq) pub struct IMMDeviceEnumerator { pub p: u64 }
-pub const IID_IMMDeviceEnumerator: Guid = Guid { a: 0xa95664d2, b: 0x9614, c: 0x4f35, d: 0xe61736b68dde46a7 }
+pub const IID_IMMDeviceEnumerator: Guid = Guid { a: 0xa95664d2, b: 0x9614, c: 0x4f35, d: 0x8dde46a7, e: 0xe61736b6 }
 /// The same object as `IMMDeviceEnumerator`.
 pub fn IMMDeviceEnumerator.of(p: u64) -> IMMDeviceEnumerator needs { Os } fails { Hr } { IMMDeviceEnumerator { p: query(p, IID_IMMDeviceEnumerator)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2117,7 +2119,7 @@ pub fn IMMDeviceEnumerator.unregister_endpoint_notification_callback(this: IMMDe
 pub const INPUT_KEYBOARD: u32 = 1
 pub const INVALID_HANDLE_VALUE: u64 = 0xffffffffffffffff
 @derive(Copy, Eq) pub struct INaturalMotionAnimation { pub p: u64 }
-pub const IID_INaturalMotionAnimation: Guid = Guid { a: 0x438de12d, b: 0x769b, c: 0x4821, d: 0x73e847654a2849a9 }
+pub const IID_INaturalMotionAnimation: Guid = Guid { a: 0x438de12d, b: 0x769b, c: 0x4821, d: 0x4a2849a9, e: 0x73e84765 }
 /// The same object as `INaturalMotionAnimation`.
 pub fn INaturalMotionAnimation.of(p: u64) -> INaturalMotionAnimation needs { Os } fails { Hr } { INaturalMotionAnimation { p: query(p, IID_INaturalMotionAnimation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2127,7 +2129,7 @@ pub fn INaturalMotionAnimation.statics(class: str) -> INaturalMotionAnimation ne
 pub fn INaturalMotionAnimation.set_delay_behavior(this: INaturalMotionAnimation, p0: i32) needs { Os } fails { Hr } { ok(Com.c23(slot(this.p, 7), this.p, p0))? }
 pub fn INaturalMotionAnimation.set_delay_time(this: INaturalMotionAnimation, move p0: TimeSpan) needs { Os } fails { Hr } { ok(Com.c99(slot(this.p, 9), this.p, move p0))? }
 @derive(Copy, Eq) pub struct INetworkInformationStatics { pub p: u64 }
-pub const IID_INetworkInformationStatics: Guid = Guid { a: 0x5074f851, b: 0x950d, c: 0x4165, d: 0xea1e48195636159c }
+pub const IID_INetworkInformationStatics: Guid = Guid { a: 0x5074f851, b: 0x950d, c: 0x4165, d: 0x5636159c, e: 0xea1e4819 }
 /// The same object as `INetworkInformationStatics`.
 pub fn INetworkInformationStatics.of(p: u64) -> INetworkInformationStatics needs { Os } fails { Hr } { INetworkInformationStatics { p: query(p, IID_INetworkInformationStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2146,7 +2148,7 @@ pub fn INetworkInformationStatics.network_status_changed(this: INetworkInformati
 }
 pub fn INetworkInformationStatics.remove_network_status_changed(this: INetworkInformationStatics, p0: i64) needs { Os } fails { Hr } { ok(Com.c98(slot(this.p, 13), this.p, p0))? }
 @derive(Copy, Eq) pub struct INotificationBinding { pub p: u64 }
-pub const IID_INotificationBinding: Guid = Guid { a: 0xf29e4b85, b: 0x0370, c: 0x4ad3, d: 0xbfeae7359edaeab4 }
+pub const IID_INotificationBinding: Guid = Guid { a: 0xf29e4b85, b: 0x0370, c: 0x4ad3, d: 0x9edaeab4, e: 0xbfeae735 }
 /// The same object as `INotificationBinding`.
 pub fn INotificationBinding.of(p: u64) -> INotificationBinding needs { Os } fails { Hr } { INotificationBinding { p: query(p, IID_INotificationBinding)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2159,7 +2161,7 @@ pub fn INotificationBinding.get_text_elements(this: INotificationBinding) -> u64
     own(out)
 }
 @derive(Copy, Eq) pub struct IPackageManager { pub p: u64 }
-pub const IID_IPackageManager: Guid = Guid { a: 0x9a7d4b65, b: 0x5e8f, c: 0x4fc7, d: 0x538bcb25697fe5a2 }
+pub const IID_IPackageManager: Guid = Guid { a: 0x9a7d4b65, b: 0x5e8f, c: 0x4fc7, d: 0x697fe5a2, e: 0x538bcb25 }
 /// The same object as `IPackageManager`.
 pub fn IPackageManager.of(p: u64) -> IPackageManager needs { Os } fails { Hr } { IPackageManager { p: query(p, IID_IPackageManager)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2172,7 +2174,7 @@ pub fn IPackageManager.remove_package_async(this: IPackageManager, p0: str) -> u
     own(out)
 }
 @derive(Copy, Eq) pub struct IPersistFile { pub p: u64 }
-pub const IID_IPersistFile: Guid = Guid { a: 0x0000010b, b: 0x0000, c: 0x0000, d: 0x46000000000000c0 }
+pub const IID_IPersistFile: Guid = Guid { a: 0x0000010b, b: 0x0000, c: 0x0000, d: 0x000000c0, e: 0x46000000 }
 /// The same object as `IPersistFile`.
 pub fn IPersistFile.of(p: u64) -> IPersistFile needs { Os } fails { Hr } { IPersistFile { p: query(p, IID_IPersistFile)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2182,7 +2184,7 @@ pub fn IPersistFile.statics(class: str) -> IPersistFile needs { Os } fails { Hr 
 pub fn IPersistFile.load(this: IPersistFile, p0: Option<[u16]>, p1: u32) needs { Os } fails { Hr } { ok(Com.c104(slot(this.p, 5), this.p, p0, p1))? }
 pub fn IPersistFile.save(this: IPersistFile, p0: Option<[u16]>, p1: i32) needs { Os } fails { Hr } { ok(Com.c105(slot(this.p, 6), this.p, p0, p1))? }
 @derive(Copy, Eq) pub struct IPropertyStore { pub p: u64 }
-pub const IID_IPropertyStore: Guid = Guid { a: 0x886d8eeb, b: 0x8cf2, c: 0x4446, d: 0x99cfbd1dbacd028d }
+pub const IID_IPropertyStore: Guid = Guid { a: 0x886d8eeb, b: 0x8cf2, c: 0x4446, d: 0xbacd028d, e: 0x99cfbd1d }
 /// The same object as `IPropertyStore`.
 pub fn IPropertyStore.of(p: u64) -> IPropertyStore needs { Os } fails { Hr } { IPropertyStore { p: query(p, IID_IPropertyStore)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2204,7 +2206,7 @@ pub fn IPropertyStore.set_value(this: IPropertyStore, p0: PROPERTYKEY, p1: PROPV
 pub fn IPropertyStore.set_value_raw(this: IPropertyStore, p0: u64, p1: u64) -> i32 needs { Os } { Com.c15(slot(this.p, 6), this.p, p0, p1) }
 pub fn IPropertyStore.commit(this: IPropertyStore) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 7), this.p))? }
 @derive(Copy, Eq) pub struct IPropertyValueStatics { pub p: u64 }
-pub const IID_IPropertyValueStatics: Guid = Guid { a: 0x629bdbc8, b: 0xd932, c: 0x4ff4, d: 0x58e8c1c5968db996 }
+pub const IID_IPropertyValueStatics: Guid = Guid { a: 0x629bdbc8, b: 0xd932, c: 0x4ff4, d: 0x968db996, e: 0x58e8c1c5 }
 /// The same object as `IPropertyValueStatics`.
 pub fn IPropertyValueStatics.of(p: u64) -> IPropertyValueStatics needs { Os } fails { Hr } { IPropertyValueStatics { p: query(p, IID_IPropertyValueStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2222,7 +2224,7 @@ pub fn IPropertyValueStatics.create_single(this: IPropertyValueStatics, p0: f32)
     out
 }
 @derive(Copy, Eq) pub struct IQueryOptions { pub p: u64 }
-pub const IID_IQueryOptions: Guid = Guid { a: 0x1e5e46ee, b: 0x0f45, c: 0x4838, d: 0x306c449d47d0e9a8 }
+pub const IID_IQueryOptions: Guid = Guid { a: 0x1e5e46ee, b: 0x0f45, c: 0x4838, d: 0x47d0e9a8, e: 0x306c449d }
 /// The same object as `IQueryOptions`.
 pub fn IQueryOptions.of(p: u64) -> IQueryOptions needs { Os } fails { Hr } { IQueryOptions { p: query(p, IID_IQueryOptions)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2238,7 +2240,7 @@ pub fn IQueryOptions.sort_order(this: IQueryOptions) -> u64 needs { Os } fails {
     own(out)
 }
 @derive(Copy, Eq) pub struct IRadio { pub p: u64 }
-pub const IID_IRadio: Guid = Guid { a: 0x252118df, b: 0xb33e, c: 0x416a, d: 0x3ed8e28af31c5f87 }
+pub const IID_IRadio: Guid = Guid { a: 0x252118df, b: 0xb33e, c: 0x416a, d: 0xf31c5f87, e: 0x3ed8e28a }
 /// The same object as `IRadio`.
 pub fn IRadio.of(p: u64) -> IRadio needs { Os } fails { Hr } { IRadio { p: query(p, IID_IRadio)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2272,7 +2274,7 @@ pub fn IRadio.kind(this: IRadio) -> i32 needs { Os } fails { Hr } {
     out
 }
 @derive(Copy, Eq) pub struct IRadioStatics { pub p: u64 }
-pub const IID_IRadioStatics: Guid = Guid { a: 0x5fb6a12e, b: 0x67cb, c: 0x46ae, d: 0xf4ef869f9165e9aa }
+pub const IID_IRadioStatics: Guid = Guid { a: 0x5fb6a12e, b: 0x67cb, c: 0x46ae, d: 0x9165e9aa, e: 0xf4ef869f }
 /// The same object as `IRadioStatics`.
 pub fn IRadioStatics.of(p: u64) -> IRadioStatics needs { Os } fails { Hr } { IRadioStatics { p: query(p, IID_IRadioStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2290,7 +2292,7 @@ pub fn IRadioStatics.request_access_async(this: IRadioStatics) -> u64 needs { Os
     own(out)
 }
 @derive(Copy, Eq) pub struct IRandomAccessStream { pub p: u64 }
-pub const IID_IRandomAccessStream: Guid = Guid { a: 0x905a0fe1, b: 0xbc53, c: 0x11df, d: 0xda86c64f1e00498c }
+pub const IID_IRandomAccessStream: Guid = Guid { a: 0x905a0fe1, b: 0xbc53, c: 0x11df, d: 0x1e00498c, e: 0xda86c64f }
 /// The same object as `IRandomAccessStream`.
 pub fn IRandomAccessStream.of(p: u64) -> IRandomAccessStream needs { Os } fails { Hr } { IRandomAccessStream { p: query(p, IID_IRandomAccessStream)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2319,7 +2321,7 @@ pub fn IRandomAccessStream.position(this: IRandomAccessStream) -> u64 needs { Os
     out
 }
 @derive(Copy, Eq) pub struct IRandomAccessStreamReference { pub p: u64 }
-pub const IID_IRandomAccessStreamReference: Guid = Guid { a: 0x33ee3134, b: 0x1dd6, c: 0x4e3a, d: 0x2b64e862c1d16780 }
+pub const IID_IRandomAccessStreamReference: Guid = Guid { a: 0x33ee3134, b: 0x1dd6, c: 0x4e3a, d: 0xc1d16780, e: 0x2b64e862 }
 /// The same object as `IRandomAccessStreamReference`.
 pub fn IRandomAccessStreamReference.of(p: u64) -> IRandomAccessStreamReference needs { Os } fails { Hr } { IRandomAccessStreamReference { p: query(p, IID_IRandomAccessStreamReference)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2332,7 +2334,7 @@ pub fn IRandomAccessStreamReference.open_read_async(this: IRandomAccessStreamRef
     own(out)
 }
 @derive(Copy, Eq) pub struct IRandomAccessStreamReferenceStatics { pub p: u64 }
-pub const IID_IRandomAccessStreamReferenceStatics: Guid = Guid { a: 0x857309dc, b: 0x3fbf, c: 0x4e7d, d: 0x64a9071a3bef6f98 }
+pub const IID_IRandomAccessStreamReferenceStatics: Guid = Guid { a: 0x857309dc, b: 0x3fbf, c: 0x4e7d, d: 0x3bef6f98, e: 0x64a9071a }
 /// The same object as `IRandomAccessStreamReferenceStatics`.
 pub fn IRandomAccessStreamReferenceStatics.of(p: u64) -> IRandomAccessStreamReferenceStatics needs { Os } fails { Hr } { IRandomAccessStreamReferenceStatics { p: query(p, IID_IRandomAccessStreamReferenceStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2345,7 +2347,7 @@ pub fn IRandomAccessStreamReferenceStatics.create_from_stream(this: IRandomAcces
     IRandomAccessStreamReference { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IRangeValueProvider { pub p: u64 }
-pub const IID_IRangeValueProvider: Guid = Guid { a: 0x36dc7aef, b: 0x33e6, c: 0x4691, d: 0x333d4b27e72be1af }
+pub const IID_IRangeValueProvider: Guid = Guid { a: 0x36dc7aef, b: 0x33e6, c: 0x4691, d: 0xe72be1af, e: 0x333d4b27 }
 /// The same object as `IRangeValueProvider`.
 pub fn IRangeValueProvider.of(p: u64) -> IRangeValueProvider needs { Os } fails { Hr } { IRangeValueProvider { p: query(p, IID_IRangeValueProvider)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2382,7 +2384,7 @@ pub fn IRangeValueProvider.small_change(this: IRangeValueProvider) -> f64 needs 
     out
 }
 @derive(Copy, Eq) pub struct IRawElementProviderFragment { pub p: u64 }
-pub const IID_IRawElementProviderFragment: Guid = Guid { a: 0xf7063da8, b: 0x8359, c: 0x439c, d: 0x877d9a29c5bb9792 }
+pub const IID_IRawElementProviderFragment: Guid = Guid { a: 0xf7063da8, b: 0x8359, c: 0x439c, d: 0xc5bb9792, e: 0x877d9a29 }
 /// The same object as `IRawElementProviderFragment`.
 pub fn IRawElementProviderFragment.of(p: u64) -> IRawElementProviderFragment needs { Os } fails { Hr } { IRawElementProviderFragment { p: query(p, IID_IRawElementProviderFragment)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2404,7 +2406,7 @@ pub fn IRawElementProviderFragment.fragment_root(this: IRawElementProviderFragme
     IRawElementProviderFragmentRoot { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IRawElementProviderFragmentRoot { pub p: u64 }
-pub const IID_IRawElementProviderFragmentRoot: Guid = Guid { a: 0x620ce2a5, b: 0xab8f, c: 0x40a9, d: 0x589b59753cdecb86 }
+pub const IID_IRawElementProviderFragmentRoot: Guid = Guid { a: 0x620ce2a5, b: 0xab8f, c: 0x40a9, d: 0x3cdecb86, e: 0x589b5975 }
 /// The same object as `IRawElementProviderFragmentRoot`.
 pub fn IRawElementProviderFragmentRoot.of(p: u64) -> IRawElementProviderFragmentRoot needs { Os } fails { Hr } { IRawElementProviderFragmentRoot { p: query(p, IID_IRawElementProviderFragmentRoot)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2422,7 +2424,7 @@ pub fn IRawElementProviderFragmentRoot.get_focus(this: IRawElementProviderFragme
     IRawElementProviderFragment { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IRawElementProviderSimple { pub p: u64 }
-pub const IID_IRawElementProviderSimple: Guid = Guid { a: 0xd6dd68d1, b: 0x86fd, c: 0x4332, d: 0x4cd2a2debe9a6686 }
+pub const IID_IRawElementProviderSimple: Guid = Guid { a: 0xd6dd68d1, b: 0x86fd, c: 0x4332, d: 0xbe9a6686, e: 0x4cd2a2de }
 /// The same object as `IRawElementProviderSimple`.
 pub fn IRawElementProviderSimple.of(p: u64) -> IRawElementProviderSimple needs { Os } fails { Hr } { IRawElementProviderSimple { p: query(p, IID_IRawElementProviderSimple)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2442,7 +2444,7 @@ pub fn IRawElementProviderSimple.host_raw_element_provider(this: IRawElementProv
     IRawElementProviderSimple { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IScalarNaturalMotionAnimation { pub p: u64 }
-pub const IID_IScalarNaturalMotionAnimation: Guid = Guid { a: 0x94a94581, b: 0xbf92, c: 0x495b, d: 0x37074359c6d2bdb5 }
+pub const IID_IScalarNaturalMotionAnimation: Guid = Guid { a: 0x94a94581, b: 0xbf92, c: 0x495b, d: 0xc6d2bdb5, e: 0x37074359 }
 /// The same object as `IScalarNaturalMotionAnimation`.
 pub fn IScalarNaturalMotionAnimation.of(p: u64) -> IScalarNaturalMotionAnimation needs { Os } fails { Hr } { IScalarNaturalMotionAnimation { p: query(p, IID_IScalarNaturalMotionAnimation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2453,7 +2455,7 @@ pub fn IScalarNaturalMotionAnimation.set_final_value(this: IScalarNaturalMotionA
 pub fn IScalarNaturalMotionAnimation.set_initial_value(this: IScalarNaturalMotionAnimation, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 9), this.p, p0))? }
 pub fn IScalarNaturalMotionAnimation.set_initial_velocity(this: IScalarNaturalMotionAnimation, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 11), this.p, p0))? }
 @derive(Copy, Eq) pub struct ISelectionItemProvider { pub p: u64 }
-pub const IID_ISelectionItemProvider: Guid = Guid { a: 0x2acad808, b: 0xb2d4, c: 0x452d, d: 0xb267d11aff9107a4 }
+pub const IID_ISelectionItemProvider: Guid = Guid { a: 0x2acad808, b: 0xb2d4, c: 0x452d, d: 0xff9107a4, e: 0xb267d11a }
 /// The same object as `ISelectionItemProvider`.
 pub fn ISelectionItemProvider.of(p: u64) -> ISelectionItemProvider needs { Os } fails { Hr } { ISelectionItemProvider { p: query(p, IID_ISelectionItemProvider)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2475,7 +2477,7 @@ pub fn ISelectionItemProvider.selection_container(this: ISelectionItemProvider) 
     IRawElementProviderSimple { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IShapeVisual { pub p: u64 }
-pub const IID_IShapeVisual: Guid = Guid { a: 0xf2bd13c3, b: 0xba7e, c: 0x4b0f, d: 0x76816b53b7ff2691 }
+pub const IID_IShapeVisual: Guid = Guid { a: 0xf2bd13c3, b: 0xba7e, c: 0x4b0f, d: 0xb7ff2691, e: 0x76816b53 }
 /// The same object as `IShapeVisual`.
 pub fn IShapeVisual.of(p: u64) -> IShapeVisual needs { Os } fails { Hr } { IShapeVisual { p: query(p, IID_IShapeVisual)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2488,7 +2490,7 @@ pub fn IShapeVisual.shapes(this: IShapeVisual) -> u64 needs { Os } fails { Hr } 
     own(out)
 }
 @derive(Copy, Eq) pub struct IShellItem { pub p: u64 }
-pub const IID_IShellItem: Guid = Guid { a: 0x43826d1e, b: 0xe718, c: 0x42ee, d: 0xfe7bc361e2a155bc }
+pub const IID_IShellItem: Guid = Guid { a: 0x43826d1e, b: 0xe718, c: 0x42ee, d: 0xe2a155bc, e: 0xfe7bc361 }
 /// The same object as `IShellItem`.
 pub fn IShellItem.of(p: u64) -> IShellItem needs { Os } fails { Hr } { IShellItem { p: query(p, IID_IShellItem)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2507,7 +2509,7 @@ pub fn IShellItem.get_display_name(this: IShellItem, p0: i32) -> u64 needs { Os 
     out
 }
 @derive(Copy, Eq) pub struct IShellItem2 { pub p: u64 }
-pub const IID_IShellItem2: Guid = Guid { a: 0x7e9fb0d3, b: 0x919f, c: 0x4307, d: 0x930c3160189b2eab }
+pub const IID_IShellItem2: Guid = Guid { a: 0x7e9fb0d3, b: 0x919f, c: 0x4307, d: 0x189b2eab, e: 0x930c3160 }
 /// The same object as `IShellItem2`.
 pub fn IShellItem2.of(p: u64) -> IShellItem2 needs { Os } fails { Hr } { IShellItem2 { p: query(p, IID_IShellItem2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2532,7 +2534,7 @@ pub fn IShellItem2.get_string(this: IShellItem2, p0: PROPERTYKEY) -> u64 needs {
     out
 }
 @derive(Copy, Eq) pub struct IShellItemArray { pub p: u64 }
-pub const IID_IShellItemArray: Guid = Guid { a: 0xb63ea76d, b: 0x1f85, c: 0x456f, d: 0x8b85fa9e15489ca1 }
+pub const IID_IShellItemArray: Guid = Guid { a: 0xb63ea76d, b: 0x1f85, c: 0x456f, d: 0x15489ca1, e: 0x8b85fa9e }
 /// The same object as `IShellItemArray`.
 pub fn IShellItemArray.of(p: u64) -> IShellItemArray needs { Os } fails { Hr } { IShellItemArray { p: query(p, IID_IShellItemArray)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2551,7 +2553,7 @@ pub fn IShellItemArray.get_count(this: IShellItemArray) -> u32 needs { Os } fail
     out
 }
 @derive(Copy, Eq) pub struct IShellItemImageFactory { pub p: u64 }
-pub const IID_IShellItemImageFactory: Guid = Guid { a: 0xbcc18b79, b: 0xba16, c: 0x442f, d: 0x3b460cc3598ac480 }
+pub const IID_IShellItemImageFactory: Guid = Guid { a: 0xbcc18b79, b: 0xba16, c: 0x442f, d: 0x598ac480, e: 0x3b460cc3 }
 /// The same object as `IShellItemImageFactory`.
 pub fn IShellItemImageFactory.of(p: u64) -> IShellItemImageFactory needs { Os } fails { Hr } { IShellItemImageFactory { p: query(p, IID_IShellItemImageFactory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2564,7 +2566,7 @@ pub fn IShellItemImageFactory.get_image(this: IShellItemImageFactory, move p0: S
     out
 }
 @derive(Copy, Eq) pub struct IShellLinkW { pub p: u64 }
-pub const IID_IShellLinkW: Guid = Guid { a: 0x000214f9, b: 0x0000, c: 0x0000, d: 0x46000000000000c0 }
+pub const IID_IShellLinkW: Guid = Guid { a: 0x000214f9, b: 0x0000, c: 0x0000, d: 0x000000c0, e: 0x46000000 }
 /// The same object as `IShellLinkW`.
 pub fn IShellLinkW.of(p: u64) -> IShellLinkW needs { Os } fails { Hr } { IShellLinkW { p: query(p, IID_IShellLinkW)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2576,7 +2578,7 @@ pub fn IShellLinkW.set_arguments(this: IShellLinkW, p0: Option<[u16]>) needs { O
 pub fn IShellLinkW.get_icon_location_raw(this: IShellLinkW, p0: u64, p1: i32, p2: u64) -> i32 needs { Os } { Com.c66(slot(this.p, 16), this.p, p0, p1, p2) }
 pub fn IShellLinkW.set_path(this: IShellLinkW, p0: Option<[u16]>) needs { Os } fails { Hr } { ok(Com.c117(slot(this.p, 20), this.p, p0))? }
 @derive(Copy, Eq) pub struct ISimpleAudioVolume { pub p: u64 }
-pub const IID_ISimpleAudioVolume: Guid = Guid { a: 0x87ce5498, b: 0x68d6, c: 0x44e5, d: 0xd883f87ea46d1592 }
+pub const IID_ISimpleAudioVolume: Guid = Guid { a: 0x87ce5498, b: 0x68d6, c: 0x44e5, d: 0xa46d1592, e: 0xd883f87e }
 /// The same object as `ISimpleAudioVolume`.
 pub fn ISimpleAudioVolume.of(p: u64) -> ISimpleAudioVolume needs { Os } fails { Hr } { ISimpleAudioVolume { p: query(p, IID_ISimpleAudioVolume)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2596,7 +2598,7 @@ pub fn ISimpleAudioVolume.get_mute(this: ISimpleAudioVolume) -> i32 needs { Os }
     out
 }
 @derive(Copy, Eq) pub struct ISpriteVisual { pub p: u64 }
-pub const IID_ISpriteVisual: Guid = Guid { a: 0x08e05581, b: 0x1ad1, c: 0x4f97, d: 0x3b23e4762d405797 }
+pub const IID_ISpriteVisual: Guid = Guid { a: 0x08e05581, b: 0x1ad1, c: 0x4f97, d: 0x2d405797, e: 0x3b23e476 }
 /// The same object as `ISpriteVisual`.
 pub fn ISpriteVisual.of(p: u64) -> ISpriteVisual needs { Os } fails { Hr } { ISpriteVisual { p: query(p, IID_ISpriteVisual)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2610,7 +2612,7 @@ pub fn ISpriteVisual.brush(this: ISpriteVisual) -> ICompositionBrush needs { Os 
 }
 pub fn ISpriteVisual.set_brush(this: ISpriteVisual, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 7), this.p, p0))? }
 @derive(Copy, Eq) pub struct ISpriteVisual2 { pub p: u64 }
-pub const IID_ISpriteVisual2: Guid = Guid { a: 0x588c9664, b: 0x997a, c: 0x4850, d: 0xe91cf858cb53fe91 }
+pub const IID_ISpriteVisual2: Guid = Guid { a: 0x588c9664, b: 0x997a, c: 0x4850, d: 0xcb53fe91, e: 0xe91cf858 }
 /// The same object as `ISpriteVisual2`.
 pub fn ISpriteVisual2.of(p: u64) -> ISpriteVisual2 needs { Os } fails { Hr } { ISpriteVisual2 { p: query(p, IID_ISpriteVisual2)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2619,7 +2621,7 @@ pub fn ISpriteVisual2.drop(this: ISpriteVisual2) needs { Os } { release(this.p) 
 pub fn ISpriteVisual2.statics(class: str) -> ISpriteVisual2 needs { Os } fails { Hr } { ISpriteVisual2 { p: factory(class, IID_ISpriteVisual2)? } }
 pub fn ISpriteVisual2.set_shadow(this: ISpriteVisual2, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 7), this.p, p0))? }
 @derive(Copy, Eq) pub struct IStorageFolderQueryOperations { pub p: u64 }
-pub const IID_IStorageFolderQueryOperations: Guid = Guid { a: 0xcb43ccc9, b: 0x446b, c: 0x4a4f, d: 0x0352be71777597be }
+pub const IID_IStorageFolderQueryOperations: Guid = Guid { a: 0xcb43ccc9, b: 0x446b, c: 0x4a4f, d: 0x777597be, e: 0x0352be71 }
 /// The same object as `IStorageFolderQueryOperations`.
 pub fn IStorageFolderQueryOperations.of(p: u64) -> IStorageFolderQueryOperations needs { Os } fails { Hr } { IStorageFolderQueryOperations { p: query(p, IID_IStorageFolderQueryOperations)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2637,7 +2639,7 @@ pub fn IStorageFolderQueryOperations.get_items_async(this: IStorageFolderQueryOp
     own(out)
 }
 @derive(Copy, Eq) pub struct IStorageFolderStatics { pub p: u64 }
-pub const IID_IStorageFolderStatics: Guid = Guid { a: 0x08f327ff, b: 0x85d5, c: 0x48b9, d: 0x9f9f331e5128e9ae }
+pub const IID_IStorageFolderStatics: Guid = Guid { a: 0x08f327ff, b: 0x85d5, c: 0x48b9, d: 0x5128e9ae, e: 0x9f9f331e }
 /// The same object as `IStorageFolderStatics`.
 pub fn IStorageFolderStatics.of(p: u64) -> IStorageFolderStatics needs { Os } fails { Hr } { IStorageFolderStatics { p: query(p, IID_IStorageFolderStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2650,7 +2652,7 @@ pub fn IStorageFolderStatics.get_folder_from_path_async(this: IStorageFolderStat
     own(out)
 }
 @derive(Copy, Eq) pub struct IStorageItem { pub p: u64 }
-pub const IID_IStorageItem: Guid = Guid { a: 0x4207a996, b: 0xca2f, c: 0x42f7, d: 0x307f7a45108be8bd }
+pub const IID_IStorageItem: Guid = Guid { a: 0x4207a996, b: 0xca2f, c: 0x42f7, d: 0x108be8bd, e: 0x307f7a45 }
 /// The same object as `IStorageItem`.
 pub fn IStorageItem.of(p: u64) -> IStorageItem needs { Os } fails { Hr } { IStorageItem { p: query(p, IID_IStorageItem)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2673,7 +2675,7 @@ pub fn IStorageItem.is_of_type(this: IStorageItem, p0: u32) -> bool needs { Os }
     out
 }
 @derive(Copy, Eq) pub struct IToggleProvider { pub p: u64 }
-pub const IID_IToggleProvider: Guid = Guid { a: 0x56d00bd0, b: 0xc4f4, c: 0x433c, d: 0x92087ea5521a36a8 }
+pub const IID_IToggleProvider: Guid = Guid { a: 0x56d00bd0, b: 0xc4f4, c: 0x433c, d: 0x521a36a8, e: 0x92087ea5 }
 /// The same object as `IToggleProvider`.
 pub fn IToggleProvider.of(p: u64) -> IToggleProvider needs { Os } fails { Hr } { IToggleProvider { p: query(p, IID_IToggleProvider)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2688,7 +2690,7 @@ pub fn IToggleProvider.toggle_state(this: IToggleProvider) -> i32 needs { Os } f
 }
 pub fn IToggleProvider.toggle_state_raw(this: IToggleProvider, p0: u64) -> i32 needs { Os } { Com.c7(slot(this.p, 4), this.p, p0) }
 @derive(Copy, Eq) pub struct IUIAutomation { pub p: u64 }
-pub const IID_IUIAutomation: Guid = Guid { a: 0x30cbe57d, b: 0xd9d0, c: 0x452a, d: 0xee2548acc57a13ab }
+pub const IID_IUIAutomation: Guid = Guid { a: 0x30cbe57d, b: 0xd9d0, c: 0x452a, d: 0xc57a13ab, e: 0xee2548ac }
 /// The same object as `IUIAutomation`.
 pub fn IUIAutomation.of(p: u64) -> IUIAutomation needs { Os } fails { Hr } { IUIAutomation { p: query(p, IID_IUIAutomation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2706,7 +2708,7 @@ pub fn IUIAutomation.raw_view_walker(this: IUIAutomation) -> IUIAutomationTreeWa
     IUIAutomationTreeWalker { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IUIAutomationElement { pub p: u64 }
-pub const IID_IUIAutomationElement: Guid = Guid { a: 0xd22108aa, b: 0x8ac5, c: 0x49a5, d: 0x1e59d7b3bb377b83 }
+pub const IID_IUIAutomationElement: Guid = Guid { a: 0xd22108aa, b: 0x8ac5, c: 0x49a5, d: 0xbb377b83, e: 0x1e59d7b3 }
 /// The same object as `IUIAutomationElement`.
 pub fn IUIAutomationElement.of(p: u64) -> IUIAutomationElement needs { Os } fails { Hr } { IUIAutomationElement { p: query(p, IID_IUIAutomationElement)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2727,7 +2729,7 @@ pub fn IUIAutomationElement.current_control_type(this: IUIAutomationElement) -> 
 }
 pub fn IUIAutomationElement.current_name_raw(this: IUIAutomationElement, p0: u64) -> i32 needs { Os } { Com.c7(slot(this.p, 23), this.p, p0) }
 @derive(Copy, Eq) pub struct IUIAutomationInvokePattern { pub p: u64 }
-pub const IID_IUIAutomationInvokePattern: Guid = Guid { a: 0xfb377fbe, b: 0x8ea6, c: 0x46d5, d: 0x59302d649964739c }
+pub const IID_IUIAutomationInvokePattern: Guid = Guid { a: 0xfb377fbe, b: 0x8ea6, c: 0x46d5, d: 0x9964739c, e: 0x59302d64 }
 /// The same object as `IUIAutomationInvokePattern`.
 pub fn IUIAutomationInvokePattern.of(p: u64) -> IUIAutomationInvokePattern needs { Os } fails { Hr } { IUIAutomationInvokePattern { p: query(p, IID_IUIAutomationInvokePattern)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2737,7 +2739,7 @@ pub fn IUIAutomationInvokePattern.statics(class: str) -> IUIAutomationInvokePatt
 pub fn IUIAutomationInvokePattern.invoke(this: IUIAutomationInvokePattern) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 3), this.p))? }
 pub fn IUIAutomationInvokePattern.invoke_raw(this: IUIAutomationInvokePattern) -> i32 needs { Os } { Com.c8(slot(this.p, 3), this.p) }
 @derive(Copy, Eq) pub struct IUserNotification { pub p: u64 }
-pub const IID_IUserNotification: Guid = Guid { a: 0xadf7e52f, b: 0x4e53, c: 0x42d5, d: 0x3eb215a55eeb339c }
+pub const IID_IUserNotification: Guid = Guid { a: 0xadf7e52f, b: 0x4e53, c: 0x42d5, d: 0x5eeb339c, e: 0x3eb215a5 }
 /// The same object as `IUserNotification`.
 pub fn IUserNotification.of(p: u64) -> IUserNotification needs { Os } fails { Hr } { IUserNotification { p: query(p, IID_IUserNotification)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2765,7 +2767,7 @@ pub fn IUserNotification.creation_time(this: IUserNotification) -> DateTime need
     out
 }
 @derive(Copy, Eq) pub struct IUserNotificationListener { pub p: u64 }
-pub const IID_IUserNotificationListener: Guid = Guid { a: 0x62553e41, b: 0x8a06, c: 0x4cef, d: 0x034bbea533601582 }
+pub const IID_IUserNotificationListener: Guid = Guid { a: 0x62553e41, b: 0x8a06, c: 0x4cef, d: 0x33601582, e: 0x034bbea5 }
 /// The same object as `IUserNotificationListener`.
 pub fn IUserNotificationListener.of(p: u64) -> IUserNotificationListener needs { Os } fails { Hr } { IUserNotificationListener { p: query(p, IID_IUserNotificationListener)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2790,7 +2792,7 @@ pub fn IUserNotificationListener.get_notifications_async(this: IUserNotification
 pub fn IUserNotificationListener.clear_notifications(this: IUserNotificationListener) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 12), this.p))? }
 pub fn IUserNotificationListener.remove_notification(this: IUserNotificationListener, p0: u32) needs { Os } fails { Hr } { ok(Com.c3(slot(this.p, 13), this.p, p0))? }
 @derive(Copy, Eq) pub struct IUserNotificationListenerStatics { pub p: u64 }
-pub const IID_IUserNotificationListenerStatics: Guid = Guid { a: 0xff6123cf, b: 0x4386, c: 0x4aa3, d: 0x233bb6e504b83db7 }
+pub const IID_IUserNotificationListenerStatics: Guid = Guid { a: 0xff6123cf, b: 0x4386, c: 0x4aa3, d: 0x04b83db7, e: 0x233bb6e5 }
 /// The same object as `IUserNotificationListenerStatics`.
 pub fn IUserNotificationListenerStatics.of(p: u64) -> IUserNotificationListenerStatics needs { Os } fails { Hr } { IUserNotificationListenerStatics { p: query(p, IID_IUserNotificationListenerStatics)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2803,7 +2805,7 @@ pub fn IUserNotificationListenerStatics.current(this: IUserNotificationListenerS
     IUserNotificationListener { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IValueProvider { pub p: u64 }
-pub const IID_IValueProvider: Guid = Guid { a: 0xc7935180, b: 0x6fb3, c: 0x4201, d: 0x4af6db3af77d74b1 }
+pub const IID_IValueProvider: Guid = Guid { a: 0xc7935180, b: 0x6fb3, c: 0x4201, d: 0xf77d74b1, e: 0x4af6db3a }
 /// The same object as `IValueProvider`.
 pub fn IValueProvider.of(p: u64) -> IValueProvider needs { Os } fails { Hr } { IValueProvider { p: query(p, IID_IValueProvider)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2820,7 +2822,7 @@ pub fn IValueProvider.value(this: IValueProvider) -> u64 needs { Os } fails { Hr
 pub fn IValueProvider.value_raw(this: IValueProvider, p0: u64) -> i32 needs { Os } { Com.c7(slot(this.p, 4), this.p, p0) }
 pub fn IValueProvider.is_read_only_raw(this: IValueProvider, p0: u64) -> i32 needs { Os } { Com.c7(slot(this.p, 5), this.p, p0) }
 @derive(Copy, Eq) pub struct IVisual { pub p: u64 }
-pub const IID_IVisual: Guid = Guid { a: 0x117e202d, b: 0xa859, c: 0x4c89, d: 0xe3886756aac23b87 }
+pub const IID_IVisual: Guid = Guid { a: 0x117e202d, b: 0xa859, c: 0x4c89, d: 0xaac23b87, e: 0xe3886756 }
 /// The same object as `IVisual`.
 pub fn IVisual.of(p: u64) -> IVisual needs { Os } fails { Hr } { IVisual { p: query(p, IID_IVisual)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2864,7 +2866,7 @@ pub fn IVisual.size(this: IVisual) -> Vector2 needs { Os } fails { Hr } {
 }
 pub fn IVisual.set_size(this: IVisual, move p0: Vector2) needs { Os } fails { Hr } { ok(Com.c22(slot(this.p, 36), this.p, move p0))? }
 @derive(Copy, Eq) pub struct IVisualCollection { pub p: u64 }
-pub const IID_IVisualCollection: Guid = Guid { a: 0x8b745505, b: 0xfd3e, c: 0x4a98, d: 0xcb6b8c4649e9a884 }
+pub const IID_IVisualCollection: Guid = Guid { a: 0x8b745505, b: 0xfd3e, c: 0x4a98, d: 0x49e9a884, e: 0xcb6b8c46 }
 /// The same object as `IVisualCollection`.
 pub fn IVisualCollection.of(p: u64) -> IVisualCollection needs { Os } fails { Hr } { IVisualCollection { p: query(p, IID_IVisualCollection)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2881,7 +2883,7 @@ pub fn IVisualCollection.insert_at_bottom(this: IVisualCollection, p0: u64) need
 pub fn IVisualCollection.insert_at_top(this: IVisualCollection, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 9), this.p, p0))? }
 pub fn IVisualCollection.remove(this: IVisualCollection, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 11), this.p, p0))? }
 @derive(Copy, Eq) pub struct IWICBitmapFrameEncode { pub p: u64 }
-pub const IID_IWICBitmapFrameEncode: Guid = Guid { a: 0x00000105, b: 0xa8f2, c: 0x4877, d: 0x94fb45662bfd0aba }
+pub const IID_IWICBitmapFrameEncode: Guid = Guid { a: 0x00000105, b: 0xa8f2, c: 0x4877, d: 0x2bfd0aba, e: 0x94fb4566 }
 /// The same object as `IWICBitmapFrameEncode`.
 pub fn IWICBitmapFrameEncode.of(p: u64) -> IWICBitmapFrameEncode needs { Os } fails { Hr } { IWICBitmapFrameEncode { p: query(p, IID_IWICBitmapFrameEncode)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2895,7 +2897,7 @@ pub fn IWICBitmapFrameEncode.set_pixel_format(this: IWICBitmapFrameEncode, mut p
 pub fn IWICBitmapFrameEncode.write_source(this: IWICBitmapFrameEncode, p0: u64, p1: WICRect) needs { Os } fails { Hr } { ok(Com.c126(slot(this.p, 11), this.p, p0, p1))? }
 pub fn IWICBitmapFrameEncode.commit(this: IWICBitmapFrameEncode) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 12), this.p))? }
 @derive(Copy, Eq) pub struct IWICBitmapSource { pub p: u64 }
-pub const IID_IWICBitmapSource: Guid = Guid { a: 0x00000120, b: 0xa8f2, c: 0x4877, d: 0x94fb45662bfd0aba }
+pub const IID_IWICBitmapSource: Guid = Guid { a: 0x00000120, b: 0xa8f2, c: 0x4877, d: 0x2bfd0aba, e: 0x94fb4566 }
 /// The same object as `IWICBitmapSource`.
 pub fn IWICBitmapSource.of(p: u64) -> IWICBitmapSource needs { Os } fails { Hr } { IWICBitmapSource { p: query(p, IID_IWICBitmapSource)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2905,7 +2907,7 @@ pub fn IWICBitmapSource.statics(class: str) -> IWICBitmapSource needs { Os } fai
 pub fn IWICBitmapSource.get_size(this: IWICBitmapSource, mut p0: u32, mut p1: u32) needs { Os } fails { Hr } { ok(Com.c127(slot(this.p, 3), this.p, mut p0, mut p1))? }
 pub fn IWICBitmapSource.copy_pixels(this: IWICBitmapSource, p0: WICRect, p1: u32, p2: u32, mut p3: [u8]) needs { Os } fails { Hr } { ok(Com.c128(slot(this.p, 7), this.p, p0, p1, p2, mut p3))? }
 @derive(Copy, Eq) pub struct IWICImagingFactory { pub p: u64 }
-pub const IID_IWICImagingFactory: Guid = Guid { a: 0xec5ec8a9, b: 0xc395, c: 0x4314, d: 0x70ff35a9d754779c }
+pub const IID_IWICImagingFactory: Guid = Guid { a: 0xec5ec8a9, b: 0xc395, c: 0x4314, d: 0xd754779c, e: 0x70ff35a9 }
 /// The same object as `IWICImagingFactory`.
 pub fn IWICImagingFactory.of(p: u64) -> IWICImagingFactory needs { Os } fails { Hr } { IWICImagingFactory { p: query(p, IID_IWICImagingFactory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -2969,7 +2971,7 @@ pub const MB_OK: u32 = 0
 pub const MB_SETFOREGROUND: u32 = 65536
 pub const MB_YESNO: u32 = 4
 pub const MDT_EFFECTIVE_DPI: i32 = 0
-pub const MMDeviceEnumerator: Guid = Guid { a: 0xbcde0395, b: 0xe52f, c: 0x467c, d: 0x2e69919257c43d8e }
+pub const MMDeviceEnumerator: Guid = Guid { a: 0xbcde0395, b: 0xe52f, c: 0x467c, d: 0x57c43d8e, e: 0x2e699192 }
 pub const MONITOR_DEFAULTTONEAREST: u32 = 2
 pub const MONITOR_DEFAULTTONULL: u32 = 0
 pub const MSGFLT_ALLOW: u32 = 1
@@ -2994,10 +2996,10 @@ pub const NotificationKinds_Toast: u32 = 1
 pub const NotificationProcessing_ImportantMostRecent: i32 = 1
 pub const OBJID_WINDOW: i32 = 0
 pub const OPEN_EXISTING: u32 = 3
-pub const PKEY_AppUserModel_ID: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0x9f4c2855, b: 0x9f79, c: 0x4b39, d: 0xf3d5e12dd4e1d0a8 }, pid: 5 }
-pub const PKEY_AudioEndpoint_FormFactor: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0x1da5d803, b: 0xd492, c: 0x4edd, d: 0x0e7feeffc0e0238c }, pid: 0 }
-pub const PKEY_Link_Arguments: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0x436f2667, b: 0x14e2, c: 0x4feb, d: 0x74b6b5536c140ab3 }, pid: 100 }
-pub const PKEY_Link_TargetParsingPath: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0xb9b4b3fc, b: 0x2b51, c: 0x4a42, d: 0x25cfaf464132d8b5 }, pid: 2 }
+pub const PKEY_AppUserModel_ID: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0x9f4c2855, b: 0x9f79, c: 0x4b39, d: 0xd4e1d0a8, e: 0xf3d5e12d }, pid: 5 }
+pub const PKEY_AudioEndpoint_FormFactor: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0x1da5d803, b: 0xd492, c: 0x4edd, d: 0xc0e0238c, e: 0x0e7feeff }, pid: 0 }
+pub const PKEY_Link_Arguments: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0x436f2667, b: 0x14e2, c: 0x4feb, d: 0x6c140ab3, e: 0x74b6b553 }, pid: 100 }
+pub const PKEY_Link_TargetParsingPath: PROPERTYKEY = PROPERTYKEY { fmtid: Guid { a: 0xb9b4b3fc, b: 0x2b51, c: 0x4a42, d: 0x4132d8b5, e: 0x25cfaf46 }, pid: 2 }
 pub const PM_REMOVE: u32 = 1
 pub const PROCESS_NAME_WIN32: u32 = 0
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 4096
@@ -3036,6 +3038,7 @@ pub const SIZEOF_INPUT: u32 = 40
 pub const SIZEOF_KBDLLHOOKSTRUCT: u32 = 24
 pub const SIZEOF_LASTINPUTINFO: u32 = 8
 pub const SIZEOF_MEMORYSTATUSEX: u32 = 64
+pub const SIZEOF_MIB_IF_ROW2: u32 = 1352
 pub const SIZEOF_MONITORINFO: u32 = 40
 pub const SIZEOF_MONITORINFOEXW: u32 = 104
 pub const SIZEOF_PHYSICAL_MONITOR: u32 = 264
@@ -3067,7 +3070,7 @@ pub const SW_SHOWNA: i32 = 8
 pub const SW_SHOWNOACTIVATE: i32 = 4
 pub const SW_SHOWNORMAL: i32 = 1
 pub const SYNCHRONIZATION_SYNCHRONIZE: u32 = 1048576
-pub const ShellLink: Guid = Guid { a: 0x00021401, b: 0x0000, c: 0x0000, d: 0x46000000000000c0 }
+pub const ShellLink: Guid = Guid { a: 0x00021401, b: 0x0000, c: 0x0000, d: 0x000000c0, e: 0x46000000 }
 pub const StorageItemTypes_Folder: u32 = 2
 pub const TH32CS_SNAPPROCESS: u32 = 2
 pub const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15
@@ -3271,6 +3274,7 @@ pub fn file_time_to_system_time(lpfiletime: FILETIME, mut lpsystemtime: SYSTEMTI
 pub fn find_window_ex_w(hwndparent: u64, hwndchildafter: u64, lpszclass: Option<[u16]>, lpszwindow: Option<[u16]>) -> u64 needs { Os } { Win.find_window_ex_w(hwndparent, hwndchildafter, lpszclass, lpszwindow) }
 pub fn find_window_w(lpclassname: Option<[u16]>, lpwindowname: Option<[u16]>) -> u64 needs { Os } { Win.find_window_w(lpclassname, lpwindowname) }
 pub fn format_message_w_raw(dwflags: u32, lpsource: u64, dwmessageid: u32, dwlanguageid: u32, lpbuffer: u64, nsize: u32, arguments: u64) -> u32 needs { Os } { Win.format_message_w_raw(dwflags, lpsource, dwmessageid, dwlanguageid, lpbuffer, nsize, arguments) }
+pub fn free_mib_table(memory: u64) needs { Os } { Win.free_mib_table(memory) }
 pub fn get_ancestor(hwnd: u64, gaflags: u32) -> u64 needs { Os } { Win.get_ancestor(hwnd, gaflags) }
 pub fn get_application_user_model_id(hprocess: u64, mut applicationusermodelidlength: u32, applicationusermodelid: u64) -> u32 needs { Os } { Win.get_application_user_model_id(hprocess, mut applicationusermodelidlength, applicationusermodelid) }
 pub fn get_async_key_state(vkey: i32) -> i16 needs { Os } { Win.get_async_key_state(vkey) }
@@ -3299,6 +3303,7 @@ pub fn get_foreground_window() -> u64 needs { Os } { Win.get_foreground_window()
 pub fn get_full_path_name_w_raw(lpfilename: u64, nbufferlength: u32, lpbuffer: u64, lpfilepart: u64) -> u32 needs { Os } { Win.get_full_path_name_w_raw(lpfilename, nbufferlength, lpbuffer, lpfilepart) }
 pub fn get_icon_info(hicon: u64, mut piconinfo: ICONINFO) -> bool needs { Os } { Win.get_icon_info(hicon, mut piconinfo) != 0 }
 pub fn get_if_entry2(mut row: MIB_IF_ROW2) -> u32 needs { Os } { Win.get_if_entry2(mut row) }
+pub fn get_if_table2(mut table: u64) -> u32 needs { Os } { Win.get_if_table2(mut table) }
 pub fn get_key_state(nvirtkey: i32) -> i16 needs { Os } { Win.get_key_state(nvirtkey) }
 pub fn get_last_active_popup(hwnd: u64) -> u64 needs { Os } { Win.get_last_active_popup(hwnd) }
 pub fn get_last_error() -> u32 needs { Os } { Win.get_last_error() }
@@ -3530,7 +3535,7 @@ pub fn wlan_set_profile(hclienthandle: u64, pinterfaceguid: Guid, dwflags: u32, 
 pub fn write_file_raw(hfile: u64, lpbuffer: u64, nnumberofbytestowrite: u32, lpnumberofbyteswritten: u64, lpoverlapped: u64) -> i32 needs { Os } { Win.write_file_raw(hfile, lpbuffer, nnumberofbytestowrite, lpnumberofbyteswritten, lpoverlapped) }
 pub fn wts_register_session_notification(hwnd: u64, dwflags: u32) -> bool needs { Os } { Win.wts_register_session_notification(hwnd, dwflags) != 0 }
 @derive(Copy, Eq) pub struct IAudioSessionEnumerator { pub p: u64 }
-pub const IID_IAudioSessionEnumerator: Guid = Guid { a: 0xe2f5bb11, b: 0x0570, c: 0x40ca, d: 0xe8de7712a03addac }
+pub const IID_IAudioSessionEnumerator: Guid = Guid { a: 0xe2f5bb11, b: 0x0570, c: 0x40ca, d: 0xa03addac, e: 0xe8de7712 }
 /// The same object as `IAudioSessionEnumerator`.
 pub fn IAudioSessionEnumerator.of(p: u64) -> IAudioSessionEnumerator needs { Os } fails { Hr } { IAudioSessionEnumerator { p: query(p, IID_IAudioSessionEnumerator)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3548,7 +3553,7 @@ pub fn IAudioSessionEnumerator.get_session(this: IAudioSessionEnumerator, p0: i3
     IAudioSessionControl { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ICompositionEffectSourceParameter { pub p: u64 }
-pub const IID_ICompositionEffectSourceParameter: Guid = Guid { a: 0x858ab13a, b: 0x3292, c: 0x4e4e, d: 0xeea644656c2bbbb3 }
+pub const IID_ICompositionEffectSourceParameter: Guid = Guid { a: 0x858ab13a, b: 0x3292, c: 0x4e4e, d: 0x6c2bbbb3, e: 0xeea64465 }
 /// The same object as `ICompositionEffectSourceParameter`.
 pub fn ICompositionEffectSourceParameter.of(p: u64) -> ICompositionEffectSourceParameter needs { Os } fails { Hr } { ICompositionEffectSourceParameter { p: query(p, IID_ICompositionEffectSourceParameter)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3561,7 +3566,7 @@ pub fn ICompositionEffectSourceParameter.name(this: ICompositionEffectSourcePara
     take_hstring(out)
 }
 @derive(Copy, Eq) pub struct ICompositionColorGradientStopCollection { pub p: u64 }
-pub const IID_ICompositionColorGradientStopCollection: Guid = Guid { a: 0x9f1d20ec, b: 0x7b04, c: 0x4b1d, d: 0x26fd0c2ca39fbc90 }
+pub const IID_ICompositionColorGradientStopCollection: Guid = Guid { a: 0x9f1d20ec, b: 0x7b04, c: 0x4b1d, d: 0xa39fbc90, e: 0x26fd0c2c }
 /// The same object as `ICompositionColorGradientStopCollection`.
 pub fn ICompositionColorGradientStopCollection.of(p: u64) -> ICompositionColorGradientStopCollection needs { Os } fails { Hr } { ICompositionColorGradientStopCollection { p: query(p, IID_ICompositionColorGradientStopCollection)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3569,7 +3574,7 @@ pub fn ICompositionColorGradientStopCollection.keep(this: ICompositionColorGradi
 pub fn ICompositionColorGradientStopCollection.drop(this: ICompositionColorGradientStopCollection) needs { Os } { release(this.p) }
 pub fn ICompositionColorGradientStopCollection.statics(class: str) -> ICompositionColorGradientStopCollection needs { Os } fails { Hr } { ICompositionColorGradientStopCollection { p: factory(class, IID_ICompositionColorGradientStopCollection)? } }
 @derive(Copy, Eq) pub struct ICompositionDrawingSurface { pub p: u64 }
-pub const IID_ICompositionDrawingSurface: Guid = Guid { a: 0xa166c300, b: 0xfad0, c: 0x4d11, d: 0x9ef42f1633e4679e }
+pub const IID_ICompositionDrawingSurface: Guid = Guid { a: 0xa166c300, b: 0xfad0, c: 0x4d11, d: 0x33e4679e, e: 0x9ef42f16 }
 /// The same object as `ICompositionDrawingSurface`.
 pub fn ICompositionDrawingSurface.of(p: u64) -> ICompositionDrawingSurface needs { Os } fails { Hr } { ICompositionDrawingSurface { p: query(p, IID_ICompositionDrawingSurface)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3582,7 +3587,7 @@ pub fn ICompositionDrawingSurface.size(this: ICompositionDrawingSurface) -> Size
     out
 }
 @derive(Copy, Eq) pub struct ICompositionColorBrush { pub p: u64 }
-pub const IID_ICompositionColorBrush: Guid = Guid { a: 0x2b264c5e, b: 0xbf35, c: 0x4831, d: 0x2fff0fc270cf4286 }
+pub const IID_ICompositionColorBrush: Guid = Guid { a: 0x2b264c5e, b: 0xbf35, c: 0x4831, d: 0x70cf4286, e: 0x2fff0fc2 }
 /// The same object as `ICompositionColorBrush`.
 pub fn ICompositionColorBrush.of(p: u64) -> ICompositionColorBrush needs { Os } fails { Hr } { ICompositionColorBrush { p: query(p, IID_ICompositionColorBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3595,7 +3600,7 @@ pub fn ICompositionColorBrush.color(this: ICompositionColorBrush) -> Color needs
     out
 }
 @derive(Copy, Eq) pub struct ICubicBezierEasingFunction { pub p: u64 }
-pub const IID_ICubicBezierEasingFunction: Guid = Guid { a: 0x32350666, b: 0xc1e8, c: 0x44f9, d: 0x98e60acf8ac9b896 }
+pub const IID_ICubicBezierEasingFunction: Guid = Guid { a: 0x32350666, b: 0xc1e8, c: 0x44f9, d: 0x8ac9b896, e: 0x98e60acf }
 /// The same object as `ICubicBezierEasingFunction`.
 pub fn ICubicBezierEasingFunction.of(p: u64) -> ICubicBezierEasingFunction needs { Os } fails { Hr } { ICubicBezierEasingFunction { p: query(p, IID_ICubicBezierEasingFunction)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3603,7 +3608,7 @@ pub fn ICubicBezierEasingFunction.keep(this: ICubicBezierEasingFunction) -> ICub
 pub fn ICubicBezierEasingFunction.drop(this: ICubicBezierEasingFunction) needs { Os } { release(this.p) }
 pub fn ICubicBezierEasingFunction.statics(class: str) -> ICubicBezierEasingFunction needs { Os } fails { Hr } { ICubicBezierEasingFunction { p: factory(class, IID_ICubicBezierEasingFunction)? } }
 @derive(Copy, Eq) pub struct ICompositionEffectFactory { pub p: u64 }
-pub const IID_ICompositionEffectFactory: Guid = Guid { a: 0xbe5624af, b: 0xba7e, c: 0x4510, d: 0xdf74ffb4c0415098 }
+pub const IID_ICompositionEffectFactory: Guid = Guid { a: 0xbe5624af, b: 0xba7e, c: 0x4510, d: 0xc0415098, e: 0xdf74ffb4 }
 /// The same object as `ICompositionEffectFactory`.
 pub fn ICompositionEffectFactory.of(p: u64) -> ICompositionEffectFactory needs { Os } fails { Hr } { ICompositionEffectFactory { p: query(p, IID_ICompositionEffectFactory)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3616,7 +3621,7 @@ pub fn ICompositionEffectFactory.create_brush(this: ICompositionEffectFactory) -
     ICompositionEffectBrush { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IExpressionAnimation { pub p: u64 }
-pub const IID_IExpressionAnimation: Guid = Guid { a: 0x6acc5431, b: 0x7d3d, c: 0x4bf3, d: 0xc18848dc4bf4b6ab }
+pub const IID_IExpressionAnimation: Guid = Guid { a: 0x6acc5431, b: 0x7d3d, c: 0x4bf3, d: 0x4bf4b6ab, e: 0xc18848dc }
 /// The same object as `IExpressionAnimation`.
 pub fn IExpressionAnimation.of(p: u64) -> IExpressionAnimation needs { Os } fails { Hr } { IExpressionAnimation { p: query(p, IID_IExpressionAnimation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3624,7 +3629,7 @@ pub fn IExpressionAnimation.keep(this: IExpressionAnimation) -> IExpressionAnima
 pub fn IExpressionAnimation.drop(this: IExpressionAnimation) needs { Os } { release(this.p) }
 pub fn IExpressionAnimation.statics(class: str) -> IExpressionAnimation needs { Os } fails { Hr } { IExpressionAnimation { p: factory(class, IID_IExpressionAnimation)? } }
 @derive(Copy, Eq) pub struct IInsetClip { pub p: u64 }
-pub const IID_IInsetClip: Guid = Guid { a: 0x1e73e647, b: 0x84c7, c: 0x477a, d: 0x152e44e0805874b4 }
+pub const IID_IInsetClip: Guid = Guid { a: 0x1e73e647, b: 0x84c7, c: 0x477a, d: 0x805874b4, e: 0x152e44e0 }
 /// The same object as `IInsetClip`.
 pub fn IInsetClip.of(p: u64) -> IInsetClip needs { Os } fails { Hr } { IInsetClip { p: query(p, IID_IInsetClip)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3632,7 +3637,7 @@ pub fn IInsetClip.keep(this: IInsetClip) -> IInsetClip needs { Os } { let _ = ad
 pub fn IInsetClip.drop(this: IInsetClip) needs { Os } { release(this.p) }
 pub fn IInsetClip.statics(class: str) -> IInsetClip needs { Os } fails { Hr } { IInsetClip { p: factory(class, IID_IInsetClip)? } }
 @derive(Copy, Eq) pub struct ILinearEasingFunction { pub p: u64 }
-pub const IID_ILinearEasingFunction: Guid = Guid { a: 0x9400975a, b: 0xc7a6, c: 0x46b3, d: 0x7d110a8a261af7ac }
+pub const IID_ILinearEasingFunction: Guid = Guid { a: 0x9400975a, b: 0xc7a6, c: 0x46b3, d: 0x261af7ac, e: 0x7d110a8a }
 /// The same object as `ILinearEasingFunction`.
 pub fn ILinearEasingFunction.of(p: u64) -> ILinearEasingFunction needs { Os } fails { Hr } { ILinearEasingFunction { p: query(p, IID_ILinearEasingFunction)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3640,7 +3645,7 @@ pub fn ILinearEasingFunction.keep(this: ILinearEasingFunction) -> ILinearEasingF
 pub fn ILinearEasingFunction.drop(this: ILinearEasingFunction) needs { Os } { release(this.p) }
 pub fn ILinearEasingFunction.statics(class: str) -> ILinearEasingFunction needs { Os } fails { Hr } { ILinearEasingFunction { p: factory(class, IID_ILinearEasingFunction)? } }
 @derive(Copy, Eq) pub struct IScalarKeyFrameAnimation { pub p: u64 }
-pub const IID_IScalarKeyFrameAnimation: Guid = Guid { a: 0xae288fa9, b: 0x252c, c: 0x4b95, d: 0xa10080e385bf25a7 }
+pub const IID_IScalarKeyFrameAnimation: Guid = Guid { a: 0xae288fa9, b: 0x252c, c: 0x4b95, d: 0x85bf25a7, e: 0xa10080e3 }
 /// The same object as `IScalarKeyFrameAnimation`.
 pub fn IScalarKeyFrameAnimation.of(p: u64) -> IScalarKeyFrameAnimation needs { Os } fails { Hr } { IScalarKeyFrameAnimation { p: query(p, IID_IScalarKeyFrameAnimation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3650,7 +3655,7 @@ pub fn IScalarKeyFrameAnimation.statics(class: str) -> IScalarKeyFrameAnimation 
 pub fn IScalarKeyFrameAnimation.insert_key_frame(this: IScalarKeyFrameAnimation, p0: f32, p1: f32) needs { Os } fails { Hr } { ok(Com.c136(slot(this.p, 6), this.p, p0, p1))? }
 pub fn IScalarKeyFrameAnimation.insert_key_frame_with_easing_function(this: IScalarKeyFrameAnimation, p0: f32, p1: f32, p2: u64) needs { Os } fails { Hr } { ok(Com.c137(slot(this.p, 7), this.p, p0, p1, p2))? }
 @derive(Copy, Eq) pub struct ICompositionBackdropBrush { pub p: u64 }
-pub const IID_ICompositionBackdropBrush: Guid = Guid { a: 0xc5acae58, b: 0x3898, c: 0x499e, d: 0x5d6a28914e227f8d }
+pub const IID_ICompositionBackdropBrush: Guid = Guid { a: 0xc5acae58, b: 0x3898, c: 0x499e, d: 0x4e227f8d, e: 0x5d6a2891 }
 /// The same object as `ICompositionBackdropBrush`.
 pub fn ICompositionBackdropBrush.of(p: u64) -> ICompositionBackdropBrush needs { Os } fails { Hr } { ICompositionBackdropBrush { p: query(p, IID_ICompositionBackdropBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3658,7 +3663,7 @@ pub fn ICompositionBackdropBrush.keep(this: ICompositionBackdropBrush) -> ICompo
 pub fn ICompositionBackdropBrush.drop(this: ICompositionBackdropBrush) needs { Os } { release(this.p) }
 pub fn ICompositionBackdropBrush.statics(class: str) -> ICompositionBackdropBrush needs { Os } fails { Hr } { ICompositionBackdropBrush { p: factory(class, IID_ICompositionBackdropBrush)? } }
 @derive(Copy, Eq) pub struct IDropShadow { pub p: u64 }
-pub const IID_IDropShadow: Guid = Guid { a: 0xcb977c07, b: 0xa154, c: 0x4851, d: 0xd8fa844c92a8e785 }
+pub const IID_IDropShadow: Guid = Guid { a: 0xcb977c07, b: 0xa154, c: 0x4851, d: 0x92a8e785, e: 0xd8fa844c }
 /// The same object as `IDropShadow`.
 pub fn IDropShadow.of(p: u64) -> IDropShadow needs { Os } fails { Hr } { IDropShadow { p: query(p, IID_IDropShadow)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3685,7 +3690,7 @@ pub fn IDropShadow.offset(this: IDropShadow) -> Vector3 needs { Os } fails { Hr 
 pub fn IDropShadow.set_offset(this: IDropShadow, move p0: Vector3) needs { Os } fails { Hr } { ok(Com.c122(slot(this.p, 13), this.p, move p0))? }
 pub fn IDropShadow.set_opacity(this: IDropShadow, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 15), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionMaskBrush { pub p: u64 }
-pub const IID_ICompositionMaskBrush: Guid = Guid { a: 0x522cf09e, b: 0xbe6b, c: 0x4f41, d: 0x4a1b476d22f949be }
+pub const IID_ICompositionMaskBrush: Guid = Guid { a: 0x522cf09e, b: 0xbe6b, c: 0x4f41, d: 0x22f949be, e: 0x4a1b476d }
 /// The same object as `ICompositionMaskBrush`.
 pub fn ICompositionMaskBrush.of(p: u64) -> ICompositionMaskBrush needs { Os } fails { Hr } { ICompositionMaskBrush { p: query(p, IID_ICompositionMaskBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3700,7 +3705,7 @@ pub fn ICompositionMaskBrush.mask(this: ICompositionMaskBrush) -> ICompositionBr
 pub fn ICompositionMaskBrush.set_mask(this: ICompositionMaskBrush, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 7), this.p, p0))? }
 pub fn ICompositionMaskBrush.set_source(this: ICompositionMaskBrush, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 9), this.p, p0))? }
 @derive(Copy, Eq) pub struct IStepEasingFunction { pub p: u64 }
-pub const IID_IStepEasingFunction: Guid = Guid { a: 0xd0caa74b, b: 0x560c, c: 0x4a0b, d: 0xd6ecc3a86c20f6a5 }
+pub const IID_IStepEasingFunction: Guid = Guid { a: 0xd0caa74b, b: 0x560c, c: 0x4a0b, d: 0x6c20f6a5, e: 0xd6ecc3a8 }
 /// The same object as `IStepEasingFunction`.
 pub fn IStepEasingFunction.of(p: u64) -> IStepEasingFunction needs { Os } fails { Hr } { IStepEasingFunction { p: query(p, IID_IStepEasingFunction)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3708,7 +3713,7 @@ pub fn IStepEasingFunction.keep(this: IStepEasingFunction) -> IStepEasingFunctio
 pub fn IStepEasingFunction.drop(this: IStepEasingFunction) needs { Os } { release(this.p) }
 pub fn IStepEasingFunction.statics(class: str) -> IStepEasingFunction needs { Os } fails { Hr } { IStepEasingFunction { p: factory(class, IID_IStepEasingFunction)? } }
 @derive(Copy, Eq) pub struct ICompositionColorGradientStop { pub p: u64 }
-pub const IID_ICompositionColorGradientStop: Guid = Guid { a: 0x6f00ca92, b: 0xc801, c: 0x4e41, d: 0x7877f5203ea58f9a }
+pub const IID_ICompositionColorGradientStop: Guid = Guid { a: 0x6f00ca92, b: 0xc801, c: 0x4e41, d: 0x3ea58f9a, e: 0x7877f520 }
 /// The same object as `ICompositionColorGradientStop`.
 pub fn ICompositionColorGradientStop.of(p: u64) -> ICompositionColorGradientStop needs { Os } fails { Hr } { ICompositionColorGradientStop { p: query(p, IID_ICompositionColorGradientStop)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3727,7 +3732,7 @@ pub fn ICompositionColorGradientStop.offset(this: ICompositionColorGradientStop)
 }
 pub fn ICompositionColorGradientStop.set_offset(this: ICompositionColorGradientStop, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 9), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionLinearGradientBrush { pub p: u64 }
-pub const IID_ICompositionLinearGradientBrush: Guid = Guid { a: 0x983bc519, b: 0xa9db, c: 0x413c, d: 0x5e52fc56902ad8a2 }
+pub const IID_ICompositionLinearGradientBrush: Guid = Guid { a: 0x983bc519, b: 0xa9db, c: 0x413c, d: 0x902ad8a2, e: 0x5e52fc56 }
 /// The same object as `ICompositionLinearGradientBrush`.
 pub fn ICompositionLinearGradientBrush.of(p: u64) -> ICompositionLinearGradientBrush needs { Os } fails { Hr } { ICompositionLinearGradientBrush { p: query(p, IID_ICompositionLinearGradientBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3737,7 +3742,7 @@ pub fn ICompositionLinearGradientBrush.statics(class: str) -> ICompositionLinear
 pub fn ICompositionLinearGradientBrush.set_end_point(this: ICompositionLinearGradientBrush, move p0: Vector2) needs { Os } fails { Hr } { ok(Com.c22(slot(this.p, 7), this.p, move p0))? }
 pub fn ICompositionLinearGradientBrush.set_start_point(this: ICompositionLinearGradientBrush, move p0: Vector2) needs { Os } fails { Hr } { ok(Com.c22(slot(this.p, 9), this.p, move p0))? }
 @derive(Copy, Eq) pub struct ISpringScalarNaturalMotionAnimation { pub p: u64 }
-pub const IID_ISpringScalarNaturalMotionAnimation: Guid = Guid { a: 0x0572a95f, b: 0x37f9, c: 0x4fbe, d: 0x1c50893ad05c7bb8 }
+pub const IID_ISpringScalarNaturalMotionAnimation: Guid = Guid { a: 0x0572a95f, b: 0x37f9, c: 0x4fbe, d: 0xd05c7bb8, e: 0x1c50893a }
 /// The same object as `ISpringScalarNaturalMotionAnimation`.
 pub fn ISpringScalarNaturalMotionAnimation.of(p: u64) -> ISpringScalarNaturalMotionAnimation needs { Os } fails { Hr } { ISpringScalarNaturalMotionAnimation { p: query(p, IID_ISpringScalarNaturalMotionAnimation)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3752,7 +3757,7 @@ pub fn ISpringScalarNaturalMotionAnimation.period(this: ISpringScalarNaturalMoti
 }
 pub fn ISpringScalarNaturalMotionAnimation.set_period(this: ISpringScalarNaturalMotionAnimation, move p0: TimeSpan) needs { Os } fails { Hr } { ok(Com.c99(slot(this.p, 9), this.p, move p0))? }
 @derive(Copy, Eq) pub struct ICompositionPathGeometry { pub p: u64 }
-pub const IID_ICompositionPathGeometry: Guid = Guid { a: 0x0b6a417e, b: 0x2c77, c: 0x4c23, d: 0x61bb47c104635eaf }
+pub const IID_ICompositionPathGeometry: Guid = Guid { a: 0x0b6a417e, b: 0x2c77, c: 0x4c23, d: 0x04635eaf, e: 0x61bb47c1 }
 /// The same object as `ICompositionPathGeometry`.
 pub fn ICompositionPathGeometry.of(p: u64) -> ICompositionPathGeometry needs { Os } fails { Hr } { ICompositionPathGeometry { p: query(p, IID_ICompositionPathGeometry)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3766,7 +3771,7 @@ pub fn ICompositionPathGeometry.path(this: ICompositionPathGeometry) -> IComposi
 }
 pub fn ICompositionPathGeometry.set_path(this: ICompositionPathGeometry, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 7), this.p, p0))? }
 @derive(Copy, Eq) pub struct ICompositionGeometricClip { pub p: u64 }
-pub const IID_ICompositionGeometricClip: Guid = Guid { a: 0xc840b581, b: 0x81c9, c: 0x4444, d: 0xe5503aceaeccc1a2 }
+pub const IID_ICompositionGeometricClip: Guid = Guid { a: 0xc840b581, b: 0x81c9, c: 0x4444, d: 0xaeccc1a2, e: 0xe5503ace }
 /// The same object as `ICompositionGeometricClip`.
 pub fn ICompositionGeometricClip.of(p: u64) -> ICompositionGeometricClip needs { Os } fails { Hr } { ICompositionGeometricClip { p: query(p, IID_ICompositionGeometricClip)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3774,7 +3779,7 @@ pub fn ICompositionGeometricClip.keep(this: ICompositionGeometricClip) -> ICompo
 pub fn ICompositionGeometricClip.drop(this: ICompositionGeometricClip) needs { Os } { release(this.p) }
 pub fn ICompositionGeometricClip.statics(class: str) -> ICompositionGeometricClip needs { Os } fails { Hr } { ICompositionGeometricClip { p: factory(class, IID_ICompositionGeometricClip)? } }
 @derive(Copy, Eq) pub struct IDesktopWindowTarget { pub p: u64 }
-pub const IID_IDesktopWindowTarget: Guid = Guid { a: 0x6329d6ca, b: 0x3366, c: 0x490e, d: 0x51ac29293125b39d }
+pub const IID_IDesktopWindowTarget: Guid = Guid { a: 0x6329d6ca, b: 0x3366, c: 0x490e, d: 0x3125b39d, e: 0x51ac2929 }
 /// The same object as `IDesktopWindowTarget`.
 pub fn IDesktopWindowTarget.of(p: u64) -> IDesktopWindowTarget needs { Os } fails { Hr } { IDesktopWindowTarget { p: query(p, IID_IDesktopWindowTarget)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3782,7 +3787,7 @@ pub fn IDesktopWindowTarget.keep(this: IDesktopWindowTarget) -> IDesktopWindowTa
 pub fn IDesktopWindowTarget.drop(this: IDesktopWindowTarget) needs { Os } { release(this.p) }
 pub fn IDesktopWindowTarget.statics(class: str) -> IDesktopWindowTarget needs { Os } fails { Hr } { IDesktopWindowTarget { p: factory(class, IID_IDesktopWindowTarget)? } }
 @derive(Copy, Eq) pub struct ICompositionRadialGradientBrush { pub p: u64 }
-pub const IID_ICompositionRadialGradientBrush: Guid = Guid { a: 0x3d3b50c5, b: 0xe3fa, c: 0x4ce2, d: 0x8f786125e13efcb9 }
+pub const IID_ICompositionRadialGradientBrush: Guid = Guid { a: 0x3d3b50c5, b: 0xe3fa, c: 0x4ce2, d: 0xe13efcb9, e: 0x8f786125 }
 /// The same object as `ICompositionRadialGradientBrush`.
 pub fn ICompositionRadialGradientBrush.of(p: u64) -> ICompositionRadialGradientBrush needs { Os } fails { Hr } { ICompositionRadialGradientBrush { p: query(p, IID_ICompositionRadialGradientBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3790,7 +3795,7 @@ pub fn ICompositionRadialGradientBrush.keep(this: ICompositionRadialGradientBrus
 pub fn ICompositionRadialGradientBrush.drop(this: ICompositionRadialGradientBrush) needs { Os } { release(this.p) }
 pub fn ICompositionRadialGradientBrush.statics(class: str) -> ICompositionRadialGradientBrush needs { Os } fails { Hr } { ICompositionRadialGradientBrush { p: factory(class, IID_ICompositionRadialGradientBrush)? } }
 @derive(Copy, Eq) pub struct ID2D1Bitmap1 { pub p: u64 }
-pub const IID_ID2D1Bitmap1: Guid = Guid { a: 0xa898a84c, b: 0x3873, c: 0x4588, d: 0x41f08d97bfeb8bb0 }
+pub const IID_ID2D1Bitmap1: Guid = Guid { a: 0xa898a84c, b: 0x3873, c: 0x4588, d: 0xbfeb8bb0, e: 0x41f08d97 }
 /// The same object as `ID2D1Bitmap1`.
 pub fn ID2D1Bitmap1.of(p: u64) -> ID2D1Bitmap1 needs { Os } fails { Hr } { ID2D1Bitmap1 { p: query(p, IID_ID2D1Bitmap1)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3806,7 +3811,7 @@ pub fn ID2D1Bitmap1.map(this: ID2D1Bitmap1, p0: i32) -> D2D1_MAPPED_RECT needs {
 }
 pub fn ID2D1Bitmap1.unmap(this: ID2D1Bitmap1) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 15), this.p))? }
 @derive(Copy, Eq) pub struct ID2D1BitmapBrush1 { pub p: u64 }
-pub const IID_ID2D1BitmapBrush1: Guid = Guid { a: 0x41343a53, b: 0xe41a, c: 0x49a2, d: 0xe562bb3b7921cd91 }
+pub const IID_ID2D1BitmapBrush1: Guid = Guid { a: 0x41343a53, b: 0xe41a, c: 0x49a2, d: 0x7921cd91, e: 0xe562bb3b }
 /// The same object as `ID2D1BitmapBrush1`.
 pub fn ID2D1BitmapBrush1.of(p: u64) -> ID2D1BitmapBrush1 needs { Os } fails { Hr } { ID2D1BitmapBrush1 { p: query(p, IID_ID2D1BitmapBrush1)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3816,7 +3821,7 @@ pub fn ID2D1BitmapBrush1.statics(class: str) -> ID2D1BitmapBrush1 needs { Os } f
 pub fn ID2D1BitmapBrush1.set_opacity(this: ID2D1BitmapBrush1, p0: f32) needs { Os } { Com.c140(slot(this.p, 4), this.p, p0) }
 pub fn ID2D1BitmapBrush1.set_transform(this: ID2D1BitmapBrush1, p0: Matrix3x2) needs { Os } { Com.c48(slot(this.p, 5), this.p, p0) }
 @derive(Copy, Eq) pub struct ID2D1SolidColorBrush { pub p: u64 }
-pub const IID_ID2D1SolidColorBrush: Guid = Guid { a: 0x2cd906a9, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1SolidColorBrush: Guid = Guid { a: 0x2cd906a9, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1SolidColorBrush`.
 pub fn ID2D1SolidColorBrush.of(p: u64) -> ID2D1SolidColorBrush needs { Os } fails { Hr } { ID2D1SolidColorBrush { p: query(p, IID_ID2D1SolidColorBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3826,7 +3831,7 @@ pub fn ID2D1SolidColorBrush.statics(class: str) -> ID2D1SolidColorBrush needs { 
 pub fn ID2D1SolidColorBrush.set_opacity(this: ID2D1SolidColorBrush, p0: f32) needs { Os } { Com.c140(slot(this.p, 4), this.p, p0) }
 pub fn ID2D1SolidColorBrush.set_transform(this: ID2D1SolidColorBrush, p0: Matrix3x2) needs { Os } { Com.c48(slot(this.p, 5), this.p, p0) }
 @derive(Copy, Eq) pub struct ID2D1GradientStopCollection1 { pub p: u64 }
-pub const IID_ID2D1GradientStopCollection1: Guid = Guid { a: 0xae1572f4, b: 0x5dd0, c: 0x4777, d: 0x3be62a4779928b99 }
+pub const IID_ID2D1GradientStopCollection1: Guid = Guid { a: 0xae1572f4, b: 0x5dd0, c: 0x4777, d: 0x79928b99, e: 0x3be62a47 }
 /// The same object as `ID2D1GradientStopCollection1`.
 pub fn ID2D1GradientStopCollection1.of(p: u64) -> ID2D1GradientStopCollection1 needs { Os } fails { Hr } { ID2D1GradientStopCollection1 { p: query(p, IID_ID2D1GradientStopCollection1)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3834,7 +3839,7 @@ pub fn ID2D1GradientStopCollection1.keep(this: ID2D1GradientStopCollection1) -> 
 pub fn ID2D1GradientStopCollection1.drop(this: ID2D1GradientStopCollection1) needs { Os } { release(this.p) }
 pub fn ID2D1GradientStopCollection1.statics(class: str) -> ID2D1GradientStopCollection1 needs { Os } fails { Hr } { ID2D1GradientStopCollection1 { p: factory(class, IID_ID2D1GradientStopCollection1)? } }
 @derive(Copy, Eq) pub struct ID2D1LinearGradientBrush { pub p: u64 }
-pub const IID_ID2D1LinearGradientBrush: Guid = Guid { a: 0x2cd906ab, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1LinearGradientBrush: Guid = Guid { a: 0x2cd906ab, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1LinearGradientBrush`.
 pub fn ID2D1LinearGradientBrush.of(p: u64) -> ID2D1LinearGradientBrush needs { Os } fails { Hr } { ID2D1LinearGradientBrush { p: query(p, IID_ID2D1LinearGradientBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3846,7 +3851,7 @@ pub fn ID2D1LinearGradientBrush.set_transform(this: ID2D1LinearGradientBrush, p0
 pub fn ID2D1LinearGradientBrush.set_start_point(this: ID2D1LinearGradientBrush, move p0: Vector2) needs { Os } { Com.c59(slot(this.p, 8), this.p, move p0) }
 pub fn ID2D1LinearGradientBrush.set_end_point(this: ID2D1LinearGradientBrush, move p0: Vector2) needs { Os } { Com.c59(slot(this.p, 9), this.p, move p0) }
 @derive(Copy, Eq) pub struct ID2D1RadialGradientBrush { pub p: u64 }
-pub const IID_ID2D1RadialGradientBrush: Guid = Guid { a: 0x2cd906ac, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1RadialGradientBrush: Guid = Guid { a: 0x2cd906ac, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1RadialGradientBrush`.
 pub fn ID2D1RadialGradientBrush.of(p: u64) -> ID2D1RadialGradientBrush needs { Os } fails { Hr } { ID2D1RadialGradientBrush { p: query(p, IID_ID2D1RadialGradientBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3856,7 +3861,7 @@ pub fn ID2D1RadialGradientBrush.statics(class: str) -> ID2D1RadialGradientBrush 
 pub fn ID2D1RadialGradientBrush.set_opacity(this: ID2D1RadialGradientBrush, p0: f32) needs { Os } { Com.c140(slot(this.p, 4), this.p, p0) }
 pub fn ID2D1RadialGradientBrush.set_transform(this: ID2D1RadialGradientBrush, p0: Matrix3x2) needs { Os } { Com.c48(slot(this.p, 5), this.p, p0) }
 @derive(Copy, Eq) pub struct ID2D1RoundedRectangleGeometry { pub p: u64 }
-pub const IID_ID2D1RoundedRectangleGeometry: Guid = Guid { a: 0x2cd906a3, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1RoundedRectangleGeometry: Guid = Guid { a: 0x2cd906a3, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1RoundedRectangleGeometry`.
 pub fn ID2D1RoundedRectangleGeometry.of(p: u64) -> ID2D1RoundedRectangleGeometry needs { Os } fails { Hr } { ID2D1RoundedRectangleGeometry { p: query(p, IID_ID2D1RoundedRectangleGeometry)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3864,7 +3869,7 @@ pub fn ID2D1RoundedRectangleGeometry.keep(this: ID2D1RoundedRectangleGeometry) -
 pub fn ID2D1RoundedRectangleGeometry.drop(this: ID2D1RoundedRectangleGeometry) needs { Os } { release(this.p) }
 pub fn ID2D1RoundedRectangleGeometry.statics(class: str) -> ID2D1RoundedRectangleGeometry needs { Os } fails { Hr } { ID2D1RoundedRectangleGeometry { p: factory(class, IID_ID2D1RoundedRectangleGeometry)? } }
 @derive(Copy, Eq) pub struct ID2D1PathGeometry { pub p: u64 }
-pub const IID_ID2D1PathGeometry: Guid = Guid { a: 0x2cd906a5, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1PathGeometry: Guid = Guid { a: 0x2cd906a5, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1PathGeometry`.
 pub fn ID2D1PathGeometry.of(p: u64) -> ID2D1PathGeometry needs { Os } fails { Hr } { ID2D1PathGeometry { p: query(p, IID_ID2D1PathGeometry)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3877,7 +3882,7 @@ pub fn ID2D1PathGeometry.open(this: ID2D1PathGeometry) -> ID2D1GeometrySink need
     ID2D1GeometrySink { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ID2D1PathGeometry1 { pub p: u64 }
-pub const IID_ID2D1PathGeometry1: Guid = Guid { a: 0x62baa2d2, b: 0xab54, c: 0x41b7, d: 0x21a406017e7872b8 }
+pub const IID_ID2D1PathGeometry1: Guid = Guid { a: 0x62baa2d2, b: 0xab54, c: 0x41b7, d: 0x7e7872b8, e: 0x21a40601 }
 /// The same object as `ID2D1PathGeometry1`.
 pub fn ID2D1PathGeometry1.of(p: u64) -> ID2D1PathGeometry1 needs { Os } fails { Hr } { ID2D1PathGeometry1 { p: query(p, IID_ID2D1PathGeometry1)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3890,7 +3895,7 @@ pub fn ID2D1PathGeometry1.open(this: ID2D1PathGeometry1) -> ID2D1GeometrySink ne
     ID2D1GeometrySink { p: own(out) }
 }
 @derive(Copy, Eq) pub struct ID2D1StrokeStyle1 { pub p: u64 }
-pub const IID_ID2D1StrokeStyle1: Guid = Guid { a: 0x10a72a66, b: 0xe91c, c: 0x43f4, d: 0x4a0b2bb8f4dd3f99 }
+pub const IID_ID2D1StrokeStyle1: Guid = Guid { a: 0x10a72a66, b: 0xe91c, c: 0x43f4, d: 0xf4dd3f99, e: 0x4a0b2bb8 }
 /// The same object as `ID2D1StrokeStyle1`.
 pub fn ID2D1StrokeStyle1.of(p: u64) -> ID2D1StrokeStyle1 needs { Os } fails { Hr } { ID2D1StrokeStyle1 { p: query(p, IID_ID2D1StrokeStyle1)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3898,7 +3903,7 @@ pub fn ID2D1StrokeStyle1.keep(this: ID2D1StrokeStyle1) -> ID2D1StrokeStyle1 need
 pub fn ID2D1StrokeStyle1.drop(this: ID2D1StrokeStyle1) needs { Os } { release(this.p) }
 pub fn ID2D1StrokeStyle1.statics(class: str) -> ID2D1StrokeStyle1 needs { Os } fails { Hr } { ID2D1StrokeStyle1 { p: factory(class, IID_ID2D1StrokeStyle1)? } }
 @derive(Copy, Eq) pub struct ID2D1Bitmap { pub p: u64 }
-pub const IID_ID2D1Bitmap: Guid = Guid { a: 0xa2296057, b: 0xea42, c: 0x4099, d: 0x265450b69f533b98 }
+pub const IID_ID2D1Bitmap: Guid = Guid { a: 0xa2296057, b: 0xea42, c: 0x4099, d: 0x9f533b98, e: 0x265450b6 }
 /// The same object as `ID2D1Bitmap`.
 pub fn ID2D1Bitmap.of(p: u64) -> ID2D1Bitmap needs { Os } fails { Hr } { ID2D1Bitmap { p: query(p, IID_ID2D1Bitmap)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3908,7 +3913,7 @@ pub fn ID2D1Bitmap.statics(class: str) -> ID2D1Bitmap needs { Os } fails { Hr } 
 pub fn ID2D1Bitmap.get_size(this: ID2D1Bitmap, mut p0: D2D_SIZE_F) needs { Os } { Com.c54(slot(this.p, 4), this.p, mut p0) }
 pub fn ID2D1Bitmap.copy_from_bitmap(this: ID2D1Bitmap, p0: u64, p1: u64, p2: u64) needs { Os } fails { Hr } { ok(Com.c138(slot(this.p, 8), this.p, p0, p1, p2))? }
 @derive(Copy, Eq) pub struct ID2D1BitmapBrush { pub p: u64 }
-pub const IID_ID2D1BitmapBrush: Guid = Guid { a: 0x2cd906aa, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1BitmapBrush: Guid = Guid { a: 0x2cd906aa, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1BitmapBrush`.
 pub fn ID2D1BitmapBrush.of(p: u64) -> ID2D1BitmapBrush needs { Os } fails { Hr } { ID2D1BitmapBrush { p: query(p, IID_ID2D1BitmapBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3918,7 +3923,7 @@ pub fn ID2D1BitmapBrush.statics(class: str) -> ID2D1BitmapBrush needs { Os } fai
 pub fn ID2D1BitmapBrush.set_opacity(this: ID2D1BitmapBrush, p0: f32) needs { Os } { Com.c140(slot(this.p, 4), this.p, p0) }
 pub fn ID2D1BitmapBrush.set_transform(this: ID2D1BitmapBrush, p0: Matrix3x2) needs { Os } { Com.c48(slot(this.p, 5), this.p, p0) }
 @derive(Copy, Eq) pub struct ID2D1GradientStopCollection { pub p: u64 }
-pub const IID_ID2D1GradientStopCollection: Guid = Guid { a: 0x2cd906a7, b: 0x12e2, c: 0x11dc, d: 0xf955a0431100ed9f }
+pub const IID_ID2D1GradientStopCollection: Guid = Guid { a: 0x2cd906a7, b: 0x12e2, c: 0x11dc, d: 0x1100ed9f, e: 0xf955a043 }
 /// The same object as `ID2D1GradientStopCollection`.
 pub fn ID2D1GradientStopCollection.of(p: u64) -> ID2D1GradientStopCollection needs { Os } fails { Hr } { ID2D1GradientStopCollection { p: query(p, IID_ID2D1GradientStopCollection)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3926,7 +3931,7 @@ pub fn ID2D1GradientStopCollection.keep(this: ID2D1GradientStopCollection) -> ID
 pub fn ID2D1GradientStopCollection.drop(this: ID2D1GradientStopCollection) needs { Os } { release(this.p) }
 pub fn ID2D1GradientStopCollection.statics(class: str) -> ID2D1GradientStopCollection needs { Os } fails { Hr } { ID2D1GradientStopCollection { p: factory(class, IID_ID2D1GradientStopCollection)? } }
 @derive(Copy, Eq) pub struct IDCompositionRectangleClip { pub p: u64 }
-pub const IID_IDCompositionRectangleClip: Guid = Guid { a: 0x9842ad7d, b: 0xd9cf, c: 0x4908, d: 0xc2e7a51db548d7ae }
+pub const IID_IDCompositionRectangleClip: Guid = Guid { a: 0x9842ad7d, b: 0xd9cf, c: 0x4908, d: 0xb548d7ae, e: 0xc2e7a51d }
 /// The same object as `IDCompositionRectangleClip`.
 pub fn IDCompositionRectangleClip.of(p: u64) -> IDCompositionRectangleClip needs { Os } fails { Hr } { IDCompositionRectangleClip { p: query(p, IID_IDCompositionRectangleClip)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3946,7 +3951,7 @@ pub fn IDCompositionRectangleClip.set_bottom_left_radius_y2(this: IDCompositionR
 pub fn IDCompositionRectangleClip.set_bottom_right_radius_x2(this: IDCompositionRectangleClip, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 24), this.p, p0))? }
 pub fn IDCompositionRectangleClip.set_bottom_right_radius_y2(this: IDCompositionRectangleClip, p0: f32) needs { Os } fails { Hr } { ok(Com.c25(slot(this.p, 26), this.p, p0))? }
 @derive(Copy, Eq) pub struct IDWriteInlineObject { pub p: u64 }
-pub const IID_IDWriteInlineObject: Guid = Guid { a: 0x8339fde3, b: 0x106f, c: 0x47ab, d: 0xb310eb95621c7383 }
+pub const IID_IDWriteInlineObject: Guid = Guid { a: 0x8339fde3, b: 0x106f, c: 0x47ab, d: 0x621c7383, e: 0xb310eb95 }
 /// The same object as `IDWriteInlineObject`.
 pub fn IDWriteInlineObject.of(p: u64) -> IDWriteInlineObject needs { Os } fails { Hr } { IDWriteInlineObject { p: query(p, IID_IDWriteInlineObject)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3960,7 +3965,7 @@ pub fn IDWriteInlineObject.get_metrics(this: IDWriteInlineObject) -> DWRITE_INLI
     out
 }
 @derive(Copy, Eq) pub struct IDataReader { pub p: u64 }
-pub const IID_IDataReader: Guid = Guid { a: 0xe2b50029, b: 0xb4c1, c: 0x4314, d: 0x5e272f3a81fbb8a4 }
+pub const IID_IDataReader: Guid = Guid { a: 0xe2b50029, b: 0xb4c1, c: 0x4314, d: 0x81fbb8a4, e: 0x5e272f3a }
 /// The same object as `IDataReader`.
 pub fn IDataReader.of(p: u64) -> IDataReader needs { Os } fails { Hr } { IDataReader { p: query(p, IID_IDataReader)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3974,7 +3979,7 @@ pub fn IDataReader.load_async(this: IDataReader, p0: u32) -> u64 needs { Os } fa
     out
 }
 @derive(Copy, Eq) pub struct IDataWriter { pub p: u64 }
-pub const IID_IDataWriter: Guid = Guid { a: 0x64b89265, b: 0xd341, c: 0x4922, d: 0x4e8c80f84add8ab3 }
+pub const IID_IDataWriter: Guid = Guid { a: 0x64b89265, b: 0xd341, c: 0x4922, d: 0x4add8ab3, e: 0x4e8c80f8 }
 /// The same object as `IDataWriter`.
 pub fn IDataWriter.of(p: u64) -> IDataWriter needs { Os } fails { Hr } { IDataWriter { p: query(p, IID_IDataWriter)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -3988,7 +3993,7 @@ pub fn IDataWriter.store_async(this: IDataWriter) -> u64 needs { Os } fails { Hr
     out
 }
 @derive(Copy, Eq) pub struct IGlobalSystemMediaTransportControlsSessionTimelineProperties { pub p: u64 }
-pub const IID_IGlobalSystemMediaTransportControlsSessionTimelineProperties: Guid = Guid { a: 0xede34136, b: 0x6f25, c: 0x588d, d: 0xa5aa35675beacf8e }
+pub const IID_IGlobalSystemMediaTransportControlsSessionTimelineProperties: Guid = Guid { a: 0xede34136, b: 0x6f25, c: 0x588d, d: 0x5beacf8e, e: 0xa5aa3567 }
 /// The same object as `IGlobalSystemMediaTransportControlsSessionTimelineProperties`.
 pub fn IGlobalSystemMediaTransportControlsSessionTimelineProperties.of(p: u64) -> IGlobalSystemMediaTransportControlsSessionTimelineProperties needs { Os } fails { Hr } { IGlobalSystemMediaTransportControlsSessionTimelineProperties { p: query(p, IID_IGlobalSystemMediaTransportControlsSessionTimelineProperties)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4016,7 +4021,7 @@ pub fn IGlobalSystemMediaTransportControlsSessionTimelineProperties.last_updated
     out
 }
 @derive(Copy, Eq) pub struct IGlobalSystemMediaTransportControlsSessionPlaybackInfo { pub p: u64 }
-pub const IID_IGlobalSystemMediaTransportControlsSessionPlaybackInfo: Guid = Guid { a: 0x94b4b6cf, b: 0xe8ba, c: 0x51ad, d: 0x276110de0ac1a787 }
+pub const IID_IGlobalSystemMediaTransportControlsSessionPlaybackInfo: Guid = Guid { a: 0x94b4b6cf, b: 0xe8ba, c: 0x51ad, d: 0x0ac1a787, e: 0x276110de }
 /// The same object as `IGlobalSystemMediaTransportControlsSessionPlaybackInfo`.
 pub fn IGlobalSystemMediaTransportControlsSessionPlaybackInfo.of(p: u64) -> IGlobalSystemMediaTransportControlsSessionPlaybackInfo needs { Os } fails { Hr } { IGlobalSystemMediaTransportControlsSessionPlaybackInfo { p: query(p, IID_IGlobalSystemMediaTransportControlsSessionPlaybackInfo)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4034,7 +4039,7 @@ pub fn IGlobalSystemMediaTransportControlsSessionPlaybackInfo.playback_status(th
     out
 }
 @derive(Copy, Eq) pub struct IAudioEndpointVolumeCallback { pub p: u64 }
-pub const IID_IAudioEndpointVolumeCallback: Guid = Guid { a: 0x657804fa, b: 0xd6ad, c: 0x4496, d: 0x894faf522735608a }
+pub const IID_IAudioEndpointVolumeCallback: Guid = Guid { a: 0x657804fa, b: 0xd6ad, c: 0x4496, d: 0x2735608a, e: 0x894faf52 }
 /// The same object as `IAudioEndpointVolumeCallback`.
 pub fn IAudioEndpointVolumeCallback.of(p: u64) -> IAudioEndpointVolumeCallback needs { Os } fails { Hr } { IAudioEndpointVolumeCallback { p: query(p, IID_IAudioEndpointVolumeCallback)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4042,7 +4047,7 @@ pub fn IAudioEndpointVolumeCallback.keep(this: IAudioEndpointVolumeCallback) -> 
 pub fn IAudioEndpointVolumeCallback.drop(this: IAudioEndpointVolumeCallback) needs { Os } { release(this.p) }
 pub fn IAudioEndpointVolumeCallback.statics(class: str) -> IAudioEndpointVolumeCallback needs { Os } fails { Hr } { IAudioEndpointVolumeCallback { p: factory(class, IID_IAudioEndpointVolumeCallback)? } }
 @derive(Copy, Eq) pub struct ICompositionBrush { pub p: u64 }
-pub const IID_ICompositionBrush: Guid = Guid { a: 0xab0d7608, b: 0x30c0, c: 0x40e9, d: 0x46fbd16b0ab668b5 }
+pub const IID_ICompositionBrush: Guid = Guid { a: 0xab0d7608, b: 0x30c0, c: 0x40e9, d: 0x0ab668b5, e: 0x46fbd16b }
 /// The same object as `ICompositionBrush`.
 pub fn ICompositionBrush.of(p: u64) -> ICompositionBrush needs { Os } fails { Hr } { ICompositionBrush { p: query(p, IID_ICompositionBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4050,7 +4055,7 @@ pub fn ICompositionBrush.keep(this: ICompositionBrush) -> ICompositionBrush need
 pub fn ICompositionBrush.drop(this: ICompositionBrush) needs { Os } { release(this.p) }
 pub fn ICompositionBrush.statics(class: str) -> ICompositionBrush needs { Os } fails { Hr } { ICompositionBrush { p: factory(class, IID_ICompositionBrush)? } }
 @derive(Copy, Eq) pub struct ICompositionClip { pub p: u64 }
-pub const IID_ICompositionClip: Guid = Guid { a: 0x1ccd2a52, b: 0xcfc7, c: 0x4ace, d: 0x3c6aebb86b148399 }
+pub const IID_ICompositionClip: Guid = Guid { a: 0x1ccd2a52, b: 0xcfc7, c: 0x4ace, d: 0x6b148399, e: 0x3c6aebb8 }
 /// The same object as `ICompositionClip`.
 pub fn ICompositionClip.of(p: u64) -> ICompositionClip needs { Os } fails { Hr } { ICompositionClip { p: query(p, IID_ICompositionClip)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4058,7 +4063,7 @@ pub fn ICompositionClip.keep(this: ICompositionClip) -> ICompositionClip needs {
 pub fn ICompositionClip.drop(this: ICompositionClip) needs { Os } { release(this.p) }
 pub fn ICompositionClip.statics(class: str) -> ICompositionClip needs { Os } fails { Hr } { ICompositionClip { p: factory(class, IID_ICompositionClip)? } }
 @derive(Copy, Eq) pub struct ICompositionEasingFunction { pub p: u64 }
-pub const IID_ICompositionEasingFunction: Guid = Guid { a: 0x5145e356, b: 0xbf79, c: 0x4ea8, d: 0x9a6c2e475b6bc28c }
+pub const IID_ICompositionEasingFunction: Guid = Guid { a: 0x5145e356, b: 0xbf79, c: 0x4ea8, d: 0x5b6bc28c, e: 0x9a6c2e47 }
 /// The same object as `ICompositionEasingFunction`.
 pub fn ICompositionEasingFunction.of(p: u64) -> ICompositionEasingFunction needs { Os } fails { Hr } { ICompositionEasingFunction { p: query(p, IID_ICompositionEasingFunction)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4066,7 +4071,7 @@ pub fn ICompositionEasingFunction.keep(this: ICompositionEasingFunction) -> ICom
 pub fn ICompositionEasingFunction.drop(this: ICompositionEasingFunction) needs { Os } { release(this.p) }
 pub fn ICompositionEasingFunction.statics(class: str) -> ICompositionEasingFunction needs { Os } fails { Hr } { ICompositionEasingFunction { p: factory(class, IID_ICompositionEasingFunction)? } }
 @derive(Copy, Eq) pub struct ICompositionGeometry { pub p: u64 }
-pub const IID_ICompositionGeometry: Guid = Guid { a: 0xe985217c, b: 0x6a17, c: 0x4207, d: 0x9d2a61ddd35fd8ab }
+pub const IID_ICompositionGeometry: Guid = Guid { a: 0xe985217c, b: 0x6a17, c: 0x4207, d: 0xd35fd8ab, e: 0x9d2a61dd }
 /// The same object as `ICompositionGeometry`.
 pub fn ICompositionGeometry.of(p: u64) -> ICompositionGeometry needs { Os } fails { Hr } { ICompositionGeometry { p: query(p, IID_ICompositionGeometry)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4079,7 +4084,7 @@ pub fn ICompositionGeometry.trim_start(this: ICompositionGeometry) -> f32 needs 
     out
 }
 @derive(Copy, Eq) pub struct ICompositionShadow { pub p: u64 }
-pub const IID_ICompositionShadow: Guid = Guid { a: 0x329e52e2, b: 0x4335, c: 0x49cc, d: 0xc4f0102d78374ab1 }
+pub const IID_ICompositionShadow: Guid = Guid { a: 0x329e52e2, b: 0x4335, c: 0x49cc, d: 0x78374ab1, e: 0xc4f0102d }
 /// The same object as `ICompositionShadow`.
 pub fn ICompositionShadow.of(p: u64) -> ICompositionShadow needs { Os } fails { Hr } { ICompositionShadow { p: query(p, IID_ICompositionShadow)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4087,7 +4092,7 @@ pub fn ICompositionShadow.keep(this: ICompositionShadow) -> ICompositionShadow n
 pub fn ICompositionShadow.drop(this: ICompositionShadow) needs { Os } { release(this.p) }
 pub fn ICompositionShadow.statics(class: str) -> ICompositionShadow needs { Os } fails { Hr } { ICompositionShadow { p: factory(class, IID_ICompositionShadow)? } }
 @derive(Copy, Eq) pub struct ICompositionShape { pub p: u64 }
-pub const IID_ICompositionShape: Guid = Guid { a: 0xb47ce2f7, b: 0x9a88, c: 0x42c4, d: 0x8c68a80c502e879e }
+pub const IID_ICompositionShape: Guid = Guid { a: 0xb47ce2f7, b: 0x9a88, c: 0x42c4, d: 0x502e879e, e: 0x8c68a80c }
 /// The same object as `ICompositionShape`.
 pub fn ICompositionShape.of(p: u64) -> ICompositionShape needs { Os } fails { Hr } { ICompositionShape { p: query(p, IID_ICompositionShape)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4112,7 +4117,7 @@ pub fn ICompositionShape.scale(this: ICompositionShape) -> Vector2 needs { Os } 
     out
 }
 @derive(Copy, Eq) pub struct IDropSource { pub p: u64 }
-pub const IID_IDropSource: Guid = Guid { a: 0x00000121, b: 0x0000, c: 0x0000, d: 0x46000000000000c0 }
+pub const IID_IDropSource: Guid = Guid { a: 0x00000121, b: 0x0000, c: 0x0000, d: 0x000000c0, e: 0x46000000 }
 /// The same object as `IDropSource`.
 pub fn IDropSource.of(p: u64) -> IDropSource needs { Os } fails { Hr } { IDropSource { p: query(p, IID_IDropSource)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4120,7 +4125,7 @@ pub fn IDropSource.keep(this: IDropSource) -> IDropSource needs { Os } { let _ =
 pub fn IDropSource.drop(this: IDropSource) needs { Os } { release(this.p) }
 pub fn IDropSource.statics(class: str) -> IDropSource needs { Os } fails { Hr } { IDropSource { p: factory(class, IID_IDropSource)? } }
 @derive(Copy, Eq) pub struct IGraphicsEffect { pub p: u64 }
-pub const IID_IGraphicsEffect: Guid = Guid { a: 0xcb51c0ce, b: 0x8fe6, c: 0x4636, d: 0xf3d807aa1f8602b2 }
+pub const IID_IGraphicsEffect: Guid = Guid { a: 0xcb51c0ce, b: 0x8fe6, c: 0x4636, d: 0x1f8602b2, e: 0xf3d807aa }
 /// The same object as `IGraphicsEffect`.
 pub fn IGraphicsEffect.of(p: u64) -> IGraphicsEffect needs { Os } fails { Hr } { IGraphicsEffect { p: query(p, IID_IGraphicsEffect)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4133,7 +4138,7 @@ pub fn IGraphicsEffect.name(this: IGraphicsEffect) -> str needs { Os } fails { H
     take_hstring(out)
 }
 @derive(Copy, Eq) pub struct IGraphicsEffectD2D1Interop { pub p: u64 }
-pub const IID_IGraphicsEffectD2D1Interop: Guid = Guid { a: 0x2fc57384, b: 0xa068, c: 0x44d7, d: 0x7771cf2f983031a3 }
+pub const IID_IGraphicsEffectD2D1Interop: Guid = Guid { a: 0x2fc57384, b: 0xa068, c: 0x44d7, d: 0x983031a3, e: 0x7771cf2f }
 /// The same object as `IGraphicsEffectD2D1Interop`.
 pub fn IGraphicsEffectD2D1Interop.of(p: u64) -> IGraphicsEffectD2D1Interop needs { Os } fails { Hr } { IGraphicsEffectD2D1Interop { p: query(p, IID_IGraphicsEffectD2D1Interop)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4141,7 +4146,7 @@ pub fn IGraphicsEffectD2D1Interop.keep(this: IGraphicsEffectD2D1Interop) -> IGra
 pub fn IGraphicsEffectD2D1Interop.drop(this: IGraphicsEffectD2D1Interop) needs { Os } { release(this.p) }
 pub fn IGraphicsEffectD2D1Interop.statics(class: str) -> IGraphicsEffectD2D1Interop needs { Os } fails { Hr } { IGraphicsEffectD2D1Interop { p: factory(class, IID_IGraphicsEffectD2D1Interop)? } }
 @derive(Copy, Eq) pub struct IGraphicsEffectSource { pub p: u64 }
-pub const IID_IGraphicsEffectSource: Guid = Guid { a: 0x2d8f9ddc, b: 0x4339, c: 0x4eb9, d: 0xa25856b7def91692 }
+pub const IID_IGraphicsEffectSource: Guid = Guid { a: 0x2d8f9ddc, b: 0x4339, c: 0x4eb9, d: 0xdef91692, e: 0xa25856b7 }
 /// The same object as `IGraphicsEffectSource`.
 pub fn IGraphicsEffectSource.of(p: u64) -> IGraphicsEffectSource needs { Os } fails { Hr } { IGraphicsEffectSource { p: query(p, IID_IGraphicsEffectSource)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4149,7 +4154,7 @@ pub fn IGraphicsEffectSource.keep(this: IGraphicsEffectSource) -> IGraphicsEffec
 pub fn IGraphicsEffectSource.drop(this: IGraphicsEffectSource) needs { Os } { release(this.p) }
 pub fn IGraphicsEffectSource.statics(class: str) -> IGraphicsEffectSource needs { Os } fails { Hr } { IGraphicsEffectSource { p: factory(class, IID_IGraphicsEffectSource)? } }
 @derive(Copy, Eq) pub struct IMMNotificationClient { pub p: u64 }
-pub const IID_IMMNotificationClient: Guid = Guid { a: 0x7991eec9, b: 0x7e89, c: 0x4d85, d: 0xc060ec3c706c9083 }
+pub const IID_IMMNotificationClient: Guid = Guid { a: 0x7991eec9, b: 0x7e89, c: 0x4d85, d: 0x706c9083, e: 0xc060ec3c }
 /// The same object as `IMMNotificationClient`.
 pub fn IMMNotificationClient.of(p: u64) -> IMMNotificationClient needs { Os } fails { Hr } { IMMNotificationClient { p: query(p, IID_IMMNotificationClient)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4157,7 +4162,7 @@ pub fn IMMNotificationClient.keep(this: IMMNotificationClient) -> IMMNotificatio
 pub fn IMMNotificationClient.drop(this: IMMNotificationClient) needs { Os } { release(this.p) }
 pub fn IMMNotificationClient.statics(class: str) -> IMMNotificationClient needs { Os } fails { Hr } { IMMNotificationClient { p: factory(class, IID_IMMNotificationClient)? } }
 @derive(Copy, Eq) pub struct IPropertyValue { pub p: u64 }
-pub const IID_IPropertyValue: Guid = Guid { a: 0x4bd682dd, b: 0x7554, c: 0x40e9, d: 0x627ede4e65829b9a }
+pub const IID_IPropertyValue: Guid = Guid { a: 0x4bd682dd, b: 0x7554, c: 0x40e9, d: 0x65829b9a, e: 0x627ede4e }
 /// The same object as `IPropertyValue`.
 pub fn IPropertyValue.of(p: u64) -> IPropertyValue needs { Os } fails { Hr } { IPropertyValue { p: query(p, IID_IPropertyValue)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4180,7 +4185,7 @@ pub fn IPropertyValue.get_size(this: IPropertyValue) -> Size needs { Os } fails 
     out
 }
 @derive(Copy, Eq) pub struct NetworkStatusChangedEventHandler { pub p: u64 }
-pub const IID_NetworkStatusChangedEventHandler: Guid = Guid { a: 0x71ba143f, b: 0x598e, c: 0x49d0, d: 0x95c1dcaeeb8feb84 }
+pub const IID_NetworkStatusChangedEventHandler: Guid = Guid { a: 0x71ba143f, b: 0x598e, c: 0x49d0, d: 0xeb8feb84, e: 0x95c1dcae }
 /// The same object as `NetworkStatusChangedEventHandler`.
 pub fn NetworkStatusChangedEventHandler.of(p: u64) -> NetworkStatusChangedEventHandler needs { Os } fails { Hr } { NetworkStatusChangedEventHandler { p: query(p, IID_NetworkStatusChangedEventHandler)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4190,7 +4195,7 @@ pub fn NetworkStatusChangedEventHandler.statics(class: str) -> NetworkStatusChan
 pub fn NetworkStatusChangedEventHandler.invoke(this: NetworkStatusChangedEventHandler, p0: u64) needs { Os } fails { Hr } { ok(Com.c7(slot(this.p, 3), this.p, p0))? }
 pub fn NetworkStatusChangedEventHandler.invoke_raw(this: NetworkStatusChangedEventHandler, p0: u64) -> i32 needs { Os } { Com.c7(slot(this.p, 3), this.p, p0) }
 @derive(Copy, Eq) pub struct IMMDeviceCollection { pub p: u64 }
-pub const IID_IMMDeviceCollection: Guid = Guid { a: 0x0bd7a1be, b: 0x7a1a, c: 0x44db, d: 0x5e7b389253cc9783 }
+pub const IID_IMMDeviceCollection: Guid = Guid { a: 0x0bd7a1be, b: 0x7a1a, c: 0x44db, d: 0x53cc9783, e: 0x5e7b3892 }
 /// The same object as `IMMDeviceCollection`.
 pub fn IMMDeviceCollection.of(p: u64) -> IMMDeviceCollection needs { Os } fails { Hr } { IMMDeviceCollection { p: query(p, IID_IMMDeviceCollection)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4208,7 +4213,7 @@ pub fn IMMDeviceCollection.item(this: IMMDeviceCollection, p0: u32) -> IMMDevice
     IMMDevice { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IInputStream { pub p: u64 }
-pub const IID_IInputStream: Guid = Guid { a: 0x905a0fe2, b: 0xbc53, c: 0x11df, d: 0xda86c64f1e00498c }
+pub const IID_IInputStream: Guid = Guid { a: 0x905a0fe2, b: 0xbc53, c: 0x11df, d: 0x1e00498c, e: 0xda86c64f }
 /// The same object as `IInputStream`.
 pub fn IInputStream.of(p: u64) -> IInputStream needs { Os } fails { Hr } { IInputStream { p: query(p, IID_IInputStream)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4216,7 +4221,7 @@ pub fn IInputStream.keep(this: IInputStream) -> IInputStream needs { Os } { let 
 pub fn IInputStream.drop(this: IInputStream) needs { Os } { release(this.p) }
 pub fn IInputStream.statics(class: str) -> IInputStream needs { Os } fails { Hr } { IInputStream { p: factory(class, IID_IInputStream)? } }
 @derive(Copy, Eq) pub struct IOutputStream { pub p: u64 }
-pub const IID_IOutputStream: Guid = Guid { a: 0x905a0fe6, b: 0xbc53, c: 0x11df, d: 0xda86c64f1e00498c }
+pub const IID_IOutputStream: Guid = Guid { a: 0x905a0fe6, b: 0xbc53, c: 0x11df, d: 0x1e00498c, e: 0xda86c64f }
 /// The same object as `IOutputStream`.
 pub fn IOutputStream.of(p: u64) -> IOutputStream needs { Os } fails { Hr } { IOutputStream { p: query(p, IID_IOutputStream)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4224,7 +4229,7 @@ pub fn IOutputStream.keep(this: IOutputStream) -> IOutputStream needs { Os } { l
 pub fn IOutputStream.drop(this: IOutputStream) needs { Os } { release(this.p) }
 pub fn IOutputStream.statics(class: str) -> IOutputStream needs { Os } fails { Hr } { IOutputStream { p: factory(class, IID_IOutputStream)? } }
 @derive(Copy, Eq) pub struct IStorageItemQueryResult { pub p: u64 }
-pub const IID_IStorageItemQueryResult: Guid = Guid { a: 0xe8948079, b: 0x9d58, c: 0x47b8, d: 0xf995477fb041b2b2 }
+pub const IID_IStorageItemQueryResult: Guid = Guid { a: 0xe8948079, b: 0x9d58, c: 0x47b8, d: 0xb041b2b2, e: 0xf995477f }
 /// The same object as `IStorageItemQueryResult`.
 pub fn IStorageItemQueryResult.of(p: u64) -> IStorageItemQueryResult needs { Os } fails { Hr } { IStorageItemQueryResult { p: query(p, IID_IStorageItemQueryResult)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4237,7 +4242,7 @@ pub fn IStorageItemQueryResult.get_items_async(this: IStorageItemQueryResult, p0
     own(out)
 }
 @derive(Copy, Eq) pub struct IUIAutomationTreeWalker { pub p: u64 }
-pub const IID_IUIAutomationTreeWalker: Guid = Guid { a: 0x4042c624, b: 0x389c, c: 0x4afc, d: 0xfc41a554f89d30a6 }
+pub const IID_IUIAutomationTreeWalker: Guid = Guid { a: 0x4042c624, b: 0x389c, c: 0x4afc, d: 0xf89d30a6, e: 0xfc41a554 }
 /// The same object as `IUIAutomationTreeWalker`.
 pub fn IUIAutomationTreeWalker.of(p: u64) -> IUIAutomationTreeWalker needs { Os } fails { Hr } { IUIAutomationTreeWalker { p: query(p, IID_IUIAutomationTreeWalker)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4255,7 +4260,7 @@ pub fn IUIAutomationTreeWalker.get_next_sibling_element(this: IUIAutomationTreeW
     IUIAutomationElement { p: own(out) }
 }
 @derive(Copy, Eq) pub struct INotification { pub p: u64 }
-pub const IID_INotification: Guid = Guid { a: 0x108037fe, b: 0xeb76, c: 0x4f82, d: 0x202e0a5307dabc97 }
+pub const IID_INotification: Guid = Guid { a: 0x108037fe, b: 0xeb76, c: 0x4f82, d: 0x07dabc97, e: 0x202e0a53 }
 /// The same object as `INotification`.
 pub fn INotification.of(p: u64) -> INotification needs { Os } fails { Hr } { INotification { p: query(p, IID_INotification)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4268,7 +4273,7 @@ pub fn INotification.visual(this: INotification) -> INotificationVisual needs { 
     INotificationVisual { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IAppInfo { pub p: u64 }
-pub const IID_IAppInfo: Guid = Guid { a: 0xcf7f59b3, b: 0x6a09, c: 0x4de8, d: 0xd18068d59257c0a6 }
+pub const IID_IAppInfo: Guid = Guid { a: 0xcf7f59b3, b: 0x6a09, c: 0x4de8, d: 0x9257c0a6, e: 0xd18068d5 }
 /// The same object as `IAppInfo`.
 pub fn IAppInfo.of(p: u64) -> IAppInfo needs { Os } fails { Hr } { IAppInfo { p: query(p, IID_IAppInfo)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4291,7 +4296,7 @@ pub fn IAppInfo.display_info(this: IAppInfo) -> IAppDisplayInfo needs { Os } fai
     IAppDisplayInfo { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IWICBitmapDecoder { pub p: u64 }
-pub const IID_IWICBitmapDecoder: Guid = Guid { a: 0x9edde9e7, b: 0x8dee, c: 0x47ea, d: 0xbf44edf2fae6df99 }
+pub const IID_IWICBitmapDecoder: Guid = Guid { a: 0x9edde9e7, b: 0x8dee, c: 0x47ea, d: 0xfae6df99, e: 0xbf44edf2 }
 /// The same object as `IWICBitmapDecoder`.
 pub fn IWICBitmapDecoder.of(p: u64) -> IWICBitmapDecoder needs { Os } fails { Hr } { IWICBitmapDecoder { p: query(p, IID_IWICBitmapDecoder)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4311,7 +4316,7 @@ pub fn IWICBitmapDecoder.get_frame(this: IWICBitmapDecoder, p0: u32) -> IWICBitm
     IWICBitmapFrameDecode { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IWICBitmapEncoder { pub p: u64 }
-pub const IID_IWICBitmapEncoder: Guid = Guid { a: 0x00000103, b: 0xa8f2, c: 0x4877, d: 0x94fb45662bfd0aba }
+pub const IID_IWICBitmapEncoder: Guid = Guid { a: 0x00000103, b: 0xa8f2, c: 0x4877, d: 0x2bfd0aba, e: 0x94fb4566 }
 /// The same object as `IWICBitmapEncoder`.
 pub fn IWICBitmapEncoder.of(p: u64) -> IWICBitmapEncoder needs { Os } fails { Hr } { IWICBitmapEncoder { p: query(p, IID_IWICBitmapEncoder)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4323,7 +4328,7 @@ pub fn IWICBitmapEncoder.initialize_raw(this: IWICBitmapEncoder, p0: u64, p1: i3
 pub fn IWICBitmapEncoder.create_new_frame(this: IWICBitmapEncoder, mut p0: u64, mut p1: u64) needs { Os } fails { Hr } { ok(Com.c146(slot(this.p, 10), this.p, mut p0, mut p1))? }
 pub fn IWICBitmapEncoder.commit(this: IWICBitmapEncoder) needs { Os } fails { Hr } { ok(Com.c8(slot(this.p, 11), this.p))? }
 @derive(Copy, Eq) pub struct IWICFormatConverter { pub p: u64 }
-pub const IID_IWICFormatConverter: Guid = Guid { a: 0x00000301, b: 0xa8f2, c: 0x4877, d: 0x94fb45662bfd0aba }
+pub const IID_IWICFormatConverter: Guid = Guid { a: 0x00000301, b: 0xa8f2, c: 0x4877, d: 0x2bfd0aba, e: 0x94fb4566 }
 /// The same object as `IWICFormatConverter`.
 pub fn IWICFormatConverter.of(p: u64) -> IWICFormatConverter needs { Os } fails { Hr } { IWICFormatConverter { p: query(p, IID_IWICFormatConverter)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4335,7 +4340,7 @@ pub fn IWICFormatConverter.copy_pixels(this: IWICFormatConverter, p0: WICRect, p
 pub fn IWICFormatConverter.initialize(this: IWICFormatConverter, p0: u64, p1: Guid, p2: i32, p3: u64, p4: f64, p5: i32) needs { Os } fails { Hr } { ok(Com.c147(slot(this.p, 8), this.p, p0, p1, p2, p3, p4, p5))? }
 pub fn IWICFormatConverter.initialize_raw(this: IWICFormatConverter, p0: u64, p1: u64, p2: i32, p3: u64, p4: f64, p5: i32) -> i32 needs { Os } { Com.c148(slot(this.p, 8), this.p, p0, p1, p2, p3, p4, p5) }
 @derive(Copy, Eq) pub struct IWICBitmapScaler { pub p: u64 }
-pub const IID_IWICBitmapScaler: Guid = Guid { a: 0x00000302, b: 0xa8f2, c: 0x4877, d: 0x94fb45662bfd0aba }
+pub const IID_IWICBitmapScaler: Guid = Guid { a: 0x00000302, b: 0xa8f2, c: 0x4877, d: 0x2bfd0aba, e: 0x94fb4566 }
 /// The same object as `IWICBitmapScaler`.
 pub fn IWICBitmapScaler.of(p: u64) -> IWICBitmapScaler needs { Os } fails { Hr } { IWICBitmapScaler { p: query(p, IID_IWICBitmapScaler)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4347,7 +4352,7 @@ pub fn IWICBitmapScaler.copy_pixels(this: IWICBitmapScaler, p0: WICRect, p1: u32
 pub fn IWICBitmapScaler.initialize(this: IWICBitmapScaler, p0: u64, p1: u32, p2: u32, p3: i32) needs { Os } fails { Hr } { ok(Com.c149(slot(this.p, 8), this.p, p0, p1, p2, p3))? }
 pub fn IWICBitmapScaler.initialize_raw(this: IWICBitmapScaler, p0: u64, p1: u32, p2: u32, p3: i32) -> i32 needs { Os } { Com.c149(slot(this.p, 8), this.p, p0, p1, p2, p3) }
 @derive(Copy, Eq) pub struct IWICStream { pub p: u64 }
-pub const IID_IWICStream: Guid = Guid { a: 0x135ff860, b: 0x22b7, c: 0x4ddf, d: 0x439a294f8f21f6b0 }
+pub const IID_IWICStream: Guid = Guid { a: 0x135ff860, b: 0x22b7, c: 0x4ddf, d: 0x8f21f6b0, e: 0x439a294f }
 /// The same object as `IWICStream`.
 pub fn IWICStream.of(p: u64) -> IWICStream needs { Os } fails { Hr } { IWICStream { p: query(p, IID_IWICStream)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4362,7 +4367,7 @@ pub fn IWICStream.stat(this: IWICStream, mut p0: STATSTG, p1: u32) needs { Os } 
 pub fn IWICStream.initialize_from_filename(this: IWICStream, p0: Option<[u16]>, p1: u32) needs { Os } fails { Hr } { ok(Com.c104(slot(this.p, 15), this.p, p0, p1))? }
 pub fn IWICStream.initialize_from_memory_raw(this: IWICStream, p0: u64, p1: u32) -> i32 needs { Os } { Com.c152(slot(this.p, 16), this.p, p0, p1) }
 @derive(Copy, Eq) pub struct IWICBitmap { pub p: u64 }
-pub const IID_IWICBitmap: Guid = Guid { a: 0x00000121, b: 0xa8f2, c: 0x4877, d: 0x94fb45662bfd0aba }
+pub const IID_IWICBitmap: Guid = Guid { a: 0x00000121, b: 0xa8f2, c: 0x4877, d: 0x2bfd0aba, e: 0x94fb4566 }
 /// The same object as `IWICBitmap`.
 pub fn IWICBitmap.of(p: u64) -> IWICBitmap needs { Os } fails { Hr } { IWICBitmap { p: query(p, IID_IWICBitmap)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4377,7 +4382,7 @@ pub fn IWICBitmap.lock(this: IWICBitmap, p0: WICRect, p1: u32) -> IWICBitmapLock
     IWICBitmapLock { p: own(out) }
 }
 @derive(Copy, Eq) pub struct IAudioSessionControl { pub p: u64 }
-pub const IID_IAudioSessionControl: Guid = Guid { a: 0xf4b1a599, b: 0x7266, c: 0x4319, d: 0xcde811cb0ae7caa8 }
+pub const IID_IAudioSessionControl: Guid = Guid { a: 0xf4b1a599, b: 0x7266, c: 0x4319, d: 0x0ae7caa8, e: 0xcde811cb }
 /// The same object as `IAudioSessionControl`.
 pub fn IAudioSessionControl.of(p: u64) -> IAudioSessionControl needs { Os } fails { Hr } { IAudioSessionControl { p: query(p, IID_IAudioSessionControl)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4395,7 +4400,7 @@ pub fn IAudioSessionControl.get_display_name(this: IAudioSessionControl) -> u64 
     out
 }
 @derive(Copy, Eq) pub struct ICompositionEffectBrush { pub p: u64 }
-pub const IID_ICompositionEffectBrush: Guid = Guid { a: 0xbf7f795e, b: 0x83cc, c: 0x44bf, d: 0xec8917073c3e47a4 }
+pub const IID_ICompositionEffectBrush: Guid = Guid { a: 0xbf7f795e, b: 0x83cc, c: 0x44bf, d: 0x3c3e47a4, e: 0xec891707 }
 /// The same object as `ICompositionEffectBrush`.
 pub fn ICompositionEffectBrush.of(p: u64) -> ICompositionEffectBrush needs { Os } fails { Hr } { ICompositionEffectBrush { p: query(p, IID_ICompositionEffectBrush)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4404,7 +4409,7 @@ pub fn ICompositionEffectBrush.drop(this: ICompositionEffectBrush) needs { Os } 
 pub fn ICompositionEffectBrush.statics(class: str) -> ICompositionEffectBrush needs { Os } fails { Hr } { ICompositionEffectBrush { p: factory(class, IID_ICompositionEffectBrush)? } }
 pub fn ICompositionEffectBrush.set_source_parameter(this: ICompositionEffectBrush, p0: str, p1: u64) needs { Os } fails { Hr } { ok(Com.c15(slot(this.p, 7), this.p, hs(p0), p1))? }
 @derive(Copy, Eq) pub struct ICompositionPath { pub p: u64 }
-pub const IID_ICompositionPath: Guid = Guid { a: 0x66da1d5f, b: 0x2e10, c: 0x4f22, d: 0x609e9151810a068a }
+pub const IID_ICompositionPath: Guid = Guid { a: 0x66da1d5f, b: 0x2e10, c: 0x4f22, d: 0x810a068a, e: 0x609e9151 }
 /// The same object as `ICompositionPath`.
 pub fn ICompositionPath.of(p: u64) -> ICompositionPath needs { Os } fails { Hr } { ICompositionPath { p: query(p, IID_ICompositionPath)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4412,7 +4417,7 @@ pub fn ICompositionPath.keep(this: ICompositionPath) -> ICompositionPath needs {
 pub fn ICompositionPath.drop(this: ICompositionPath) needs { Os } { release(this.p) }
 pub fn ICompositionPath.statics(class: str) -> ICompositionPath needs { Os } fails { Hr } { ICompositionPath { p: factory(class, IID_ICompositionPath)? } }
 @derive(Copy, Eq) pub struct IGlobalSystemMediaTransportControlsSessionPlaybackControls { pub p: u64 }
-pub const IID_IGlobalSystemMediaTransportControlsSessionPlaybackControls: Guid = Guid { a: 0x6501a3e6, b: 0xbc7a, c: 0x503a, d: 0x03fbf358f1681bbb }
+pub const IID_IGlobalSystemMediaTransportControlsSessionPlaybackControls: Guid = Guid { a: 0x6501a3e6, b: 0xbc7a, c: 0x503a, d: 0xf1681bbb, e: 0x03fbf358 }
 /// The same object as `IGlobalSystemMediaTransportControlsSessionPlaybackControls`.
 pub fn IGlobalSystemMediaTransportControlsSessionPlaybackControls.of(p: u64) -> IGlobalSystemMediaTransportControlsSessionPlaybackControls needs { Os } fails { Hr } { IGlobalSystemMediaTransportControlsSessionPlaybackControls { p: query(p, IID_IGlobalSystemMediaTransportControlsSessionPlaybackControls)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4435,7 +4440,7 @@ pub fn IGlobalSystemMediaTransportControlsSessionPlaybackControls.is_playback_po
     out
 }
 @derive(Copy, Eq) pub struct INotificationVisual { pub p: u64 }
-pub const IID_INotificationVisual: Guid = Guid { a: 0x68835b8e, b: 0xaa56, c: 0x4e11, d: 0x5bbc57699a5fd386 }
+pub const IID_INotificationVisual: Guid = Guid { a: 0x68835b8e, b: 0xaa56, c: 0x4e11, d: 0x9a5fd386, e: 0x5bbc5769 }
 /// The same object as `INotificationVisual`.
 pub fn INotificationVisual.of(p: u64) -> INotificationVisual needs { Os } fails { Hr } { INotificationVisual { p: query(p, IID_INotificationVisual)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4448,7 +4453,7 @@ pub fn INotificationVisual.bindings(this: INotificationVisual) -> u64 needs { Os
     own(out)
 }
 @derive(Copy, Eq) pub struct IAppDisplayInfo { pub p: u64 }
-pub const IID_IAppDisplayInfo: Guid = Guid { a: 0x1aeb1103, b: 0xe4d4, c: 0x41aa, d: 0xac9ee776a2c4f6a4 }
+pub const IID_IAppDisplayInfo: Guid = Guid { a: 0x1aeb1103, b: 0xe4d4, c: 0x41aa, d: 0xa2c4f6a4, e: 0xac9ee776 }
 /// The same object as `IAppDisplayInfo`.
 pub fn IAppDisplayInfo.of(p: u64) -> IAppDisplayInfo needs { Os } fails { Hr } { IAppDisplayInfo { p: query(p, IID_IAppDisplayInfo)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4461,7 +4466,7 @@ pub fn IAppDisplayInfo.display_name(this: IAppDisplayInfo) -> str needs { Os } f
     take_hstring(out)
 }
 @derive(Copy, Eq) pub struct IWICBitmapFrameDecode { pub p: u64 }
-pub const IID_IWICBitmapFrameDecode: Guid = Guid { a: 0x3b16811b, b: 0x6a43, c: 0x4ec9, d: 0x40b9130c933d13a8 }
+pub const IID_IWICBitmapFrameDecode: Guid = Guid { a: 0x3b16811b, b: 0x6a43, c: 0x4ec9, d: 0x933d13a8, e: 0x40b9130c }
 /// The same object as `IWICBitmapFrameDecode`.
 pub fn IWICBitmapFrameDecode.of(p: u64) -> IWICBitmapFrameDecode needs { Os } fails { Hr } { IWICBitmapFrameDecode { p: query(p, IID_IWICBitmapFrameDecode)? } }
 /// Holds on to it after the pool is emptied, until `drop`.
@@ -4471,7 +4476,7 @@ pub fn IWICBitmapFrameDecode.statics(class: str) -> IWICBitmapFrameDecode needs 
 pub fn IWICBitmapFrameDecode.get_size(this: IWICBitmapFrameDecode, mut p0: u32, mut p1: u32) needs { Os } fails { Hr } { ok(Com.c127(slot(this.p, 3), this.p, mut p0, mut p1))? }
 pub fn IWICBitmapFrameDecode.copy_pixels(this: IWICBitmapFrameDecode, p0: WICRect, p1: u32, p2: u32, mut p3: [u8]) needs { Os } fails { Hr } { ok(Com.c128(slot(this.p, 7), this.p, p0, p1, p2, mut p3))? }
 @derive(Copy, Eq) pub struct IWICBitmapLock { pub p: u64 }
-pub const IID_IWICBitmapLock: Guid = Guid { a: 0x00000123, b: 0xa8f2, c: 0x4877, d: 0x94fb45662bfd0aba }
+pub const IID_IWICBitmapLock: Guid = Guid { a: 0x00000123, b: 0xa8f2, c: 0x4877, d: 0x2bfd0aba, e: 0x94fb4566 }
 /// The same object as `IWICBitmapLock`.
 pub fn IWICBitmapLock.of(p: u64) -> IWICBitmapLock needs { Os } fails { Hr } { IWICBitmapLock { p: query(p, IID_IWICBitmapLock)? } }
 /// Holds on to it after the pool is emptied, until `drop`.

@@ -35,9 +35,9 @@ pub enum Mode {
     Balanced
     Performance
 }
-priv const EFFICIENCY: smooth.win.Guid = smooth.win.Guid { a: 0x961cc777, b: 0x2547, c: 0x4f9d, d: 0x7a8a1b18_867d7481 }
-priv const BETTER: smooth.win.Guid = smooth.win.Guid { a: 0x3af9b8d9, b: 0x7c97, c: 0x431d, d: 0x9f43eabf_a83478ad }
-priv const BEST: smooth.win.Guid = smooth.win.Guid { a: 0xded574b5, b: 0x45a0, c: 0x4f42, d: 0x38c2095c_34463787 }
+priv const EFFICIENCY: smooth.win.Guid = smooth.win.Guid { a: 0x961cc777, b: 0x2547, c: 0x4f9d, d: 0x867d7481, e: 0x7a8a1b18 }
+priv const BETTER: smooth.win.Guid = smooth.win.Guid { a: 0x3af9b8d9, b: 0x7c97, c: 0x431d, d: 0xa83478ad, e: 0x9f43eabf }
+priv const BEST: smooth.win.Guid = smooth.win.Guid { a: 0xded574b5, b: 0x45a0, c: 0x4f42, d: 0x34463787, e: 0x38c2095c }
 
 pub extern service Calls {
     @indirect fn get_scheme(fp: u64, mut out: smooth.win.Guid) -> u32;

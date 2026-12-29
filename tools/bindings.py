@@ -231,8 +231,8 @@ def number(e):
 
 def guid(h):
     h = h.rjust(32, '0')
-    d = int.from_bytes(bytes.fromhex(h[16:]), 'little')
-    return f'Guid {{ a: 0x{h[:8]}, b: 0x{h[8:12]}, c: 0x{h[12:16]}, d: 0x{d:016x} }}'
+    d, e = (int.from_bytes(bytes.fromhex(x), 'little') for x in (h[16:24], h[24:]))
+    return f'Guid {{ a: 0x{h[:8]}, b: 0x{h[8:12]}, c: 0x{h[12:16]}, d: 0x{d:08x}, e: 0x{e:08x} }}'
 
 
 def zero(b):
@@ -480,7 +480,7 @@ hand = re.findall(r'= "(\w+)";', inside)
 libs |= {'runtimeobject', 'kernel32', 'ole32', 'user32'}
 man = f'''Package {{
     name: "smooth.win"
-    version: "0.4.0"
+    version: "0.4.1"
     ffi: Ffi {{
         symbols: [{", ".join(f'"{s}"' for s in sorted(set(symbols + hand + ['smooth_*'])))}, "@indirect"]
         windows: Link {{ libs: [{", ".join(f'"{x}"' for x in sorted(libs, key=lambda x: (x.startswith('OneCore'), x)))}] }}

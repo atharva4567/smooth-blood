@@ -440,7 +440,12 @@ pub fn App.demand(mut a: App) needs { World } {
     if stats && !a.waiting(.Stats) {
         // Real numbers as soon as possible: the processor's load needs two looks.
         a.after(.Stats, if a.st.cpu.len() < 2 { 250 } else if widget is .Some(_) { 1000 } else { 2000 })
-    } else if !stats { a.cancel(.Stats) }
+    } else if !stats {
+        a.cancel(.Stats)
+        // What comes after a break does not belong in the same chart.
+        a.st.cpu.clear()
+        a.st.traffic.clear()
+    }
     // The second hand: a running timer, or a song that is being looked at.
     let playing = if a.st.track is .Some(t) { t.playing } else { false }
     let running: Option<u64> = if a.st.timer is .Some(t) && t.paused is .None { .Some(t.left()) } else { .None }

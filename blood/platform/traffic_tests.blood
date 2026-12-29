@@ -1,0 +1,48 @@
+namespace smooth.platform.stats
+
+test "speed is what each adapter moved since the last look" {
+    let ms = 1_000_000u64
+    let s = Sampler.new()
+    // A cable that has seen a lot, and Wi-Fi that has not.
+    let first = s.speeds([Adapter { id: 17, down: 3_600_000_000, up: 370_000_000 }, Adapter { id: 20, down: 600_000_000, up: 33_000_000 }], 1000 * ms)
+    assert first == (0.0, 0.0)
+    let one = s.speeds([Adapter { id: 17, down: 3_610_000_000, up: 371_000_000 }, Adapter { id: 20, down: 600_000_000, up: 33_000_000 }], 3000 * ms)
+    assert one == (5_000_000.0, 500_000.0)
+    // Too soon to say anything new, and nothing gets lost by it.
+    let soon = s.speeds([Adapter { id: 17, down: 3_610_500_000, up: 371_000_000 }, Adapter { id: 20, down: 600_000_000, up: 33_000_000 }], 3050 * ms)
+    assert soon == (5_000_000.0, 500_000.0)
+    let next = s.speeds([Adapter { id: 17, down: 3_611_000_000, up: 371_000_000 }, Adapter { id: 20, down: 600_000_000, up: 33_000_000 }], 4000 * ms)
+    assert next == (1_000_000.0, 0.0)
+    // The cable is pulled out and Wi-Fi goes on.
+    let wifi = s.speeds([Adapter { id: 20, down: 600_250_000, up: 33_000_000 }], 5000 * ms)
+    assert wifi == (250_000.0, 0.0)
+    // Back again, with all it had counted before.
+    let back = s.speeds([Adapter { id: 17, down: 3_611_000_000, up: 371_000_000 }, Adapter { id: 20, down: 600_250_000, up: 33_000_000 }], 6000 * ms)
+    assert back == (0.0, 0.0)
+    // Counting starts over when a driver does.
+    let over = s.speeds([Adapter { id: 17, down: 1000, up: 10 }, Adapter { id: 20, down: 600_250_000, up: 33_000_000 }], 7000 * ms)
+    assert over == (0.0, 0.0)
+    // Nobody looked for a minute.
+    let late = s.speeds([Adapter { id: 17, down: 900_000_000, up: 10 }, Adapter { id: 20, down: 600_250_000, up: 33_000_000 }], 67000 * ms)
+    assert late == (0.0, 0.0)
+    let none = s.speeds([], 68000 * ms)
+    assert none == (0.0, 0.0)
+}
+test "traffic is counted in bytes" {
+    assert std.mem.size_of<smooth.win.Guid>() == 16
+    assert std.mem.size_of<smooth.win.MIB_IF_ROW2>() == 1352 && smooth.win.SIZEOF_MIB_IF_ROW2 == 1352
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            for a in adapters() {
+                let row = smooth.win.MIB_IF_ROW2 { interface_index: a.id.to_u32() }
+                assert smooth.win.get_if_entry2(mut row) == 0
+                // Both only grow, and no packet is smaller than its header.
+                assert row.in_octets >= a.down && row.out_octets >= a.up
+                assert row.in_octets >= (row.in_ucast_pkts + row.in_n_ucast_pkts) * 14
+                assert row.out_octets >= (row.out_ucast_pkts + row.out_n_ucast_pkts) * 14
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

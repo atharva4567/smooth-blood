@@ -18,7 +18,7 @@ priv fn prop(i: smooth.win.IShellItem2, k: smooth.win.PROPERTYKEY) -> str needs 
 }
 
 /// Known to Windows by these names, but not to the bindings.
-priv const PACKAGE: smooth.win.Guid = smooth.win.Guid { a: 0x9F4C2855, b: 0x9F79, c: 0x4B39, d: 0xF3D5E12D_D4E1D0A8 }
+priv const PACKAGE: smooth.win.Guid = smooth.win.Guid { a: 0x9F4C2855, b: 0x9F79, c: 0x4B39, d: 0xD4E1D0A8, e: 0xF3D5E12D }
 priv const PACKAGE_PLACE: smooth.win.PROPERTYKEY = smooth.win.PROPERTYKEY { fmtid: PACKAGE, pid: 15 }
 priv const PACKAGE_NAME: smooth.win.PROPERTYKEY = smooth.win.PROPERTYKEY { fmtid: PACKAGE, pid: 21 }
 
