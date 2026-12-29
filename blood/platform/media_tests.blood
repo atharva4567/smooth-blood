@@ -52,6 +52,31 @@ test "the next player" {
     assert following(names, .None) == "b"
 }
 
+test "which player is followed" {
+    let none: Vec<bool> = []
+    assert choose(none, .None, .None, .None) == .Nobody
+    // The current one, playing or not, when there is nothing else to hear.
+    assert choose([false, false], .Some(false), .None, .None) == .Current
+    assert choose([true, true], .Some(true), .None, .Some(0)) == .Current
+    // It rests, and another plays: the one that is followed already, or the last that came.
+    assert choose([false, true], .Some(false), .None, .None) == .Listed(1)
+    assert choose([true, false, true], .Some(false), .None, .Some(0)) == .Listed(0)
+    assert choose([true, false, true], .Some(false), .None, .Some(1)) == .Listed(2)
+    // Whatever the user picked, though.
+    assert choose([false, true], .Some(true), .Some(0), .None) == .Listed(0)
+    // Windows has not said yet which is current.
+    assert choose([true], .None, .None, .None) == .Listed(0)
+    assert choose([false], .None, .None, .None) == .Nobody
+}
+
+test "a player that is not ready is asked again" {
+    let sum: u64 = 0
+    for i in 1..HOLD + 1 { sum += pause(i) }
+    // Not long enough for the pill to seem stuck.
+    assert sum <= 600
+    for i in 1..ENOUGH { assert pause(i) <= pause(i + 1) && pause(i) <= LOOK }
+}
+
 test "commands survive the way to the worker" {
     let all: Vec<Cmd> = [.Sessions, .Changed, .Song, .Toggle, .Next, .Prev, .Seek(12.25), .Other]
     for c in all {
@@ -152,7 +177,7 @@ test "what this computer plays, untouched" {
                 let w = follow(s, me)?
                 let song = Song {}
                 let ids: u64 = 0
-                learn(s, mut song, mut ids)?
+                let _ = learn(s, mut song, mut ids)?
                 let t = read(s, song, all.len())?
                 assert t.position >= 0.0 && t.duration >= 0.0 && t.sources == all.len()
                 w.drop()
@@ -165,7 +190,7 @@ test "what this computer plays, untouched" {
                 let p = Player.new()
                 p.take(text)
                 let .Some(t) = p.track else { assert false; return }
-                assert !t.title.is_empty()
+                assert !t.title.is_empty() || t.playing
                 assert t.cover == 0 || p.cover_id == t.cover && p.cover is .Some(_)
             }
             tx.end()

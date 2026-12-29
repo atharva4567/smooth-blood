@@ -19,7 +19,7 @@ priv fn known() -> Vec<(str, smooth.shell.state.What)> {
         ("widget-cpu", .Widget(.Cpu)), ("widget-disk", .Widget(.Disk)), ("widget-network", .Widget(.Network)), ("widget-network-testing", .Widget(.Network)), ("widget-network-new", .Widget(.Network)), ("widget-ai", .Widget(.Ai)),
         ("widget-github", .Widget(.Github)), ("widget-screentime", .Widget(.ScreenTime)), ("widget-wallpaper", .Widget(.Wallpaper)),
     ]
-    for mode in ["shot", "toast", "agent", "agents", "code", "volume", "timer", "music", "next", "idle", "update"] { v.push(("pill-$mode", .Island(.Pill))) }
+    for mode in ["shot", "toast", "agent", "agents", "code", "volume", "timer", "music", "paused", "next", "idle", "update"] { v.push(("pill-$mode", .Island(.Pill))) }
     v
 }
 test "every name gives a view" {
@@ -68,6 +68,18 @@ test "each name sets its scene" {
             assert st.draft(.Search) == "no" && (st.results.any { h => h.title == "Notepad" })
             let _ = smooth.shell.demo.pick(mut st, "pill-music")
             assert st.pill() == .Media
+
+            // Paused, it stays for a while although something is coming up, so that it can go on.
+            let _ = smooth.shell.demo.pick(mut st, "pill-paused")
+            assert st.pill() == .Media && st.song_until is .Some(_) && st.next_event() is .Some(_)
+            // The player saying the same again does not make it any longer.
+            let until = st.song_until
+            st.play(st.track.clone())
+            assert st.song_until == until
+            st.song_until = .Some(1)
+            assert st.pill() is .Next(_)
+            if st.track is .Some(t) { st.play(.Some(smooth.platform.media.Track { playing: true, ..t.clone() })) }
+            assert st.pill() == .Media && st.song_until is .None
 
             // The pictures of Windows, some of them of the screen.
             let _ = smooth.shell.demo.pick(mut st, "clips")

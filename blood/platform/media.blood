@@ -101,7 +101,7 @@ priv fn receive(at: u64) -> smooth.platform.image.Pixels needs { smooth.win.Mem 
 // Covers.
 
 /// An app that does not answer for so long is not going to.
-priv const PATIENCE: u32 = 30_000
+priv const PATIENCE: u32 = 3_000
 
 priv fn cover(r: smooth.win.IRandomAccessStreamReference) -> smooth.platform.image.Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
     let s = smooth.win.IRandomAccessStream.of(smooth.win.own(smooth.win.result_of(r.open_read_async()?, PATIENCE)?))?
@@ -235,12 +235,22 @@ priv fn read(s: smooth.win.IGlobalSystemMediaTransportControlsSession, song: Son
     }
 }
 /// Title, artist and cover. Keeps the number of the picture when nothing changed, so that nothing
-/// is redrawn; otherwise it counts up `ids`.
-priv fn learn(s: smooth.win.IGlobalSystemMediaTransportControlsSession, mut song: Song, mut ids: u64) needs { smooth.win.Os } fails { smooth.win.Hr } {
-    let p = smooth.win.IGlobalSystemMediaTransportControlsSessionMediaProperties.of(smooth.win.own(smooth.win.result_of(s.try_get_media_properties_async()?, PATIENCE)?))?
+/// is redrawn; otherwise it counts up `ids`. Says whether that was everything.
+priv fn learn(s: smooth.win.IGlobalSystemMediaTransportControlsSession, mut song: Song, mut ids: u64) -> bool needs { smooth.win.Os } fails { smooth.win.Hr } {
+    let p = words(s)?
     let picture: Option<smooth.platform.image.Pixels> = .None
-    if (try p.thumbnail()) is .Ok(t) && t.p != 0 { if (try cover(t)) is .Ok(c) { picture = .Some(c.clone()) } }
+    let whole = true
+    if (try p.thumbnail()) is .Ok(t) && t.p != 0 { if (try cover(t)) is .Ok(c) { picture = .Some(c.clone()) } else { whole = false } }
     renew(mut song, mut ids, p.title() ?? "", p.artist() ?? "", move picture)
+    whole && !song.title.is_empty()
+}
+priv fn words(s: smooth.win.IGlobalSystemMediaTransportControlsSession) -> smooth.win.IGlobalSystemMediaTransportControlsSessionMediaProperties needs { smooth.win.Os } fails { smooth.win.Hr } {
+    smooth.win.IGlobalSystemMediaTransportControlsSessionMediaProperties.of(smooth.win.own(smooth.win.result_of(s.try_get_media_properties_async()?, PATIENCE)?))?
+}
+/// Is another song on than the one that is known? Asked now and then, should nobody have said so.
+priv fn outdated(s: smooth.win.IGlobalSystemMediaTransportControlsSession, song: Song) -> bool needs { smooth.win.Os } {
+    let p = words(s) catch { _ => return false }
+    (p.title() ?? "") != song.title || (p.artist() ?? "") != song.artist
 }
 priv fn renew(mut song: Song, mut ids: u64, move title: str, move artist: str, move picture: Option<smooth.platform.image.Pixels>) {
     if song.title == title && song.artist == artist && song.cover == picture { return }
@@ -265,7 +275,14 @@ pub fn worker(arg: u64) -> u32 {
         let at = smooth.win.pool_new()
         provide { smooth.win.Pooled(at) } {
             smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
-            run(Sender { q: smooth.win.Queue { p: arg } }) catch { _ => () }
+            let me = Sender { q: smooth.win.Queue { p: arg } }
+            loop {
+                let before = smooth.win.Pool.mark()
+                if (try run(me)) is .Ok(_) { break }
+                smooth.win.Pool.drain(before)
+                // The part of Windows that knows the players has gone; it comes back.
+                if me.q.wait(2000) is .Some((kind, _)) && kind == 0 { break }
+            }
         }
         smooth.win.pool_free(at)
     } }
@@ -295,6 +312,52 @@ priv fn following(names: Vec<str>, current: Option<str>) -> str {
     if current is .Some(c) { at = names.find_index({ n => n == c }) ?? 0 }
     names[(at + 1) % names.len()].clone()
 }
+
+@derive(Copy, Eq)
+priv enum Pick {
+    Nobody
+    /// The one Windows calls the current one.
+    Current
+    /// By its place in the list. Windows hands out other objects there than for the current one, so
+    /// the two cannot be compared.
+    Listed(u64)
+}
+/// Which player to follow: the one the user picked; or else the current one, unless that is silent
+/// while another plays. `current`: whether it plays, if there is one. `all`: the same of the list.
+priv fn choose(all: [bool], current: Option<bool>, picked: Option<u64>, followed: Option<u64>) -> Pick {
+    if picked is .Some(i) { return .Listed(i) }
+    if current == .Some(true) { return .Current }
+    if followed is .Some(i) && all[i] { return .Listed(i) }
+    // The one that came last.
+    let best: Pick = if current is .Some(_) { .Current } else { .Nobody }
+    for i in 0..all.len { if all[i] { best = .Listed(i) } }
+    best
+}
+priv fn plays(s: smooth.win.IGlobalSystemMediaTransportControlsSession) -> bool needs { smooth.win.Os } {
+    let i = s.get_playback_info() catch { _ => return false }
+    let now = i.playback_status() catch { _ => return false }
+    now == smooth.win.GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing
+}
+
+/// Milliseconds after which to see whether everything is still as the events told.
+priv const LOOK: u64 = 5000
+/// A player that has just come is often not ready to say what it plays, and nothing tells when it
+/// is. So it is asked again: soon at first, then less and less often.
+priv fn pause(tries: u64) -> u64 {
+    match tries {
+        1 => 60
+        2 => 150
+        3 => 300
+        4 => 800
+        5 => 2000
+        _ => LOOK
+    }
+}
+/// So many times what was shown before stays, rather than something half known.
+priv const HOLD: u64 = 3
+/// After so many it is not going to say more.
+priv const ENOUGH: u64 = 12
+
 priv fn obey(s: smooth.win.IGlobalSystemMediaTransportControlsSession, cmd: Cmd) needs { smooth.win.Os } fails { smooth.win.Hr } {
     // Nobody waits for these; the events tell what came of it.
     match cmd {
@@ -319,8 +382,22 @@ priv fn run(me: Sender) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
     let sent: u64 = 0
     let last: Option<Track> = .None
     let cmd: Cmd = .Sessions
+    // How often the player was asked in vain what it plays, and when to ask again.
+    let tries: u64 = 0
+    let again: Option<u64> = .None
+    let looked: u64 = 0
+    let lost: Option<smooth.win.Hr> = .None
     loop {
-        let all: Vec<smooth.win.IGlobalSystemMediaTransportControlsSession> = sessions(m) ?? []
+        let all: Vec<smooth.win.IGlobalSystemMediaTransportControlsSession> = match (try sessions(m)) {
+            .Ok(v) => v
+            .Err(e) => {
+                lost = .Some(e)
+                break
+            }
+        }
+        let time = smooth.win.now()
+        let look = time - looked >= LOOK * 1_000_000
+        if look { looked = time }
         if cmd is .Other && all.len() > 1 {
             let names: Vec<str> = []
             for s in all { names.push(name(s)) }
@@ -328,22 +405,39 @@ priv fn run(me: Sender) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
             if watch is .Some(w) { now = .Some(name(w.s)) }
             picked = .Some(following(names, now))
         }
-        if cmd is .Sessions || cmd is .Other || watch is .None {
+        if look || cmd is .Sessions || cmd is .Other || watch is .None {
+            let current: Option<smooth.win.IGlobalSystemMediaTransportControlsSession> = .None
+            if (try m.get_current_session()) is .Ok(s) && s.p != 0 { current = .Some(s) }
+            let playing: Vec<bool> = []
+            let wanted: Option<u64> = .None
+            let followed: Option<u64> = .None
+            for i in 0..all.len() {
+                playing.push(plays(all[i]))
+                if picked is .Some(p) && wanted is .None && name(all[i]) == p { wanted = .Some(i) }
+                if watch is .Some(w) && one(all[i].p, w.s.p) { followed = .Some(i) }
+            }
+            let sounds: Option<bool> = .None
+            if current is .Some(c) { sounds = .Some(plays(c)) }
             let chosen: Option<smooth.win.IGlobalSystemMediaTransportControlsSession> = .None
-            if picked is .Some(p) {
-                for s in all {
-                    if name(s) == p {
-                        chosen = .Some(s)
-                        break
-                    }
+            let same = false
+            match choose(playing, sounds, wanted, followed) {
+                .Nobody => ()
+                .Current => {
+                    chosen = current
+                    if watch is .Some(w) && current is .Some(c) { same = one(w.s.p, c.p) }
+                }
+                .Listed(i) => {
+                    chosen = .Some(all[i])
+                    same = followed == .Some(i)
                 }
             }
-            if chosen is .None { if (try m.get_current_session()) is .Ok(s) && s.p != 0 { chosen = .Some(s) } }
-            let same = false
-            if watch is .Some(w) && chosen is .Some(c) { same = one(w.s.p, c.p) }
             if !same {
                 if watch is .Some(w) { w.drop() }
                 watch = .None
+                // Nothing of the one before belongs to this one.
+                song = Song {}
+                tries = 0
+                again = .None
                 if chosen is .Some(c) { if (try follow(c, me)) is .Ok(w) { watch = .Some(w) } }
                 cmd = .Song
             }
@@ -351,13 +445,23 @@ priv fn run(me: Sender) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
         let now: Option<Track> = .None
         if watch is .Some(w) {
             obey(w.s, cmd) catch { _ => () }
-            if cmd is .Song { learn(w.s, mut song, mut ids) catch { _ => () } }
-            if (try read(w.s, song, all.len())) is .Ok(t) && !t.title.is_empty() { now = .Some(t.clone()) }
-        } else {
-            song = Song {}
+            let missed = look && !(cmd is .Song) && again is .None && outdated(w.s, song)
+            let due = if again is .Some(t) { t <= time } else { false }
+            if cmd is .Song || missed { tries = 0 }
+            if cmd is .Song || missed || due {
+                let whole = learn(w.s, mut song, mut ids) catch { _ => false }
+                again = .None
+                if whole { tries = 0 } else {
+                    tries += 1
+                    if tries < ENOUGH { again = .Some(smooth.win.now() + pause(tries) * 1_000_000) }
+                }
+            }
+            // One that plays without saying what is shown as well, by the name of the app.
+            if (try read(w.s, song, all.len())) is .Ok(t) && (!t.title.is_empty() || t.playing) { now = .Some(t.clone()) }
         }
-        let same = now is .None && last is .None
-        if now is .Some(a) && last is .Some(b) { same = a.same(b, smooth.win.now()) }
+        let half = song.title.is_empty() && again is .Some(_) && tries <= HOLD
+        let same = half || now is .None && last is .None
+        if now is .Some(a) && last is .Some(b) { same = same || a.same(b, smooth.win.now()) }
         if !same {
             let picture: u64 = 0
             if now is .Some(t) && t.cover != 0 && t.cover != sent && song.cover is .Some(c) {
@@ -369,7 +473,9 @@ priv fn run(me: Sender) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
         }
         smooth.win.Pool.drain(floor)
 
-        let got = me.q.wait(smooth.win.FOREVER)
+        let wait = LOOK
+        if again is .Some(t) { wait = std.num.min(wait, t.saturating_sub(smooth.win.now()) / 1_000_000 + 1) }
+        let got = me.q.wait(wait.to_u32())
         let ended = false
         // Nothing is ever done twice.
         cmd = .Changed
@@ -389,4 +495,8 @@ priv fn run(me: Sender) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
     if watch is .Some(w) { w.drop() }
     m.remove_current_session_changed(current) catch { _ => () }
     m.remove_sessions_changed(several) catch { _ => () }
+    if lost is .Some(e) {
+        if last is .Some(_) { smooth.win.tell(TRACK, std.json.encode(Told { track: .None, picture: 0 })) }
+        fail e
+    }
 }

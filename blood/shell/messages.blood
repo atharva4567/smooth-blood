@@ -234,6 +234,7 @@ pub fn App.message(mut a: App, kind: u32, text: str) needs { World } {
 pub fn App.track(mut a: App, text: str) needs { World } {
     a.player.take(text)
     let t = a.player.track.clone()
+    if t is .Some(x) && x.title.is_empty() { t = .Some(smooth.platform.media.Track { title: a.st.app_name(x.app), ..x.clone() }) }
     let id: u64 = if t is .Some(x) { x.cover } else { 0 }
     let shown = if a.st.cover is .Some(c) { c.id == "$id" } else { false }
     if !shown {
@@ -243,7 +244,7 @@ pub fn App.track(mut a: App, text: str) needs { World } {
             a.st.cover = .Some(smooth.shell.state.Cover { id: "$id", picture: bitmap(p).keep(), color: smooth.shapes.accent(p.rgba()) })
         }
     }
-    a.st.track = t
+    a.st.play(t)
     a.dirty |= smooth.shell.views.MEDIA
 }
 /// The last so many.

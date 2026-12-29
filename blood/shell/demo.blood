@@ -125,7 +125,9 @@ pub fn pick(mut st: smooth.shell.state.State, name: str) -> Option<Vec<smooth.sh
 }
 /// Something for the pill to say. What it does not know leaves it idle.
 priv fn pill(mut st: smooth.shell.state.State, mode: str) needs { smooth.win.Os } {
-    if mode != "music" { st.track = .None }
+    if mode == "paused" {
+        if st.track is .Some(t) { st.play(.Some(smooth.platform.media.Track { playing: false, ..t.clone() })) }
+    } else if mode != "music" { st.track = .None }
     let soon = smooth.win.now() + 60 * SECOND
     match mode {
         "toast" => { if st.notes.get_cloned(0) is .Some(note) { st.toast = .Some(smooth.shell.state.Toast { note, until: soon, to: .Sender }) } }

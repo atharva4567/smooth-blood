@@ -460,6 +460,7 @@ pub fn App.demand(mut a: App) needs { World } {
     // When does what the pill shows run out?
     let now = smooth.win.now()
     let end = some_later(a.st.volume_until, now, .None)
+    end = some_later(a.st.song_until, now, end)
     if a.st.toast is .Some(t) { end = some_later(.Some(t.until), now, end) }
     if a.st.code is .Some(c) { end = some_later(.Some(c.until), now, end) }
     if a.st.shot is .Some(s) { end = some_later(.Some(s.until), now, end) }

@@ -337,6 +337,8 @@ pub struct State {
     pub code: Option<Code> = .None
     pub shot: Option<Shot> = .None
     pub volume_until: Option<u64> = .None
+    /// A song that was paused keeps the pill for so long, with the button that lets it go on.
+    pub song_until: Option<u64> = .None
     pub tray: Vec<smooth.platform.tray.Icon> = Vec.new()
 
     pub weather: Option<smooth.core.feeds.Weather> = .None
@@ -425,6 +427,15 @@ pub fn State.app_name(st: State, id: str) -> str {
 pub fn State.win(st: State, h: u64) -> Option<smooth.platform.wins.Win> { st.wins.find { w => w.hwnd == h } }
 pub fn State.pins(st: State) -> Vec<str> { if st.cfg.bar.pins is .Some(p) { p.clone() } else { st.taskbar_pins.clone() } }
 
+const REST: u64 = 300_000_000_000
+/// What plays now, or has stopped.
+pub fn State.play(mut st: State, t: Option<smooth.platform.media.Track>) needs { smooth.win.Mem } {
+    let before = if st.track is .Some(o) { o.playing } else { false }
+    let after = if t is .Some(n) { n.playing } else { false }
+    if after || t is .None { st.song_until = .None } else if before { st.song_until = .Some(smooth.win.now() + REST) }
+    st.track = t.clone()
+}
+
 pub fn State.pill(st: State) -> Pill needs { smooth.win.Mem } {
     let now = smooth.win.now()
     let toast = if st.toast is .Some(t) { t.until } else { 0 }
@@ -436,7 +447,7 @@ pub fn State.pill(st: State) -> Pill needs { smooth.win.Mem } {
     if toast > now { return .Toast }
     if st.code is .Some(c) && c.until > now { return .Code }
     if st.timer is .Some(_) { return .Timer }
-    if st.track is .Some(t) && t.playing { return .Media }
+    if st.track is .Some(t) && (t.playing || (st.song_until ?? 0) > now) { return .Media }
     if st.next_event() is .Some(i) { return .Next(i) }
     if !st.busy_agents().is_empty() { return .Agents }
     if st.track is .Some(_) { .Media } else { .Idle }
