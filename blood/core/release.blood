@@ -4,7 +4,7 @@ namespace smooth.core.release
 /// Where releases come from.
 pub const REPO: str = "atharva4567/smooth-blood"
 /// The version that is running.
-pub const OWN: Version = Version { major: 0, minor: 4, patch: 4 }
+pub const OWN: Version = Version { major: 0, minor: 4, patch: 5 }
 /// The file of a release that is the program.
 const FILE: str = "smooth.exe"
 /// Nothing this program has a reason to be bigger than.
@@ -174,9 +174,10 @@ pub fn Memory.begin(mut m: Memory, own: Version) -> Option<News> {
     if was is .Some(w) && w < own { .Some(.Updated) } else { .None }
 }
 
+pub fn Memory.unheard(m: Memory, v: Version) -> bool { if Version.parse(m.told) is .Some(t) { t < v } else { true } }
 /// Whether this version is still news. It is only once.
 pub fn Memory.tell(mut m: Memory, v: Version) -> bool {
-    if Version.parse(m.told) is .Some(t) && t >= v { return false }
+    if !m.unheard(v) { return false }
     m.told = "$v"
     true
 }

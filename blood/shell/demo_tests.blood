@@ -3,7 +3,7 @@ namespace smooth.shell.demo_tests
 /// Everything `pick` knows and the view it stands for.
 priv fn known() -> Vec<(str, smooth.shell.state.What)> {
     let v: Vec<(str, smooth.shell.state.What)> = [
-        ("home", .Home), ("month", .Home), ("notes", .Home), ("newer", .Home),
+        ("home", .Home), ("todo", .Home), ("week", .Calendar), ("month", .Calendar), ("notes", .Home), ("newer", .Home),
         ("start", .Start), ("search", .Start), ("code", .Code),
         ("update", .Update), ("updating", .Update), ("updated", .Update), ("stuck", .Update),
         ("clips", .Clips), ("clips-pictures", .Clips), ("clips-search", .Clips), ("clips-empty", .Clips), ("clips-undo", .Clips), ("shot", .Shot),
@@ -19,7 +19,7 @@ priv fn known() -> Vec<(str, smooth.shell.state.What)> {
         ("widget-cpu", .Widget(.Cpu)), ("widget-disk", .Widget(.Disk)), ("widget-network", .Widget(.Network)), ("widget-network-testing", .Widget(.Network)), ("widget-network-new", .Widget(.Network)), ("widget-ai", .Widget(.Ai)),
         ("widget-github", .Widget(.Github)), ("widget-screentime", .Widget(.ScreenTime)), ("widget-wallpaper", .Widget(.Wallpaper)),
     ]
-    for mode in ["shot", "toast", "agent", "agents", "code", "volume", "timer", "music", "next", "idle"] { v.push(("pill-$mode", .Island(.Pill))) }
+    for mode in ["shot", "toast", "agent", "agents", "code", "volume", "timer", "music", "next", "idle", "update"] { v.push(("pill-$mode", .Island(.Pill))) }
     v
 }
 test "every name gives a view" {
@@ -51,7 +51,9 @@ test "each name sets its scene" {
             smooth.win.co_initialize_ex(0, smooth.win.COINIT_MULTITHREADED.to_u32()) catch { _ => () }
             let st = smooth.shell.demo.demo(true, .None, .None)
             let _ = smooth.shell.demo.pick(mut st, "month")
-            assert st.month && st.tab == .Todo
+            assert st.month
+            let _ = smooth.shell.demo.pick(mut st, "todo")
+            assert st.tab == .Todo
             let _ = smooth.shell.demo.pick(mut st, "notes")
             assert st.tab == .Notes
             let _ = smooth.shell.demo.pick(mut st, "newer")

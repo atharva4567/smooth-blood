@@ -29,7 +29,7 @@ pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } 
             _ => a.open(w, .Some(at.monitor), .None)
         }
         .Toggle(w) => {
-            if a.is_open(w, at.monitor) && !a.soft { a.close(true) } else { a.open(w, .Some(at.monitor), if w is .Widget(.Apps) { .Some(at.from) } else { .None }) }
+            if a.is_open(w, at.monitor) && !a.soft { a.close(true) } else { a.open(w, .Some(at.monitor), if w is .Widget(.Apps) | .Calendar { .Some(at.from) } else { .None }) }
         }
         .Close => a.close(true)
 
@@ -408,7 +408,13 @@ pub fn App.submit(mut a: App, f: smooth.shell.state.Field) needs { World } {
             } else {
                 a.st.own.push(smooth.core.store.OwnEvent { title: e.title.clone(), start: day.at(e.minutes ?? 0) })
                 a.events_changed()
-                if f is .Todo { a.st.day = day }
+                if f is .Todo {
+                    // It has a time, so it is not among these. Show where it went.
+                    a.emptied(f)
+                    a.open(.Calendar, .None, .None)
+                    a.st.day = day
+                    return
+                }
             }
             a.emptied(f)
         }

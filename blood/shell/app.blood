@@ -57,6 +57,8 @@ pub enum Tick {
     Agents
     /// Is there a new version?
     Update
+    /// There is, but nobody was there to be told.
+    Tell
     /// What was deleted from the list of copied things cannot come back any more.
     Gone
     /// What an update has left behind can go.
@@ -81,7 +83,7 @@ const GIVE_BACK: u32 = 3
 /// How long a login code is offered.
 const CODE: u64 = 45_000_000_000
 /// How often to look for a new version, in milliseconds.
-const LOOK: u64 = 21_600_000
+const LOOK: u64 = 3_600_000
 
 /// What must be written to disk.
 @derive(Copy)
@@ -605,6 +607,7 @@ pub fn App.tick(mut a: App, t: Tick) needs { World } {
                 a.after(.Update, LOOK)
             }
         }
+        .Tell => a.tell_update()
         .Clean => { if !a.st.update.busy() { smooth.shell.update.clean() } }
         .Save => a.save()
         .Restyle => a.restyle()
@@ -965,7 +968,7 @@ pub fn App.open(mut a: App, what: smooth.shell.state.What, monitor: Option<u64>,
     let mon = if monitor is .Some(m) { m } else if a.shown.panel is .Some(p) { p.monitor } else { a.here() }
     let island: smooth.core.config.Island = match what {
         .Widget(i) => i
-        .Weather | .Quick(_) => .Status
+        .Weather | .Calendar | .Quick(_) => .Status
         .Windows(_) => .Apps
         _ => .Pill
     }
@@ -1017,9 +1020,11 @@ pub fn App.prepare(mut a: App, w: smooth.shell.state.What) needs { World } {
             if a.st.cfg.search.recent { smooth.shell.jobs.recent() }
         }
         .Clips => a.open_clips()
-        .Home => {
-            a.st.day = a.st.today()
+        .Home => { a.st.now = smooth.platform.util.local_now() }
+        .Calendar => {
             a.st.now = smooth.platform.util.local_now()
+            a.st.day = a.st.today()
+            a.st.month = true
         }
         .Quick(q) => {
             a.st.mode = smooth.platform.power.mode()

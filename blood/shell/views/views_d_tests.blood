@@ -8,7 +8,7 @@ priv fn start() -> smooth.compose.Gfx needs { smooth.win.Os } fails { smooth.win
     smooth.compose.Gfx.new()?
 }
 
-priv enum View { Home, Start, Menu(smooth.shell.state.Menu), Switcher, Update, Welcome(u8) }
+priv enum View { Home, Calendar, Start, Menu(smooth.shell.state.Menu), Switcher, Update, Welcome(u8) }
 
 priv fn state() -> smooth.shell.state.State {
     let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
@@ -52,6 +52,7 @@ priv fn release(major: u32) -> smooth.core.release.Release {
 priv fn size(g: smooth.compose.Gfx, st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx, v: View) -> (f32, f32) needs { smooth.shell.state.View } {
     match v {
         .Home => smooth.shell.views.home.size(st, ctx)
+        .Calendar => smooth.shell.views.calendar.size(st, ctx)
         .Start => smooth.shell.views.start.size(st, ctx)
         .Menu(m) => smooth.shell.views.menu.size(st, g.fonts, m)
         .Switcher => smooth.shell.views.switcher.size(st, ctx)
@@ -62,6 +63,7 @@ priv fn size(g: smooth.compose.Gfx, st: smooth.shell.state.State, ctx: smooth.sh
 priv fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, v: View) needs { smooth.shell.state.View } {
     match v {
         .Home => smooth.shell.views.home.draw(mut ui, st)
+        .Calendar => smooth.shell.views.calendar.draw(mut ui, st)
         .Start => smooth.shell.views.start.draw(mut ui, st)
         .Menu(m) => smooth.shell.views.menu.draw(mut ui, st, m)
         .Switcher => smooth.shell.views.switcher.draw(mut ui, st)
@@ -145,9 +147,14 @@ test "home" {
             assert s.spot("Position").value > 0.3 && s.spot("Position").value < 0.32 && s.spot("Position").glow is .None
             assert s.has("Copy: 482 913") && s.has("Copy: example.com") && s.has("Copy: One.txt +1") && s.has("Clear everything")
             assert s.spot("Copy: 482 913").take is .Some(_)
+            // The days are behind the clock, not here.
+            assert !s.has("Later") && !s.has("Whole month") && !(s.front.spots.any { p => p.act is .Day(_) | .Field(.Agenda) })
+
+            let s = paint(g, "calendar_week", st, .Calendar, 1920.0, 1080.0)?
             assert s.spot("Monday, September 21").role is .Radio(true) && s.spot("Later").act is .Day(d) && d == st.today().add(7)
             // Only what the user has added can be deleted.
-            assert (s.front.spots.any { p => p.act is .EventDelete(0) })
+            assert (s.front.spots.any { p => p.act is .EventDelete(0) }) && (s.front.spots.any { p => p.act is .Field(.Agenda) })
+            assert !s.has("Pause") && !s.has("Set a timer")
 
             // What was just cleared can come back, with something left or nothing.
             let less = st.clone()
@@ -170,7 +177,9 @@ test "home" {
             st.day = st.today().add(3)
             let s = paint(g, "home_todo", st, .Home, 1920.0, 1080.0)?
             assert s.spot("Pay the bill").role is .Toggle(true) && s.spot("Water the plants").role is .Toggle(false)
-            assert s.has("End") && s.has("Today") && s.has("Add a to-do") && s.spot("Whole month").role is .Toggle(true)
+            assert s.has("End") && s.has("Add a to-do")
+            let s = paint(g, "calendar_month", st, .Calendar, 1366.0, 768.0)?
+            assert s.has("Today") && s.spot("Whole month").role is .Toggle(true)
 
             st.tab = .Notes
             let s = paint(g, "home_notes", st, .Home, 1920.0, 1080.0)?

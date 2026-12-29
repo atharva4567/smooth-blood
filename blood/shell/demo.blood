@@ -28,10 +28,14 @@ pub fn pick(mut st: smooth.shell.state.State, name: str) -> Option<Vec<smooth.sh
     }
     let what: Option<smooth.shell.state.What> = match name {
         "home" => .Some(.Home)
-        "month" => {
-            st.month = true
+        "todo" => {
             st.tab = .Todo
             .Some(.Home)
+        }
+        "week" => .Some(.Calendar)
+        "month" => {
+            st.month = true
+            .Some(.Calendar)
         }
         "notes" => {
             st.tab = .Notes
@@ -127,6 +131,12 @@ priv fn pill(mut st: smooth.shell.state.State, mode: str) needs { smooth.win.Os 
         "toast" => { if st.notes.get_cloned(0) is .Some(note) { st.toast = .Some(smooth.shell.state.Toast { note, until: soon, to: .Sender }) } }
         "agent" => { st.agents = .Some([agent("Dark theme for the settings", .Question)]) }
         "agents" => { st.agents = .Some([agent("Dark theme for the settings", .Working), agent("Release notes", .Working)]) }
+        "update" => {
+            st.update = new_version(true)
+            // Nothing else to say, so that the sign for it can be seen.
+            st.events.clear()
+            st.own.clear()
+        }
         "volume" => { st.volume_until = .Some(soon) }
         "timer" => { st.timer = .Some(smooth.shell.state.Timer { total: 1500, ends: smooth.win.now() + 1112 * SECOND, paused: .None, focus: true }) }
         _ => ()

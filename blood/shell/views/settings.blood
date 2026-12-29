@@ -285,7 +285,6 @@ priv fn home(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.Sta
     toggle(mut l, mut ui, smooth.core.i18n.tr("Stash"), smooth.core.i18n.tr("Remembers what you copied"), cfg.stash, .HomeStash)
     toggle(mut l, mut ui, smooth.core.i18n.tr("To do"), "", cfg.todo, .HomeTodo)
     toggle(mut l, mut ui, smooth.core.i18n.tr("Notifications"), "", cfg.notifications, .HomeNotifications)
-    toggle(mut l, mut ui, smooth.core.i18n.tr("Calendar"), "", cfg.calendar, .HomeCalendar)
     section(mut l, ui, smooth.core.i18n.tr("Focus"))
     let lengths: Vec<Pick> = []
     for m in [15i64, 25, 45, 60, 90] { lengths.push(Pick { label: "$m", on: cfg.focus_minutes == m, change: .FocusMinutes(m) }) }
@@ -454,7 +453,7 @@ priv fn privacy(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.
 priv fn about(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
     section(mut l, ui, APP)
     version(mut l, mut ui, st)
-    toggle(mut l, mut ui, smooth.core.i18n.tr("Look for new versions"), smooth.core.i18n.tr("Asks GitHub a few times a day; nothing is installed by itself"), st.cfg.general.updates, .Updates)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Look for new versions"), smooth.core.i18n.tr("Asks GitHub every hour; nothing is installed by itself"), st.cfg.general.updates, .Updates)
     note(mut l, ui, smooth.core.i18n.tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."))
     button(mut l, mut ui, smooth.core.i18n.tr("Quit"), smooth.core.i18n.tr("The Windows taskbar comes back at once"), smooth.core.i18n.tr("Quit"), .Quit)
 }

@@ -469,7 +469,7 @@ pub fn find(en: str) -> Option<str> {
         "Look again" => .Some("Sprawdź ponownie"),
         "Look for a new one" => .Some("Sprawdź teraz"),
         "Look for new versions" => .Some("Szukaj nowych wersji"),
-        "Asks GitHub a few times a day; nothing is installed by itself" => .Some("Pyta GitHuba kilka razy dziennie; nic nie instaluje się samo"),
+        "Asks GitHub every hour; nothing is installed by itself" => .Some("Pyta GitHuba co godzinę; nic nie instaluje się samo"),
         "Smooth {} is here" => .Some("Jest już Smooth {}"),
         "Smooth is now {}" => .Some("Smooth ma już wersję {}"),
         "Click to see what is new" => .Some("Kliknij, aby zobaczyć, co nowego"),

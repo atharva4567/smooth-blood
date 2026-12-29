@@ -14,14 +14,3 @@ test "names of copied things" {
         assert named(.Image("x.png")) == "Picture" && named(.Code { code: "123456", from: "" }) == "123 456"
     }
 }
-test "weeks of a month" {
-    let look = smooth.platform.util.SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false }
-    let st = smooth.shell.state.State.new(smooth.core.config.Config.default(), look, 0)
-    assert weeks(st) == 1
-    st.month = true
-    // From a Monday, exactly four weeks; from a Saturday, six.
-    st.day = smooth.core.date.Date.new(2021, 2, 20)
-    assert weeks(st) == 4
-    st.day = smooth.core.date.Date.new(2026, 8, 1)
-    assert weeks(st) == 6
-}

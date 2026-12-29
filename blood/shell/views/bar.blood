@@ -118,6 +118,8 @@ priv fn whole_pill(st: smooth.shell.state.State) -> (str, smooth.shell.state.Act
         .Shot => return (smooth.core.i18n.tr("Screenshot"), .Open(.Shot))
         .Code => if st.code is .Some(k) { return ("${smooth.core.i18n.tr("Copy")}: ${k.digits}", .CopyCode) }
         .Media => if st.track is .Some(t) { return ("${t.title} – ${t.artist}", .Toggle(.Home)) }
+        // What is next is in the calendar.
+        .Next(_) => return (smooth.core.i18n.tr("Calendar"), .Toggle(.Calendar))
         _ => ()
     }
     (smooth.core.i18n.tr("Home"), .Toggle(.Home))
@@ -239,7 +241,7 @@ priv fn status(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.S
     f.gap(7.0)
     f.sized(ui, now, st.clock(20 * 60), 13.5, 600, c.text)
     f.gap(9.0)
-    chunk(f, mut ui, from, smooth.core.i18n.tr("Home"), "${smooth.core.i18n.long_date(day)}, $now", .Toggle(.Home))
+    chunk(f, mut ui, from, smooth.core.i18n.tr("Calendar"), "${smooth.core.i18n.long_date(day)}, $now", .Toggle(.Calendar))
     f.gap(6.0)
 }
 
@@ -462,7 +464,10 @@ priv fn pill(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.Sta
     match st.pill() {
         .Idle => {
             f.gap(18.0)
-            if f.add(8.0) is .Some(r) { ui.p.circle(r.cx(), r.cy(), 3.5, c.accent) }
+            // A new version stays in sight until it is there.
+            if st.update.newer() is .Some(_) {
+                f.icon(ui, smooth.shell.g.DOWNLOAD, 14.0, c.accent)
+            } else if f.add(8.0) is .Some(r) { ui.p.circle(r.cx(), r.cy(), 3.5, c.accent) }
             f.gap(9.0)
             f.text(ui, greeting(st), 13.5, 600, c.text)
             f.gap(20.0)

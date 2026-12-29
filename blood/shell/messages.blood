@@ -36,6 +36,7 @@ pub fn App.event(mut a: App, e: smooth.shell.win.Ev) needs { World } {
             a.later(.Weather, 8000)
             a.later(.Calendars, 8000)
             a.later(.Github, 8000)
+            a.later(.Update, 15_000)
             a.to.net.send(.Refresh)
         }
         .Visible(on) => {
@@ -544,6 +545,8 @@ pub fn App.arrived(mut a: App) needs { World } {
         }
     }
 }
+/// Seconds without a key or the mouse after which nobody is thought to be there.
+const AWAY: u32 = 60
 /// A word about a version; a click on it shows more.
 pub fn App.say_update(mut a: App, title: str, body: str) needs { World } {
     a.say(title, body)
@@ -571,13 +574,24 @@ pub fn App.newest(mut a: App, said: smooth.shell.update.Answer) needs { World } 
         }
     }
     a.dirty |= smooth.shell.views.UPDATE
-    // Told once for each version, and not while somebody wants quiet. A later look tells it then.
+    // The pill has a sign for it from now on.
+    a.dirty |= smooth.shell.views.PILL
+    if asked || a.shows(.Update) {
+        // Whoever is looking sees it.
+        if a.st.update.newer() is .Some(r) && a.memory.tell(r.version) { smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () } }
+    } else { a.tell_update() }
+}
+/// Told once for each version, so it waits until somebody can see it.
+pub fn App.tell_update(mut a: App) needs { World } {
     let v: smooth.core.release.Version = if a.st.update.newer() is .Some(r) { r.version } else { return }
-    let looking = asked || a.shows(.Update)
-    if (looking || !a.quiet() && !a.game) && a.memory.tell(v) {
-        smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () }
-        if !looking { a.say_update(smooth.core.i18n.tr("Smooth {} is here").replace("{}", "$v"), smooth.core.i18n.tr("Click to see what is new")) }
-    }
+    if a.st.update.busy() || !a.memory.unheard(v) { return }
+    let away = !a.visible || !a.run.hands_off && smooth.platform.util.idle_seconds() >= AWAY
+    // The pill is behind a film, or has turned into a panel.
+    let hidden = a.shown.panel is .Some(_) || !(a.screens.any { s => !a.covered.contains(s.m.id) })
+    if away || hidden || a.quiet() || a.game { return a.later(.Tell, 20_000) }
+    let _ = a.memory.tell(v)
+    smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () }
+    a.say_update(smooth.core.i18n.tr("Smooth {} is here").replace("{}", "$v"), smooth.core.i18n.tr("Click to see what is new"))
 }
 /// A timer goes on in the next copy.
 pub fn App.keep_timer(a: App) needs { World } {

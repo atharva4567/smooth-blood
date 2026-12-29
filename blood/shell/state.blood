@@ -21,6 +21,8 @@ pub enum What {
     Quick(Quick),
     Widget(smooth.core.config.Island),
     Weather,
+    /// The month and its plans.
+    Calendar,
     /// The windows of one app.
     Windows(str),
     /// One of them, taken from there by the pointer.

@@ -234,7 +234,6 @@ pub struct Home {
     pub stash: bool = true
     pub todo: bool = true
     pub notifications: bool = true
-    pub calendar: bool = true
     pub focus_minutes: i64 = 25
 }
 

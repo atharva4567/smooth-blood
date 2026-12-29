@@ -23,6 +23,11 @@ test "the names in the file stay the same" {
     assert c.weather.town is .Some(t) && t.area == "England"
 }
 
+test "what is no longer a setting does no harm" {
+    let c = Config.parse("[home]\ntimer = false\ncalendar = true\nfocus_minutes = 45\n")
+    assert !c.home.timer && c.home.focus_minutes == 45 && c.home.todo
+}
+
 test "an empty file means the defaults" {
     let c = Config {}
     c.repair()

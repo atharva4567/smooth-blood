@@ -1,0 +1,92 @@
+/// What the clock opens: the month, and what is planned on a day of it.
+namespace smooth.shell.views.calendar
+
+priv const W: f32 = 400.0
+priv const PAD: f32 = 18.0
+priv const HEAD: f32 = 28.0
+
+priv fn month_start(st: smooth.shell.state.State) -> smooth.core.date.Date { smooth.core.date.Date.new(st.day.y, st.day.m, 1) }
+priv fn weeks(st: smooth.shell.state.State) -> i64 {
+    if !st.month { return 1 }
+    let first = month_start(st)
+    let start = first.week_start(st.cfg.general.week_starts_monday)
+    (first.days() - start.days() + first.month_len().to_i64() + 6) / 7
+}
+priv fn agenda_height(st: smooth.shell.state.State) -> f32 { std.num.clamp(st.agenda(st.day).len(), 1, 4).to_f32() * 40.0 }
+
+pub fn size(st: smooth.shell.state.State, ctx: smooth.shell.ui.Ctx) -> (f32, f32) {
+    let y = PAD + HEAD + 6.0 + 34.0 + 22.0 + weeks(st).to_f32() * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD
+    (W, y.min(ctx.h - 24.0))
+}
+
+pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
+    let a = ui.p.area().inset(PAD, PAD)
+    ui.text(smooth.core.i18n.capital(smooth.core.i18n.long_date(st.today())), a.cut_top(HEAD), 18.0, 600, ui.c.text)
+    let _ = a.cut_top(6.0)
+    days(mut ui, st, a)
+}
+
+/// A week further, or a month if one is shown.
+priv fn step(st: smooth.shell.state.State, n: i64) -> smooth.shell.state.Act { .Day(if st.month { st.day.add_months(n) } else { st.day.add(n * 7) }) }
+priv fn days(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, area: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let a = area
+    let today = st.today()
+    let head = a.cut_top(34.0)
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), smooth.shell.g.RIGHT, smooth.core.i18n.tr("Later"), step(st, 1))
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), smooth.shell.g.LEFT, smooth.core.i18n.tr("Earlier"), step(st, -1))
+    if st.day != today { ui.button(head.cut_right(68.0).inset(2.0, 3.0), .None, smooth.core.i18n.tr("Today"), .Normal, .Day(today)) }
+    let title = "${smooth.core.i18n.month(st.day.m)} ${st.day.y}"
+    let t = head.cut_left(ui.p.measure(title, 14.0, 600) + 34.0)
+    ui.spot(t.inset(-4.0, 3.0), smooth.core.i18n.tr("Whole month"), 9.0, .Month)
+    let n = ui.last()
+    ui.out.spots[n].role = .Toggle(st.month)
+    ui.p.icon(smooth.shell.g.DOWN, t.cut_right(20.0), 10.0, c.dim)
+    ui.text(title, t, 14.0, 600, c.text)
+
+    let first = (if st.month { month_start(st) } else { st.day }).week_start(st.cfg.general.week_starts_monday)
+    let names = a.cut_top(22.0).columns(7, 4.0)
+    for i in 0..7u64 { ui.center(smooth.core.i18n.weekday_short(first.add(i.to_i64()).weekday()).replace(".", ""), names[i], 11.5, 400, c.faint) }
+    for week in 0..weeks(st) {
+        let cells = a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0)
+        for i in 0..7u64 { day(mut ui, st, first.add(week * 7 + i.to_i64()), cells[i].center(36.0, 36.0)) }
+    }
+    let _ = a.cut_top(8.0)
+    let list = st.agenda(st.day)
+    if list.is_empty() { ui.text(smooth.core.i18n.tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim) }
+    for i in 0..std.num.min(list.len(), 4) { entry(mut ui, st, list[i], a.cut_top(40.0).inset(0.0, 2.0), if i == 3 { list.len() - 4 } else { 0 }) }
+    let _ = a.cut_top(8.0)
+    let hint = smooth.core.i18n.tr(if st.day == today { "Add to today: lunch 13:00" } else { "Add to this day: lunch 13:00" })
+    ui.field(st, a.cut_top(40.0), .Agenda, hint, .Some(smooth.shell.g.ADD), 13.0)
+}
+/// One day: its number, and a dot for each thing planned.
+priv fn day(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, d: smooth.core.date.Date, q: smooth.shapes.Rect) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let on = d == st.day
+    if on { ui.gem(q, 12.0, c.accent) } else if d == st.today() { ui.p.stroke(q, 12.0, 1.5, c.accent) }
+    let col = if on { c.on_accent } else if st.month && d.m != st.day.m { c.faint } else { c.text }
+    ui.center("${d.d}", smooth.shapes.rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col)
+    let n = std.num.min(st.agenda(d).len(), 3)
+    for k in 0..n { ui.p.circle(q.cx() + (k.to_f32() - (n.to_f32() - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent }) }
+    ui.spot(q, smooth.core.i18n.long_date(d), 12.0, .Day(d))
+    let s = ui.last()
+    ui.out.spots[s].role = .Radio(on)
+}
+/// One thing planned. `more` others did not fit below it.
+priv fn entry(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, e: smooth.shell.state.Entry, row: smooth.shapes.Rect, more: u64) needs { smooth.shell.state.View } {
+    let c = ui.c
+    let r = row
+    ui.plate(r, 13.0, c.card)
+    let midnight = smooth.core.date.minutes(e.start) == 0 && (e.own is .Some(_) || (e.end > e.start && smooth.core.date.minutes(e.end) == 0))
+    let all_day = e.end - e.start >= 86400 || midnight
+    let past = if all_day { st.day < st.today() } else { std.num.max(e.end, e.start) < st.now }
+    ui.p.fill(smooth.shapes.rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent })
+    let _ = r.cut_left(18.0)
+    let when = if all_day { smooth.core.i18n.tr("All day") } else { st.clock(smooth.core.date.minutes(e.start)) }
+    ui.text(when, r.cut_left(62.0), 12.5, 600, c.dim)
+    if e.own is .Some(k) { ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), smooth.shell.g.CLOSE, smooth.core.i18n.tr("Delete"), .EventDelete(k)) }
+    if more > 0 { ui.right("+$more", r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim) }
+    let w = ui.p.measure(e.title, 13.0, 400).min(r.w)
+    ui.text(e.title, r, 13.0, 400, if past { c.dim } else { c.text })
+    if !e.place.is_empty() && r.w - w > 60.0 { ui.text(e.place, smooth.shapes.rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint) }
+}

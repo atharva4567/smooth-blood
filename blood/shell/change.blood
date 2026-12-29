@@ -7,7 +7,7 @@ pub enum Switch {
     WeekStartsMonday, ReplaceTaskbar, WinKey, AltTab, MediaKeys, ClipsKey, Updates, StepAside
     Marquee, AlbumColour
     AllScreens, ReserveSpace, Magnify, Labels
-    HomeMedia, HomeTimer, HomeStash, HomeTodo, HomeNotifications, HomeCalendar
+    HomeMedia, HomeTimer, HomeStash, HomeTodo, HomeNotifications
     FindFiles, Recent, AllApps
     DoNotDisturb, InPill, Codes, Shots
     T3, Codex, Warn, Clipboard
@@ -67,7 +67,6 @@ priv fn flip(mut c: smooth.core.config.Config, s: Switch) {
         .HomeStash => { c.home.stash = !c.home.stash }
         .HomeTodo => { c.home.todo = !c.home.todo }
         .HomeNotifications => { c.home.notifications = !c.home.notifications }
-        .HomeCalendar => { c.home.calendar = !c.home.calendar }
         .FindFiles => { c.search.files = !c.search.files }
         .Recent => { c.search.recent = !c.search.recent }
         .AllApps => { c.search.all_apps = !c.search.all_apps }

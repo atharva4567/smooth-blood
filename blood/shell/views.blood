@@ -39,6 +39,7 @@ pub fn title(st: smooth.shell.state.State, w: smooth.shell.state.What) -> str ne
         .Update => smooth.core.i18n.tr("New version")
         .Quick(_) => smooth.core.i18n.tr("Quick settings")
         .Weather => smooth.core.i18n.tr("Weather")
+        .Calendar => smooth.core.i18n.tr("Calendar")
         .Windows(id) => st.app_name(id)
         .Carried(h) => if st.win(h) is .Some(x) { x.title.clone() } else { "" }
         .Settings(_) => smooth.core.i18n.tr("Settings")
@@ -53,13 +54,13 @@ pub fn title(st: smooth.shell.state.State, w: smooth.shell.state.What) -> str ne
 pub fn topics(w: smooth.shell.state.What) -> u32 {
     match w {
         .Island(i) => match i {
-            .Pill => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS
+            .Pill => PILL | UPDATE | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS
             .Status => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY
             .Memory | .Cpu | .Disk | .Network => STATS
             _ => widget_topics(i)
         }
         .Widget(i) => widget_topics(i)
-        .Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE
+        .Home => MEDIA | TIMER | NOTES | ICONS | CLOCK | LISTS | EDIT | VIEW | UPDATE
         .Start => SEARCH | ICONS | APPS | EDIT | VIEW
         .Code => PILL | VIEW
         .Clips => LISTS | ICONS | EDIT | VIEW | CLOCK
@@ -68,6 +69,7 @@ pub fn topics(w: smooth.shell.state.What) -> u32 {
         .Switcher => VIEW | ICONS | EDIT
         .Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER
         .Weather => WEATHER
+        .Calendar => AGENDA | CLOCK | EDIT | VIEW
         .Windows(_) | .Carried(_) => APPS | ICONS
         .Menu(_) => VIEW
         .Tip(_) => 0
@@ -91,7 +93,8 @@ priv fn widget_topics(i: smooth.core.config.Island) -> u32 {
 pub fn key(st: smooth.shell.state.State, w: smooth.shell.state.What) -> str needs { smooth.win.Mem } {
     match w {
         .Island(i) => if i is .Pill { pill_key(st) } else { "" }
-        .Home => "home${tab_no(st.tab)} ${st.month}"
+        .Home => "home${tab_no(st.tab)}"
+        .Calendar => "calendar${st.month}"
         .Clips => "clips${st.sort}"
         .Start => if st.draft(.Search).is_empty() { "start" } else { "found" }
         .Update => "update${stage_no(st.update.stage)}"
@@ -119,6 +122,7 @@ pub fn size(st: smooth.shell.state.State, fonts: smooth.compose.Fonts, ctx: smoo
     match w {
         .Island(i) => smooth.shell.views.bar.size(st, fonts, ctx, i)
         .Home => smooth.shell.views.home.size(st, ctx)
+        .Calendar => smooth.shell.views.calendar.size(st, ctx)
         .Start => smooth.shell.views.start.size(st, ctx)
         .Code => smooth.shell.views.bar.CODE_SIZE
         .Clips => smooth.shell.views.clips.size(ctx)
@@ -152,7 +156,7 @@ pub fn radius(w: smooth.shell.state.What, h: f32) -> f32 {
         .Menu(_) => 18.0
         .Carried(_) => 15.0
         .Tip(_) => 11.0
-        .Widget(_) | .Weather | .Windows(_) => 24.0
+        .Widget(_) | .Weather | .Calendar | .Windows(_) => 24.0
         _ => 28.0
     }
 }
@@ -161,6 +165,7 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, w: smooth.
     match w {
         .Island(i) => smooth.shell.views.bar.draw(mut ui, st, i)
         .Home => smooth.shell.views.home.draw(mut ui, st)
+        .Calendar => smooth.shell.views.calendar.draw(mut ui, st)
         .Start => smooth.shell.views.start.draw(mut ui, st)
         .Code => smooth.shell.views.bar.code(mut ui, st)
         .Clips => smooth.shell.views.clips.draw(mut ui, st)
