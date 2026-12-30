@@ -15,20 +15,22 @@ pub struct Event {
     pub all_day: bool
 }
 
-@derive(Copy)
+/// A moment as it is written: what the clock shows, and whose clock that is.
 priv struct Stamp {
     at: i64
     whole_day: bool
+    /// The name of a time zone; empty when it is simply the time here.
+    zone: str
 }
 priv struct Raw {
     title: str = ""
     place: str = ""
     start: Option<Stamp> = .None
-    end: Option<i64> = .None
+    end: Option<Stamp> = .None
     rule: str = ""
-    skip: Vec<i64> = Vec.new()
+    skip: Vec<Stamp> = Vec.new()
     /// The moment this one stands in for.
-    instead: Option<i64> = .None
+    instead: Option<Stamp> = .None
     uid: str = ""
     cancelled: bool = false
 }
@@ -43,26 +45,166 @@ priv fn digits(s: str, from: u64, to: u64) -> Option<i64> {
     .Some(n)
 }
 
-/// `20261224T150000Z`, `20261224T150000`, `20261224`, as local seconds.
-priv fn stamp(v: str, to_local: i64 -> i64) -> Option<Stamp> {
+/// One line: `NAME;TZID=zone;X=y:value`. What is in quotation marks may have a `:` or `;` in it.
+priv struct Property {
+    name: str
+    zone: str
+    value: str
+}
+priv fn property(line: str) -> Option<Property> {
+    let parts: Vec<str> = []
+    let from: u64 = 0
+    let quoted = false
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c == '"' { quoted = !quoted }
+        if quoted || (c != ';' && c != ':') { continue }
+        parts.push(line[from..i].clone())
+        from = i + 1
+        if c == ':' { return .Some(Property { name: parts[0].ascii_upper_str(), zone: zone_in(parts), value: line[from..].clone() }) }
+    }
+    .None
+}
+priv fn zone_in(parts: Vec<str>) -> str {
+    for p in parts {
+        let kv = p.split_once("=") catch { _ => continue }
+        if std.text.eq_ignore_ascii_case(kv.before, "TZID") { return kv.after.replace("\"", "") }
+    }
+    ""
+}
+
+/// `20261224T150000Z`, `20261224T150000`, `20261224`.
+priv fn stamp(v: str, zone: str) -> Option<Stamp> {
     let y = digits(v, 0, 4) ?? 0
     let m = digits(v, 4, 6) ?? 0
     let d = digits(v, 6, 8) ?? 0
     if m < 1 || m > 12 || d < 1 { return .None }
     let day = smooth.core.date.Date.new(y, m.to_u8(), d.to_u8())
     if day.d > day.month_len() { return .None }
-    if v.len() < 15 { return .Some(Stamp { at: day.days() * DAY, whole_day: true }) }
+    // A whole day is the same day everywhere.
+    if v.len() < 15 { return .Some(Stamp { at: day.days() * DAY, whole_day: true, zone: "" }) }
     match (digits(v, 9, 11), digits(v, 11, 13), digits(v, 13, 15)) {
         (.Some(h), .Some(min), .Some(s)) => {
-            let t = day.days() * DAY + h * 3600 + min * 60 + s
-            .Some(Stamp { at: if v.ends_with("Z") { to_local(t) } else { t }, whole_day: false })
+            let at = day.days() * DAY + h * 3600 + min * 60 + s
+            .Some(Stamp { at, whole_day: false, zone: if v.ends_with("Z") { "UTC" } else { zone.clone() } })
         },
         _ => .None,
     }
 }
-priv fn moment(v: str, to_local: i64 -> i64) -> Option<i64> {
-    if stamp(v, to_local) is .Some(s) { .Some(s.at) } else { .None }
+
+/// A time zone as the calendar describes it: all the changes of its clocks, the earliest first.
+priv struct Zone {
+    name: str = ""
+    steps: Vec<Step> = Vec.new()
 }
+/// Seconds ahead of UTC before and after a change, and what the clock showed until then.
+@derive(Copy)
+priv struct Step {
+    at: i64
+    before: i64
+    after: i64
+}
+/// Changes that follow one rule: to summer time, or back.
+priv struct Change {
+    start: Option<Stamp> = .None
+    before: Option<i64> = .None
+    after: Option<i64> = .None
+    rule: str = ""
+    also: Vec<Stamp> = Vec.new()
+}
+/// `+0530`, `-080000`
+priv fn offset(v: str) -> Option<i64> {
+    let .Some(h) = digits(v, 1, 3) else { return .None }
+    let .Some(m) = digits(v, 3, 5) else { return .None }
+    let t = h * 3600 + m * 60 + (digits(v, 5, 7) ?? 0)
+    if v.starts_with("-") { .Some(-t) } else if v.starts_with("+") { .Some(t) } else { .None }
+}
+priv fn Zone.learn(mut z: Zone, c: Change, hi: i64) {
+    match (c.start, c.before, c.after) {
+        (.Some(s), .Some(before), .Some(after)) => {
+            z.steps.push(Step { at: s.at, before, after })
+            for x in c.also { z.steps.push(Step { at: x.at, before, after }) }
+            if c.rule.is_empty() { return }
+            for utc in repeat(c.rule, s.at, .Ahead(before), -NEVER, hi, [], { t => t }) { z.steps.push(Step { at: utc + before, before, after }) }
+        },
+        _ => (),
+    }
+}
+/// The time zones described in a calendar, as far as `hi`.
+priv fn zones(lines: Vec<str>, hi: i64) -> Vec<Zone> {
+    let out: Vec<Zone> = []
+    let cur = Zone {}
+    let change = Change {}
+    let open = false
+    for line in lines {
+        if !open && line != "BEGIN:VTIMEZONE" { continue }
+        let .Some(p) = property(line) else { continue }
+        match p.name {
+            "BEGIN" => {
+                change = Change {}
+                if p.value == "VTIMEZONE" { cur = Zone {} }
+                open = true
+            },
+            "END" => if p.value == "VTIMEZONE" {
+                cur.steps.sort_by { (a: Step, b: Step) -> Ordering => a.at.cmp(b.at) }
+                out.push(std.mem.replace(mut cur, Zone {}))
+                open = false
+            } else { cur.learn(change, hi) },
+            "TZID" => { cur.name = p.value.clone() },
+            "DTSTART" => { change.start = stamp(p.value, "") },
+            "TZOFFSETFROM" => { change.before = offset(p.value) },
+            "TZOFFSETTO" => { change.after = offset(p.value) },
+            "RRULE" => { change.rule = p.value.clone() },
+            "RDATE" => for v in p.value.split(",") {
+                if stamp(v, "") is .Some(s) { change.also.push(s) }
+            },
+            _ => (),
+        }
+    }
+    out
+}
+/// How far ahead of UTC it is there when the clock shows `t`.
+priv fn Zone.ahead(z: Zone, t: i64) -> i64 {
+    let i = z.steps.len()
+    while i > 0 {
+        i -= 1
+        let s = z.steps[i]
+        // In spring an hour is left out. A time in it is counted as if the clock had not changed yet.
+        if t >= s.at { return if t - s.at < s.after - s.before { s.before } else { s.after } }
+    }
+    if z.steps.is_empty() { 0 } else { z.steps[0].before }
+}
+
+/// Whose clock a time was read from.
+@derive(Copy)
+priv enum Clock {
+    Here
+    Utc
+    /// One of the zones.
+    There(u64)
+    /// Always so many seconds ahead of UTC.
+    Ahead(i64)
+}
+/// A zone that is not described and is not UTC is taken for the one the user is in.
+priv fn clock(zones: Vec<Zone>, name: str) -> Clock {
+    if name.is_empty() { return .Here }
+    if (zones.find_index { z => z.name == name && !z.steps.is_empty() }) is .Some(i) { return .There(i) }
+    match name.lower() {
+        "utc" | "gmt" | "etc/utc" | "etc/gmt" | "coordinated universal time" => .Utc,
+        _ => .Here,
+    }
+}
+/// What the clock here shows when that one shows `t`.
+priv fn here(t: i64, c: Clock, zones: Vec<Zone>, to_local: i64 -> i64) -> i64 {
+    match c {
+        .Here => t,
+        .Utc => to_local(t),
+        .There(i) => to_local(t - zones[i].ahead(t)),
+        .Ahead(n) => to_local(t - n),
+    }
+}
+
+priv fn local(s: Stamp, zones: Vec<Zone>, to_local: i64 -> i64) -> i64 { here(s.at, clock(zones, s.zone), zones, to_local) }
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
 pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date, to_local: i64 -> i64) -> Vec<Event> {
@@ -70,10 +212,10 @@ pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date,
     let cur = Raw {}
     let open = false
     let nested: i64 = 0
-    for line in text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "").lines() {
-        let part = line.split_once(":") catch { _ => continue }
-        let name = part.before.split(";")[0].ascii_upper_str()
-        let val = part.after.clone()
+    let lines = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "").lines()
+    for line in lines {
+        let .Some(p) = property(line) else { continue }
+        let (name, val) = (p.name.clone(), p.value.clone())
         if name == "BEGIN" && val == "VEVENT" {
             cur = Raw {}
             open = true
@@ -89,13 +231,13 @@ pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date,
         match name {
             "SUMMARY" => { cur.title = unescape(val) },
             "LOCATION" => { cur.place = unescape(val) },
-            "DTSTART" => { cur.start = stamp(val, to_local) },
-            "DTEND" => { cur.end = moment(val, to_local) },
+            "DTSTART" => { cur.start = stamp(val, p.zone) },
+            "DTEND" => { cur.end = stamp(val, p.zone) },
             "RRULE" => { cur.rule = val.clone() },
             "EXDATE" => for v in val.split(",") {
-                if moment(v, to_local) is .Some(t) { cur.skip.push(t) }
+                if stamp(v, p.zone) is .Some(s) { cur.skip.push(s) }
             },
-            "RECURRENCE-ID" => { cur.instead = moment(val, to_local) },
+            "RECURRENCE-ID" => { cur.instead = stamp(val, p.zone) },
             "UID" => { cur.uid = val.clone() },
             "STATUS" => { cur.cancelled = std.text.eq_ignore_ascii_case(val, "CANCELLED") },
             _ => (),
@@ -103,18 +245,27 @@ pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date,
     }
     let lo = from.days() * DAY
     let hi = to.days() * DAY
+    // Zones can be described after the events that are in them.
+    let zones = zones(lines, hi + APART)
+    let moved: Vec<(str, i64)> = []
+    for r in raws { if r.instead is .Some(s) { moved.push((r.uid.clone(), local(s, zones, to_local))) } }
     let out: Vec<Event> = []
     for r in raws {
         let .Some(first) = r.start else { continue }
         if r.cancelled { continue }
-        let start = first.at
-        let end = r.end ?? (start + (if first.whole_day { DAY } else { 0 }))
+        let start = local(first, zones, to_local)
+        let end = if r.end is .Some(e) { local(e, zones, to_local) } else { start + (if first.whole_day { DAY } else { 0 }) }
         let len = std.num.max(end - start, 0)
+        let skip: Vec<i64> = []
+        for s in r.skip { skip.push(local(s, zones, to_local)) }
         let times: Vec<i64> = [start]
-        if !r.rule.is_empty() && r.instead is .None { times = repeat(r.rule, start, lo - len, hi, to_local) }
+        if !r.rule.is_empty() && r.instead is .None {
+            // It repeats by the clock it was made for, which may change to summer time on another day than the one here.
+            times = repeat(r.rule, first.at, clock(zones, first.zone), lo - len, hi, zones, to_local)
+        }
         for s in times {
-            if s >= hi || (s + len <= lo && s < lo) || r.skip.contains(s) { continue }
-            if r.instead is .None && raws.any({ m => m.uid == r.uid && m.instead == .Some(s) }) { continue }
+            if s >= hi || (s + len <= lo && s < lo) || skip.contains(s) { continue }
+            if r.instead is .None && moved.any({ m => m.0 == r.uid && m.1 == s }) { continue }
             out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day: first.whole_day })
         }
     }
@@ -122,27 +273,63 @@ pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date,
     out
 }
 
-/// `2TU` or `-1FR`: which one of the month, and the day of the week.
+/// `2TU` or `-1FR`: which one of the month, and the day of the week. 0 is every one.
 @derive(Copy)
 priv struct ByDay {
     nth: i64
     day: u64
 }
+/// Which days count.
+priv struct Days {
+    week: Vec<ByDay>
+    /// From 1, or from the end with -1 as the last day.
+    month: Vec<i64>
+    months: Vec<i64>
+}
+/// `n`: its place, from 1, among the `len` days that are looked at: a month or a year.
+priv fn Days.has(w: Days, d: smooth.core.date.Date, n: i64, len: i64) -> bool {
+    if !w.months.is_empty() && !w.months.contains(d.m.to_i64()) { return false }
+    if !w.month.is_empty() && !w.month.contains(n) && !w.month.contains(n - len - 1) { return false }
+    let day = d.weekday()
+    w.week.is_empty() || w.week.any { b => b.day == day && (b.nth == 0 || b.nth == (n - 1) / 7 + 1 || b.nth == -((len - n) / 7 + 1)) }
+}
+/// Those of the `len` days from `first` that count.
+priv fn Days.among(w: Days, first: smooth.core.date.Date, len: i64) -> Vec<smooth.core.date.Date> {
+    let out: Vec<smooth.core.date.Date> = []
+    for n in 0i64..len {
+        let d = first.add(n)
+        if w.has(d, n + 1, len) { out.push(d) }
+    }
+    out
+}
+
+/// No two clocks in the world are further apart than this.
+const APART: i64 = 2 * DAY
 priv struct Rule {
     start: i64
+    clock: Clock
     until: i64
+    /// `until` is a moment, not what the clock of the rule shows.
+    exact: bool
     lo: i64
     hi: i64
     left: i64
     out: Vec<i64>
 }
 /// Takes a day if it counts. Is it worth going on?
-priv fn Rule.emit(mut r: Rule, d: smooth.core.date.Date) -> bool {
+priv fn Rule.emit(mut r: Rule, d: smooth.core.date.Date, zones: Vec<Zone>, to_local: i64 -> i64) -> bool {
     let t = d.days() * DAY + r.start.rem_floor(DAY)
     if t < r.start { return true }
-    if t > r.until || t >= r.hi || r.left <= 0 { return false }
+    if r.left <= 0 { return false }
+    // Years ago it only has to be counted, wherever it was.
+    if t < r.lo - APART && t < r.until - APART {
+        r.left -= 1
+        return true
+    }
+    let s = here(t, r.clock, zones, to_local)
+    if s >= r.hi || (if r.exact { s } else { t }) > r.until { return false }
     r.left -= 1
-    if t >= r.lo { r.out.push(t) }
+    if s >= r.lo { r.out.push(s) }
     true
 }
 priv fn part(rule: str, key: str) -> Option<str> {
@@ -154,6 +341,11 @@ priv fn part(rule: str, key: str) -> Option<str> {
 }
 priv fn count(rule: str, key: str, other: i64) -> i64 {
     std.num.parse_i64(part(rule, key) ?? "") catch { _ => other }
+}
+priv fn numbers(rule: str, key: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for x in (part(rule, key) ?? "").split(",") { out.push(std.num.clamp(std.num.parse_i64(x) catch { _ => continue }, -1000, 1000)) }
+    out
 }
 priv fn by_days(rule: str) -> Vec<ByDay> {
     let out: Vec<ByDay> = []
@@ -168,56 +360,70 @@ priv fn by_days(rule: str) -> Vec<ByDay> {
     out
 }
 
-/// The moments of a rule that fall into `lo..hi`.
-priv fn repeat(rule: str, start: i64, lo: i64, hi: i64, to_local: i64 -> i64) -> Vec<i64> {
+/// The moments of a rule that fall into `lo..hi`, by the clock here. `start` is what `clock` shows.
+priv fn repeat(rule: str, start: i64, clock: Clock, lo: i64, hi: i64, zones: Vec<Zone>, to_local: i64 -> i64) -> Vec<i64> {
     // More than a hundred years at once is never.
     let step = std.num.clamp(count(rule, "INTERVAL", 1), 1, 40_000)
-    let until = NEVER
-    if part(rule, "UNTIL") is .Some(v) && stamp(v, to_local) is .Some(s) { until = if s.whole_day { s.at + DAY - 1 } else { s.at } }
-    let r = Rule { start, until, lo, hi, left: count(rule, "COUNT", NEVER), out: [] }
+    let r = Rule { start, clock, until: NEVER, exact: false, lo, hi, left: count(rule, "COUNT", NEVER), out: [] }
+    if part(rule, "UNTIL") is .Some(v) && stamp(v, "") is .Some(s) {
+        r.exact = !s.zone.is_empty()
+        r.until = if s.whole_day { s.at + DAY - 1 } else if r.exact { to_local(s.at) } else { s.at }
+    }
     let d0 = smooth.core.date.Date.of(start)
-    let by = by_days(rule)
+    let days = Days { week: by_days(rule), month: numbers(rule, "BYMONTHDAY"), months: numbers(rule, "BYMONTH") }
+    let which = numbers(rule, "BYSETPOS")
     let freq = part(rule, "FREQ") ?? ""
+    let whole_year = false
+    // What a rule leaves open is as it was the first time.
+    match freq {
+        "DAILY" => { for b in mut days.week { b.nth = 0 } },
+        "WEEKLY" => {
+            for b in mut days.week { b.nth = 0 }
+            days.month = []
+            if days.week.is_empty() { days.week.push(ByDay { nth: 0, day: d0.weekday() }) }
+        },
+        "MONTHLY" => { if days.week.is_empty() && days.month.is_empty() { days.month.push(d0.d.to_i64()) } },
+        "YEARLY" => {
+            whole_year = !days.week.is_empty() && days.month.is_empty() && days.months.is_empty()
+            if days.week.is_empty() && days.month.is_empty() {
+                days.month.push(d0.d.to_i64())
+                if days.months.is_empty() { days.months.push(d0.m.to_i64()) }
+            }
+        },
+        _ => {
+            r.emit(d0, zones, to_local)
+            return r.out
+        },
+    }
     // Bounded: 200 years of daily events.
     for i in 0i64..73_000 {
         let k = i * step
-        let go = match freq {
-            "DAILY" => r.emit(d0.add(k)),
-            "WEEKLY" => if by.is_empty() { r.emit(d0.add(7 * k)) } else {
-                let monday = d0.week_start(true).add(7 * k)
-                let on = true
-                for w in 0u64..7 {
-                    for b in by {
-                        if on && b.day == w { on = r.emit(monday.add(w.to_i64())) }
-                    }
+        let first = match freq {
+            "DAILY" => d0.add(k),
+            "WEEKLY" => d0.week_start(true).add(7 * k),
+            "MONTHLY" => smooth.core.date.Date { d: 1, ..d0 }.add_months(k),
+            _ => smooth.core.date.Date.new(d0.y + k, 1, 1),
+        }
+        if first.days() * DAY > hi + APART { break }
+        let round: Vec<smooth.core.date.Date> = match freq {
+            "DAILY" => if days.has(first, first.d.to_i64(), first.month_len().to_i64()) { [first] } else { [] },
+            "WEEKLY" => days.among(first, 7),
+            "MONTHLY" => days.among(first, first.month_len().to_i64()),
+            _ => if whole_year { days.among(first, smooth.core.date.Date { y: first.y + 1, ..first }.days() - first.days()) } else {
+                let all: Vec<smooth.core.date.Date> = []
+                for m in 0i64..12 {
+                    let month = first.add_months(m)
+                    if days.months.is_empty() || days.months.contains(m + 1) { all.append_move(days.among(month, month.month_len().to_i64())) }
                 }
-                on
-            },
-            "MONTHLY" => {
-                let first = smooth.core.date.Date { d: 1, ..d0 }.add_months(k)
-                if by.is_empty() {
-                    if d0.d <= first.month_len() { r.emit(smooth.core.date.Date { d: d0.d, ..first }) } else { first.days() * DAY < hi }
-                } else {
-                    let len = first.month_len().to_i64()
-                    let on = true
-                    for b in by {
-                        let lead = (b.day.to_i64() - first.weekday().to_i64()).rem_floor(7)
-                        let day = if b.nth >= 0 { lead + 7 * (std.num.max(b.nth, 1) - 1) } else { lead + 7 * ((len - 1 - lead) / 7) + 7 * (b.nth + 1) }
-                        if on && day >= 0 && day < len { on = r.emit(first.add(day)) }
-                    }
-                    on && first.days() * DAY < hi
-                }
-            },
-            "YEARLY" => {
-                let d = smooth.core.date.Date { y: d0.y + k, ..d0 }
-                if d.d <= d.month_len() { r.emit(d) } else { true }
-            },
-            _ => {
-                r.emit(d0)
-                false
+                all
             },
         }
-        if !go { break }
+        for at in 0..round.len() {
+            let n = at.to_i64()
+            // Only the second one of them, or the last one.
+            if !which.is_empty() && !which.contains(n + 1) && !which.contains(n - round.len().to_i64()) { continue }
+            if !r.emit(round[at], zones, to_local) { return r.out }
+        }
     }
     r.out
 }

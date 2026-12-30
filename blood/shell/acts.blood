@@ -401,8 +401,8 @@ pub fn App.submit(mut a: App, f: smooth.shell.state.Field) needs { World } {
         .Todo | .Agenda => {
             let today = a.st.today()
             let .Some(e) = smooth.core.quickadd.parse(text, today) else { return }
-            // On another day's page a day has to be named only to mean a different one.
-            let day = if f is .Agenda && e.day == today { a.st.day } else { e.day }
+            // What is written on the page of a day is for that day, unless it names another.
+            let day = e.day ?? (if f is .Agenda { a.st.day } else { today })
             if f is .Todo && e.minutes is .None {
                 a.st.todos.push(smooth.core.store.Todo { text: e.title.clone(), done: false, day })
                 a.todos_changed()

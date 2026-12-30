@@ -34,6 +34,95 @@ test "rules" {
     assert one("FREQ=SECONDLY", "20261224T100000", day(2026, 12, 24), 1).len() == 1
 }
 
+/// Only the days of the month, in one string.
+priv fn dates(rule: str, start: str, from: smooth.core.date.Date, days: i64) -> str {
+    let out: Vec<str> = []
+    for x in one(rule, start, from, days) { out.push(x[7..12].clone()) }
+    std.text.join(out, " ")
+}
+
+test "a weekday without a number is every one of the month" {
+    assert dates("FREQ=MONTHLY;BYDAY=MO", "20261207T100000", day(2026, 12, 1), 31) == "12-07 12-14 12-21 12-28"
+    assert dates("FREQ=MONTHLY;BYDAY=TU,MO;COUNT=3", "20261207T100000", day(2026, 12, 1), 31) == "12-07 12-08 12-14"
+    // Those with a number are still one each, whatever order they are written in.
+    assert dates("FREQ=MONTHLY;BYDAY=-1FR,2TU", "20261201T100000", day(2026, 12, 1), 31) == "12-08 12-25"
+    assert dates("FREQ=MONTHLY;BYDAY=5MO", "20261101T100000", day(2026, 11, 1), 92) == "11-30"
+    // Outlook says "the second Monday" and "the last working day" like this.
+    assert dates("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2", "20261201T100000", day(2026, 12, 1), 62) == "12-14 01-11"
+    assert dates("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", "20261001T100000", day(2026, 10, 1), 92) == "10-30 11-30 12-31"
+    // A day of the month as well: Friday the 13th.
+    assert dates("FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13", "20260101T100000", day(2026, 1, 1), 365) == "02-13 03-13 11-13"
+    assert dates("FREQ=MONTHLY;BYMONTHDAY=1,-1", "20261101T100000", day(2026, 11, 1), 61) == "11-01 11-30 12-01 12-31"
+}
+
+test "every day, but only on some days" {
+    assert dates("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", "20261207T100000", day(2026, 12, 7), 7) == "12-07 12-08 12-09 12-10 12-11"
+    // A day that does not count is not counted.
+    assert dates("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;COUNT=6", "20261210T100000", day(2026, 12, 1), 31) == "12-10 12-11 12-14 12-15 12-16 12-17"
+    assert dates("FREQ=DAILY;INTERVAL=2;BYDAY=MO,FR", "20261207T100000", day(2026, 12, 7), 14) == "12-07 12-11"
+    // Never, and that is found out in time.
+    assert dates("FREQ=DAILY;INTERVAL=7;BYDAY=TU", "20261207T100000", day(2026, 12, 1), 31) == ""
+    assert dates("FREQ=DAILY;BYMONTH=1", "20261230T100000", day(2026, 12, 1), 34) == "01-01 01-02 01-03"
+}
+
+test "every year on a weekday" {
+    assert dates("FREQ=YEARLY;BYMONTH=11;BYDAY=4TH", "20211125T100000", day(2026, 11, 1), 30) == "11-26"
+    assert dates("FREQ=YEARLY;BYDAY=MO;BYMONTH=9;BYSETPOS=1", "20210906T100000", day(2026, 9, 1), 30) == "09-07"
+    assert dates("FREQ=YEARLY;BYMONTH=3,6", "20250315T100000", day(2026, 1, 1), 365) == "03-15 06-15"
+    assert dates("FREQ=YEARLY", "20240229T100000", day(2025, 1, 1), 1500) == "02-29"
+}
+
+const NEW_YORK: str = "BEGIN:VTIMEZONE\nTZID:America/New_York\nBEGIN:DAYLIGHT\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nTZNAME:EDT\nDTSTART:19700308T020000\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\nEND:DAYLIGHT\nBEGIN:STANDARD\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nTZNAME:EST\nDTSTART:19701101T020000\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\nEND:STANDARD\nEND:VTIMEZONE\n"
+/// The clock in Warsaw in 2026, with its summer time.
+priv fn warsaw(text: str, from: smooth.core.date.Date, days: i64) -> Vec<str> {
+    let (spring, autumn) = (day(2026, 3, 29).at(60), day(2026, 10, 25).at(60))
+    let out: Vec<str> = []
+    for e in events(text, from, from.add(days), { u => u + (if u >= spring && u < autumn { 7200 } else { 3600 }) }) {
+        out.push("${smooth.core.date.Date.of(e.start).key()[5..]} ${smooth.core.date.clock(smooth.core.date.minutes(e.start), true)}-${smooth.core.date.clock(smooth.core.date.minutes(e.end), true)}")
+    }
+    out
+}
+priv fn meeting(body: str) -> str { "BEGIN:VEVENT\nUID:m\n$body\nEND:VEVENT\n" }
+
+test "a time belongs to its time zone" {
+    let d = day(2026, 12, 24)
+    for z in ["UTC", "Etc/UTC", "\"UTC\""] { assert list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART;TZID=$z:20261224T130000\nEND:VEVENT", d, 1) == ["x 2026-12-24 14:00"] }
+    // Where nobody says what a zone is, its times are taken as they stand.
+    assert list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART;TZID=Nowhere:20261224T130000\nEND:VEVENT", d, 1) == ["x 2026-12-24 13:00"]
+    // Winter, summer, and the three weeks in which only New York has summer time.
+    for (on, at) in [("20260115", "01-15 15:00-16:00"), ("20260315", "03-15 14:00-15:00"), ("20260715", "07-15 15:00-16:00"), ("20261028", "10-28 14:00-15:00")] {
+        let t = "$NEW_YORK${meeting("DTSTART;TZID=America/New_York:${on}T090000\nDTEND;TZID=America/New_York:${on}T100000")}"
+        assert warsaw(t, day(2026, 1, 1), 365) == [at.clone()]
+    }
+    // The end can be somewhere else, and the description of the zone can come last.
+    assert warsaw("${meeting("DTSTART;TZID=America/New_York:20260715T090000\nDTEND:20260715T143000Z")}$NEW_YORK", day(2026, 7, 1), 31) == ["07-15 15:00-16:30"]
+    // Evening there is the next day here.
+    assert warsaw("$NEW_YORK${meeting("DTSTART;TZID=America/New_York:20261224T200000")}", day(2026, 12, 25), 1) == ["12-25 2:00-2:00"]
+}
+
+test "what repeats in another time zone follows its clock" {
+    let weekly = meeting("DTSTART;TZID=America/New_York:20260302T090000\nDTEND;TZID=America/New_York:20260302T100000\nRRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260406T130000Z")
+    assert warsaw("$NEW_YORK$weekly", day(2026, 3, 1), 60) == ["03-02 15:00-16:00", "03-09 14:00-15:00", "03-16 14:00-15:00", "03-23 14:00-15:00", "03-30 15:00-16:00", "04-06 15:00-16:00"]
+    // Monday evening there, so Tuesday here.
+    let late = meeting("DTSTART;TZID=America/New_York:20261207T200000\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=2")
+    assert warsaw("$NEW_YORK$late", day(2026, 12, 1), 31) == ["12-08 2:00-2:00", "12-15 2:00-2:00"]
+    // One left out and one moved, each said in a different way.
+    let odd = meeting("DTSTART;TZID=America/New_York:20260302T090000\nRRULE:FREQ=WEEKLY;COUNT=4\nEXDATE;TZID=America/New_York:20260309T090000")
+    let moved = meeting("RECURRENCE-ID:20260316T130000Z\nDTSTART;TZID=America/New_York:20260317T110000")
+    assert warsaw("$NEW_YORK$odd$moved", day(2026, 3, 1), 60) == ["03-02 15:00-15:00", "03-17 16:00-16:00", "03-23 14:00-14:00"]
+}
+
+test "zones the way Outlook writes them" {
+    let zone = "BEGIN:VTIMEZONE\nTZID:(UTC-05:00) Eastern Time (US & Canada)\nBEGIN:STANDARD\nDTSTART:16010101T020000\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nRRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=1SU;BYMONTH=11\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:16010101T020000\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nRRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=2SU;BYMONTH=3\nEND:DAYLIGHT\nEND:VTIMEZONE\n"
+    let t = "$zone${meeting("DTSTART;TZID=\"(UTC-05:00) Eastern Time (US & Canada)\":20260315T090000")}"
+    assert warsaw(t, day(2026, 3, 1), 31) == ["03-15 14:00-14:00"]
+    // One that never changes its clocks, and one whose changes are only listed.
+    let fixed = "BEGIN:VTIMEZONE\nTZID:India\nBEGIN:STANDARD\nDTSTART:16010101T000000\nTZOFFSETFROM:+0530\nTZOFFSETTO:+0530\nEND:STANDARD\nEND:VTIMEZONE\n"
+    assert warsaw("$fixed${meeting("DTSTART;TZID=India:20260715T173000")}", day(2026, 7, 1), 31) == ["07-15 14:00-14:00"]
+    let listed = "BEGIN:VTIMEZONE\nTZID:L\nBEGIN:STANDARD\nDTSTART:20251102T020000\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nRDATE:20261101T020000\nEND:STANDARD\nBEGIN:DAYLIGHT\nDTSTART:20260308T020000\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nEND:DAYLIGHT\nEND:VTIMEZONE\n"
+    assert warsaw("$listed${meeting("DTSTART;TZID=L:20260715T090000")}${meeting("DTSTART;TZID=L:20261215T090000")}", day(2026, 7, 1), 180) == ["07-15 15:00-15:00", "12-15 15:00-15:00"]
+}
+
 test "garbage is harmless" {
     assert events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", day(2026, 1, 1), day(2026, 2, 1), { x => x }).is_empty()
 }

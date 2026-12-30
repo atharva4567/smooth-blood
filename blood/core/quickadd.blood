@@ -4,7 +4,8 @@ namespace smooth.core.quickadd
 @derive(Eq, Show)
 pub struct Entry {
     pub title: str
-    pub day: smooth.core.date.Date
+    /// `None` when nobody said, which is not the same as today.
+    pub day: Option<smooth.core.date.Date>
     /// Minutes after midnight. `None` means a thing to do, not an appointment.
     pub minutes: Option<i64>
 }
@@ -24,7 +25,9 @@ priv fn weekday(w: str) -> Option<i64> {
     }
 }
 
+/// Digits and nothing else: `-5` is not a time, nor is `+5`.
 priv fn whole(s: str) -> Option<i64> {
+    if s.is_empty() || s.skip_bytes(0, std.text.is_ascii_digit) != s.len() { return .None }
     let v = std.num.parse_i64(s) catch { _ => return .None }
     .Some(v)
 }
@@ -71,7 +74,7 @@ priv fn day_of(low: str, today: smooth.core.date.Date) -> Option<smooth.core.dat
 }
 
 pub fn parse(text: str, today: smooth.core.date.Date) -> Option<Entry> {
-    let day = today
+    let day: Option<smooth.core.date.Date> = .None
     let minutes: Option<i64> = .None
     let words: Vec<str> = []
     let toks = text.split_whitespace()
@@ -95,8 +98,8 @@ pub fn parse(text: str, today: smooth.core.date.Date) -> Option<Entry> {
                 continue
             }
         }
-        if day == today && day_of(low, today) is .Some(d) {
-            day = d
+        if day is .None && day_of(low, today) is .Some(d) {
+            day = .Some(d)
             drop_joiner(mut words)
             continue
         }
@@ -128,42 +131,50 @@ priv fn drop_joiner(mut words: Vec<str>) {
 pub fn duration(text: str) -> Option<i64> {
     let t = text.trim().lower()
     if whole(t) is .Some(m) { return if m >= 1 && m <= 1440 { .Some(m * 60) } else { .None } }
-    let v = if t.contains(":") { colon(t) catch { _ => return .None } } else { units(t) catch { _ => return .None } }
+    let .Some(v) = (if t.contains(":") { colon(t) } else { units(t) }) else { return .None }
     if v > 0 && v <= LONGEST { .Some(v) } else { .None }
 }
 
-priv fn colon(t: str) -> i64 fails { std.Malformed, std.Overflow, NotFound } {
-    let p = t.split_once(":")?
-    let s = std.num.parse_i64(p.after.trim())?
-    std.num.parse_i64(p.before.trim())?.checked_mul(60)?.checked_add(s)?
+priv fn colon(t: str) -> Option<i64> {
+    let p = t.split_once(":") catch { _ => return .None }
+    let .Some(m) = whole(p.before.trim()) else { return .None }
+    let .Some(s) = whole(p.after.trim()) else { return .None }
+    // Too long to add up is too long anyway.
+    if m > LONGEST || s > LONGEST { .None } else { .Some(m * 60 + s) }
 }
 
-priv fn units(t: str) -> i64 fails { std.Malformed, std.Overflow, NotFound } {
+/// Numbers with a unit behind each, which may end in a point or a comma. Anything else is not
+/// understood: to leave out the point in a number would make 15 hours of `1.5h`.
+priv fn units(t: str) -> Option<i64> {
     let total: i64 = 0
-    let num = ""
-    let unit = ""
-    for c in t.chars() {
-        if c >= '0' && c <= '9' {
-            if !unit.is_empty() {
-                total = total.checked_add(amount(num, unit)?)?
-                num = ""
-                unit = ""
-            }
-            num.push_scalar(c)
-        } else if std.text.is_alphabetic(c) {
-            unit.push_scalar(c)
+    let i: u64 = 0
+    while i < t.len() {
+        let digits = t.skip_bytes(i, std.text.is_ascii_digit)
+        let .Some(n) = whole(t[i..digits]) else { return .None }
+        let from = t.skip_bytes(digits, is_space)
+        let to = t.skip_bytes(from, is_unit)
+        let .Some(k) = unit(t[from..to]) else { return .None }
+        if n > LONGEST { return .None }
+        total += n * k
+        if total > LONGEST { return .None }
+        i = t.skip_bytes(to, is_space)
+        if i == to && i < t.len() && (t.byte(i) == '.' || t.byte(i) == ',') {
+            i = t.skip_bytes(to + 1, is_space)
+            // `1h .5m` and `1h.5m` are not five minutes.
+            if i == to + 1 && i < t.len() { return .None }
         }
     }
-    if num.is_empty() && unit.is_empty() { return total }
-    total.checked_add(amount(num, unit)?)?
+    .Some(total)
 }
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\t' }
+priv fn is_unit(b: u8) -> bool { b >= 'a' && b <= 'z' }
 
-priv fn amount(num: str, unit: str) -> i64 fails { std.Malformed, std.Overflow, NotFound } {
-    let k: i64 = match unit {
-        "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-        "m" | "min" | "mins" | "minutes" | "minut" => 60,
-        "s" | "sec" | "secs" | "sek" => 1,
-        _ => fail NotFound {},
+/// How many seconds it is.
+priv fn unit(name: str) -> Option<i64> {
+    match name {
+        "h" | "hr" | "hour" | "hours" | "godz" | "g" => .Some(3600),
+        "m" | "min" | "mins" | "minutes" | "minut" => .Some(60),
+        "s" | "sec" | "secs" | "sek" => .Some(1),
+        _ => .None,
     }
-    std.num.parse_i64(num)?.checked_mul(k)?
 }
