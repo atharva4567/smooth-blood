@@ -371,9 +371,9 @@ priv fn ai(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State
         let _ = row(mut l, ui, "T3 Code", smooth.core.i18n.tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0)
     }
     if st.claude_ready {
-        let _ = row(mut l, ui, "Claude Code", smooth.core.i18n.tr("Connected: limits update while you use it"), 0.0)
+        let _ = row(mut l, ui, "Claude Code", smooth.core.i18n.tr("Connected: it is asked how much is left"), 0.0)
     } else {
-        button(mut l, mut ui, "Claude Code", smooth.core.i18n.tr("Reads your limits from its status line, never your account"), smooth.core.i18n.tr("Connect"), .ClaudeSetup)
+        button(mut l, mut ui, "Claude Code", smooth.core.i18n.tr("Asks Claude Code how much is left, and never sees your sign-in"), smooth.core.i18n.tr("Connect"), .ClaudeSetup)
     }
     toggle(mut l, mut ui, "Codex", smooth.core.i18n.tr("Asks Codex, and reads what it writes down on this PC"), cfg.codex, .Codex)
     for i in 0..cfg.sources.len() {

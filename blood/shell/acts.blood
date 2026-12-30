@@ -302,8 +302,9 @@ pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } 
         .ClaudeSetup => {
             let wrong = ""
             smooth.shell.install.claude_setup() catch { e => { wrong = e.text.clone() } }
-            if wrong.is_empty() { a.say("Claude Code", smooth.core.i18n.tr("Connected. The limits appear after its next answer.")) } else { a.say(smooth.core.i18n.tr("That did not work"), wrong) }
+            if wrong.is_empty() { a.say("Claude Code", smooth.core.i18n.tr("Connected. The limits appear in a moment.")) } else { a.say(smooth.core.i18n.tr("That did not work"), wrong) }
             a.st.claude_ready = smooth.shell.install.claude_ready()
+            smooth.shell.jobs.read_limits(a.to.limits, a.st.cfg.ai, !a.run.hands_off, true)
             a.dirty |= smooth.shell.views.VIEW | smooth.shell.views.LIMITS
         }
         .LookForUpdate => a.look_for_update()

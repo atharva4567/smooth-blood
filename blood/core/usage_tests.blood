@@ -10,6 +10,15 @@ test "reads Claude" {
     assert claude("nope", 0) is .None
 }
 
+test "reads what Claude Code answers" {
+    let .Some(p) = claude_answer(r#"{"type":"control_response","response":{"subtype":"success","request_id":"2","response":{"subscription_type":"team","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":22,"resets_at":"1970-01-01T05:00:00+00:00"},"seven_day":{"utilization":35.5,"resets_at":"1970-01-05T08:00:00.250+00:00"},"seven_day_opus":null}}}}"#, 7) else { fail NotFound {} }
+    assert p.id == "claude" && p.seen == 7
+    assert p.windows == [win(22.0, 18000, 18000), win(35.5, 4 * DAY + 8 * 3600, 7 * DAY)]
+    let .Some(p) = claude_answer(r#"{"response":{"response":{"rate_limits":{"five_hour":{"utilization":0,"resets_at":null},"seven_day":null}}}}"#, 7) else { fail NotFound {} }
+    assert p.windows == [win(0.0, 0, 18000)]
+    for bad in ["", "{}", r#"{"response":{"subtype":"error","error":"rate_limits"}}"#, r#"{"response":{"response":{"rate_limits_available":false,"rate_limits":null}}}"#] { assert claude_answer(bad, 0) is .None }
+}
+
 test "reads the last Codex line" {
     let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits"
     let .Some(p) = codex(f, 100) else { fail NotFound {} }

@@ -479,7 +479,7 @@ pub fn on_limits(p: u64) -> u32 {
             com(smooth.win.COINIT_MULTITHREADED)
             let q = smooth.win.Queue { p }
             let kept: Vec<Kept> = []
-            let live = Live {}
+            let (codex, claude) = (Live {}, Live {})
             while q.wait(smooth.win.FOREVER) is .Some((_, first)) {
                 let text = first
                 let hurry = false
@@ -491,7 +491,7 @@ pub fn on_limits(p: u64) -> u32 {
                 let cfg: Option<Where> = decoded(text)
                 if cfg is .Some(cfg) {
                     if hurry { cfg.fresh = true }
-                    smooth.win.tell(LIMITS, std.json.encode(found(cfg, mut kept, mut live)))
+                    smooth.win.tell(LIMITS, std.json.encode(found(cfg, mut kept, mut codex, mut claude)))
                 }
                 smooth.win.Pool.drain(0)
             }
@@ -516,33 +516,57 @@ priv fn age(p: str) -> Option<i64> needs { std.sys.Fs } {
 }
 priv fn text_of(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) ?? "" }
 
-/// What Codex said last, and when it was asked.
+/// What a program said last, and when it was asked.
 priv struct Live { at: Option<u64> = .None, plan: Option<smooth.core.usage.Plan> = .None }
-/// Its files only know what was used on this computer, and only once an answer is complete; Codex
+/// The files of Codex only know what was used on this computer, and only once an answer is complete; Codex
 /// itself knows everything. It is asked at most every five minutes, or when somebody looks.
 priv fn live_codex(mut live: Live, fresh: bool) needs { smooth.win.Os } {
-    let now = smooth.win.now()
-    let pause: u64 = if fresh { 20_000_000_000 } else { 290_000_000_000 }
-    if live.at is .Some(t) { if now - t < pause { return } }
-    live.at = .Some(now)
+    if !live.due(if fresh { 20 } else { 290 }) { return }
     let .Some(exe) = codex_exe() else { return }
     let hello = r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"light","title":"Light","version":"OWN"}}}"#.replace("OWN", "${smooth.core.release.OWN}")
     let text = "$hello\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}\n"
     let said = smooth.shell.process.ask(smooth.shell.process.line(exe, ["app-server"]), text, "\"rateLimits\":", 15_000)
     if said is .Some(l) { if smooth.core.usage.codex_answer(l, smooth.platform.util.now()) is .Some(p) { live.plan = .Some(p) } }
 }
-priv fn codex_exe() -> Option<str> needs { smooth.win.Os } {
+/// Its status line only runs in a terminal, so somebody who uses it in the Claude app or an editor
+/// would never see a number. Claude Code itself also answers apps, without a chat and for nothing.
+/// It takes some seconds to start, hence less often than Codex.
+priv fn live_claude(mut live: Live, fresh: bool) needs { smooth.win.Os } {
+    if !live.due(if fresh { 60 } else { 590 }) { return }
+    let .Some(exe) = claude_exe() else { return }
+    // No tools, servers, settings or hooks, and nothing is kept: it is only asked for a number.
+    let args: Vec<str> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--tools", ""]
+    let text = "{\"type\":\"control_request\",\"request_id\":\"1\",\"request\":{\"subtype\":\"initialize\"}}\n{\"type\":\"control_request\",\"request_id\":\"2\",\"request\":{\"subtype\":\"get_usage\"}}\n"
+    let said = smooth.shell.process.ask(smooth.shell.process.line(exe, args), text, "\"rate_limits\":", 25_000)
+    if said is .Some(l) { if smooth.core.usage.claude_answer(l, smooth.platform.util.now()) is .Some(p) { live.plan = .Some(p) } }
+}
+/// Whether it is time to ask again, which it then counts as done.
+priv fn Live.due(mut live: Live, pause: u64) -> bool needs { smooth.win.Os } {
+    let now = smooth.win.now()
+    if live.at is .Some(t) { if now - t < pause * 1_000_000_000 { return false } }
+    live.at = .Some(now)
+    true
+}
+priv fn codex_exe() -> Option<str> needs { smooth.win.Os } { program(r".codex\packages\standalone\current\bin", "codex.exe") }
+priv fn claude_exe() -> Option<str> needs { smooth.win.Os } { program(r".local\bin", "claude.exe") }
+/// Where its installer puts a program, in the folder of the user, or else wherever `PATH` says.
+priv fn program(own: str, name: str) -> Option<str> needs { smooth.win.Os } {
     let all: Vec<str> = []
-    if smooth.platform.util.env("USERPROFILE") is .Some(h) { all.push("$h\\.codex\\packages\\standalone\\current\\bin\\codex.exe") }
-    for d in (smooth.platform.util.env("PATH") ?? "").split(";") { if d.contains(":") { all.push("${d.trim_matches("\"")}\\codex.exe") } }
+    if smooth.platform.util.env("USERPROFILE") is .Some(h) { all.push("$h\\$own\\$name") }
+    for d in (smooth.platform.util.env("PATH") ?? "").split(";") { if d.contains(":") { all.push("${d.trim_matches("\"")}\\$name") } }
     for p in all { if smooth.platform.util.is_file(p) { return .Some(p.clone()) } }
     .None
 }
 
-priv fn found(cfg: Where, mut kept: Vec<Kept>, mut live: Live) -> Limits needs { smooth.win.Os, std.sys.Fs } {
+priv fn found(cfg: Where, mut kept: Vec<Kept>, mut live: Live, mut claude: Live) -> Limits needs { smooth.win.Os, std.sys.Fs } {
     let all: Vec<smooth.core.usage.Plan> = []
     let f = smooth.shell.place.claude()
     if age(f) is .Some(seen) { if smooth.core.usage.claude(text_of(f), seen) is .Some(p) { all.push(p) } }
+    // Only when the user has connected it.
+    if smooth.shell.install.claude_ready() {
+        if cfg.ask { live_claude(mut claude, cfg.fresh) }
+        if claude.plan is .Some(p) { all.push(p.clone()) }
+    }
     if cfg.codex {
         if codex() is .Some(p) { all.push(p) }
         if cfg.ask { live_codex(mut live, cfg.fresh) }

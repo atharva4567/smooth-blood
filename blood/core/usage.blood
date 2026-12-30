@@ -174,6 +174,20 @@ pub fn claude(json: str, seen: i64) -> Option<Plan> {
     .Some(Plan { id: "claude", name: "Claude", maker: "Claude", windows, seen })
 }
 
+/// What Claude Code answers when an app asks it; the line with the answer.
+pub fn claude_answer(line: str, seen: i64) -> Option<Plan> {
+    let .Some(v) = smooth.core.json.parse(line) else { return .None }
+    let limits = v.get("response")?.get("response")?.get("rate_limits") catch { _ => return .None }
+    let windows: Vec<Window> = []
+    for k in [("five_hour", 5 * 3600i64), ("seven_day", 7 * DAY)] {
+        let .Some(w) = limits.get_view(k.0) else { continue }
+        // Before the first use of a window nobody says when it ends.
+        if num(w, ["utilization"]) is .Some(used) { windows.push(Window { used: percent(used), resets_at: moment_at(w, "resets_at") ?? 0, length: k.1 }) }
+    }
+    if windows.is_empty() { return .None }
+    .Some(Plan { id: "claude", name: "Claude", maker: "Claude", windows, seen })
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: str, seen: i64) -> Option<Plan> {
     let lines = jsonl.lines()
