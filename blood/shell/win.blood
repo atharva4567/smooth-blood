@@ -404,7 +404,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> (u64, u64) needs { smooth.win.Os 
     let common = smooth.win.WS_EX_NOREDIRECTIONBITMAP | smooth.win.WS_EX_TOOLWINDOW | smooth.win.WS_EX_NOACTIVATE | smooth.win.WS_EX_TOPMOST
     let show = create(common | smooth.win.WS_EX_TRANSPARENT | smooth.win.WS_EX_LAYERED, CLASS, smooth.win.wide(""), x, y, w, h)?
     let _ = smooth.win.set_layered_window_attributes(show, 0, 255, smooth.win.LWA_ALPHA)
-    let input = create(common, CLASS, smooth.win.wide("Smooth"), x, y, w, h) catch { e => {
+    let input = create(common, CLASS, smooth.win.wide("Light"), x, y, w, h) catch { e => {
         destroy(show)
         fail e
     } }

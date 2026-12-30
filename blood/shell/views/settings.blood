@@ -4,7 +4,7 @@ namespace smooth.shell.views.settings
 pub const W: f32 = 880.0
 pub const H: f32 = 620.0
 priv const NAV: f32 = 216.0
-priv const APP: str = "Smooth"
+priv const APP: str = "Light"
 
 /// The sign and the name of a page.
 priv fn page(p: smooth.shell.state.Page) -> (u16, str) needs { smooth.core.i18n.Lang } {
@@ -465,7 +465,7 @@ priv fn version(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.
         return
     }
     if st.update.newer() is .Some(r) {
-        return button(mut l, mut ui, title, smooth.core.i18n.tr("Smooth {} is here").replace("{}", "${r.version}"), smooth.core.i18n.tr("See what is new"), .Open(.Update))
+        return button(mut l, mut ui, title, smooth.core.i18n.tr("Light {} is here").replace("{}", "${r.version}"), smooth.core.i18n.tr("See what is new"), .Open(.Update))
     }
     match st.update.stage {
         .Looking => { let _ = row(mut l, ui, title, smooth.core.i18n.tr("Looking for a new version…"), 0.0) }

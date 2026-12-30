@@ -431,7 +431,7 @@ pub fn App.toast(mut a: App, n: smooth.platform.notify.Note) needs { World } {
 }
 /// A message of our own.
 pub fn App.say(mut a: App, title: str, body: str) needs { World } {
-    let note = smooth.platform.notify.Note { app: "Smooth", title: title.clone(), body: body.clone(), at: smooth.platform.util.now() }
+    let note = smooth.platform.notify.Note { app: "Light", title: title.clone(), body: body.clone(), at: smooth.platform.util.now() }
     a.st.toast = .Some(smooth.shell.state.Toast { note, until: smooth.win.now() + a.patience(), to: .Sender })
     a.announce("$title $body")
     a.dirty |= smooth.shell.views.NOTES
@@ -541,8 +541,8 @@ pub fn App.arrived(mut a: App) needs { World } {
     a.after(.Clean, 40_000)
     if news is .Some(n) {
         match n {
-            .Updated => a.say_update(smooth.core.i18n.tr("Smooth is now {}").replace("{}", "$own"), smooth.core.i18n.tr("Click to see what is new"))
-            .Failed(v) => a.say_update(smooth.core.i18n.tr("Smooth {} did not start").replace("{}", v), smooth.core.i18n.tr("So this is {} again").replace("{}", "$own"))
+            .Updated => a.say_update(smooth.core.i18n.tr("Light is now {}").replace("{}", "$own"), smooth.core.i18n.tr("Click to see what is new"))
+            .Failed(v) => a.say_update(smooth.core.i18n.tr("Light {} did not start").replace("{}", v), smooth.core.i18n.tr("So this is {} again").replace("{}", "$own"))
         }
     }
 }
@@ -592,7 +592,7 @@ pub fn App.tell_update(mut a: App) needs { World } {
     if away || hidden || a.quiet() || a.game { return a.later(.Tell, 20_000) }
     let _ = a.memory.tell(v)
     smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () }
-    a.say_update(smooth.core.i18n.tr("Smooth {} is here").replace("{}", "$v"), smooth.core.i18n.tr("Click to see what is new"))
+    a.say_update(smooth.core.i18n.tr("Light {} is here").replace("{}", "$v"), smooth.core.i18n.tr("Click to see what is new"))
 }
 /// A timer goes on in the next copy.
 pub fn App.keep_timer(a: App) needs { World } {

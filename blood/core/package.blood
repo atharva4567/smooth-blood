@@ -1,5 +1,5 @@
 Package {
     name: "smooth.core"
-    version: "0.4.6"
+    version: "0.5.0"
     deps: [Dep { name: "smooth.shapes" }]
 }

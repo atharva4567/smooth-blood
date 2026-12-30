@@ -526,7 +526,7 @@ priv fn live_codex(mut live: Live, fresh: bool) needs { smooth.win.Os } {
     if live.at is .Some(t) { if now - t < pause { return } }
     live.at = .Some(now)
     let .Some(exe) = codex_exe() else { return }
-    let hello = r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"smooth","title":"Smooth","version":"OWN"}}}"#.replace("OWN", "${smooth.core.release.OWN}")
+    let hello = r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"light","title":"Light","version":"OWN"}}}"#.replace("OWN", "${smooth.core.release.OWN}")
     let text = "$hello\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}\n"
     let said = smooth.shell.process.ask(smooth.shell.process.line(exe, ["app-server"]), text, "\"rateLimits\":", 15_000)
     if said is .Some(l) { if smooth.core.usage.codex_answer(l, smooth.platform.util.now()) is .Some(p) { live.plan = .Some(p) } }

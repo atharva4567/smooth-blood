@@ -65,7 +65,7 @@ priv fn items(st: smooth.shell.state.State, m: smooth.shell.state.Menu) -> Vec<O
         .Bar => {
             let v: Vec<Option<Item>> = []
             if st.update.newer() is .Some(_) {
-                v.push(item(smooth.shell.g.DOWNLOAD, smooth.core.i18n.tr("Update Smooth"), .Open(.Update)))
+                v.push(item(smooth.shell.g.DOWNLOAD, smooth.core.i18n.tr("Update Light"), .Open(.Update)))
                 v.push(.None)
             }
             v.push(item(smooth.shell.g.SETTINGS, smooth.core.i18n.tr("Settings"), .Open(.Settings(.General))))

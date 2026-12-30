@@ -407,7 +407,7 @@ pub fn on_root_property(_this: u64, p: i32, out: u64) -> i32 {
     provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
         say_nothing(out)
         if p == smooth.win.UIA_NamePropertyId {
-            let name = smooth.win.keep_wide("Smooth")
+            let name = smooth.win.keep_wide("Light")
             say_text(out, smooth.win.Win.sys_alloc_string_raw(name))
             smooth.win.free(name)
         } else if p == smooth.win.UIA_ControlTypePropertyId {

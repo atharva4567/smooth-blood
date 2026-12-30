@@ -58,11 +58,14 @@ pub fn wheel_lines() -> Option<u32> needs { smooth.win.Os } {
     let n = smooth.win.read<u32>(at)
     if n == 0xffff_ffff { .None } else { .Some(n) }
 }
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use. With forward slashes.
+/// `%LOCALAPPDATA%\Light`, or `SMOOTH_HOME` for tests and portable use. With forward slashes.
+/// The program was called Smooth once. Where that one kept its things they stay in use, until
+/// installing moves them.
 pub fn data_dir() -> str needs { smooth.win.Os } {
     if env("SMOOTH_HOME") is .Some(p) { return forward(p) }
     let base = env("LOCALAPPDATA") ?? (env("TEMP") ?? "C:/Windows/Temp")
-    "${forward(base)}/Smooth"
+    let (new, before) = ("${forward(base)}/Light", "${forward(base)}/Smooth")
+    if !is_dir(new) && is_dir(before) { before } else { new }
 }
 /// Paths inside the program have `/`, which Windows takes as well; what the user sees and what
 /// goes on a command line has `\`.

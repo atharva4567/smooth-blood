@@ -173,7 +173,7 @@ pub fn new_version(newer: bool) -> smooth.shell.state.Update {
     let own = smooth.core.release.OWN
     let notes: Vec<smooth.core.release.Note> = [
         .Head("New"),
-        .Item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        .Item("Light updates itself: the pill tells when there is a new version, one click brings it."),
         .Item("Windows can be moved to another screen by dragging their preview."),
         .Head("Better"),
         .Item("Alt+Tab lays windows out wider than tall."),

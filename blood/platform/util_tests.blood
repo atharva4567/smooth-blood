@@ -11,7 +11,7 @@ test "what Windows says about itself" {
             assert smooth.platform.util.top_windows().len() > 0
             assert smooth.platform.util.env("USERNAME") is .Some(_)
             assert smooth.platform.util.env("SMOOTH_NO_SUCH_VARIABLE") is .None
-            assert smooth.platform.util.data_dir().ends_with("/Smooth") || smooth.platform.util.env("SMOOTH_HOME") is .Some(_)
+            assert smooth.platform.util.data_dir().ends_with("/Light") || smooth.platform.util.data_dir().ends_with("/Smooth") || smooth.platform.util.env("SMOOTH_HOME") is .Some(_)
             let now = smooth.platform.util.now()
             assert now > 1_700_000_000
             // No place on Earth is further from UTC.

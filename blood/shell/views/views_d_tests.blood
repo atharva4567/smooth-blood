@@ -256,8 +256,8 @@ test "menus" {
             assert smooth.shell.views.menu.clearing(st) == "Clear $all items?"
 
             assert paint(g, "menu_file", st, .Menu(.File(r"C:\a.txt")), 1366.0, 768.0)?.front.spots.len() == 3
-            assert paint(g, "menu_bar", st, .Menu(.Bar), 1366.0, 768.0)?.has("Update Smooth")
-            assert !paint(g, "menu_bar_old", state(), .Menu(.Bar), 1366.0, 768.0)?.has("Update Smooth")
+            assert paint(g, "menu_bar", st, .Menu(.Bar), 1366.0, 768.0)?.has("Update Light")
+            assert !paint(g, "menu_bar_old", state(), .Menu(.Bar), 1366.0, 768.0)?.has("Update Light")
             assert paint(g, "menu_power", st, .Menu(.Power), 1366.0, 768.0)?.front.spots.len() == 5
             assert paint(g, "menu_tray", st, .Menu(.Tray(4)), 1366.0, 768.0)?.spot("End task").act is .EndProcess(4)
             // Code, colour, files, address, words; the newest is the first.

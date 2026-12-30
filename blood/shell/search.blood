@@ -174,7 +174,7 @@ pub fn results(st: smooth.shell.state.State, query: str) -> Vec<smooth.shell.sta
         }
     }
     for c in commands(st) {
-        if named(q, c.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(c.name), "Smooth", .Glyph(c.glyph), "Command", c.act.clone(), s - 30)) }
+        if named(q, c.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(c.name), "Light", .Glyph(c.glyph), "Command", c.act.clone(), s - 30)) }
     }
     for p in PAGES {
         if named(q, p.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(p.name), smooth.core.i18n.tr("Windows settings"), .Glyph(p.glyph), "Settings", .Url(p.url.clone()), s - 45)) }

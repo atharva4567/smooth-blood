@@ -116,7 +116,7 @@ test "a screen reader finds its way" {
             smooth.shell.uia.publish(h, shown(), smooth.shell.uia.encode(.Sheet, .Chrome(4)))
 
             let root = smooth.shell.uia.root(h)
-            assert text(root, NAME)? == "Smooth" && number(root, KIND)? == 50033 && yes(root, 30009)?
+            assert text(root, NAME)? == "Light" && number(root, KIND)? == 50033 && yes(root, 30009)?
             assert property(root, 30013)?.0 == 0
             assert patterns(root)?.is_empty()
             let simple = smooth.win.IRawElementProviderSimple.of(root)?
@@ -135,7 +135,7 @@ test "a screen reader finds its way" {
             assert text(menu, NAME)? == "Menu" && text(sheet, NAME)? == "Sheet" && number(sheet, KIND)? == 50026
             assert text(near(menu, smooth.win.NavigateDirection_NextSibling)?, NAME)? == "Sheet"
             assert near(menu, smooth.win.NavigateDirection_PreviousSibling)? == 0 && near(sheet, smooth.win.NavigateDirection_NextSibling)? == 0
-            assert text(near(menu, smooth.win.NavigateDirection_Parent)?, NAME)? == "Smooth"
+            assert text(near(menu, smooth.win.NavigateDirection_Parent)?, NAME)? == "Light"
             assert text(near(near(menu, smooth.win.NavigateDirection_FirstChild)?, smooth.win.NavigateDirection_Parent)?, NAME)? == "Menu"
             assert near(root, smooth.win.NavigateDirection_Parent)? == 0
             let names: Vec<str> = []
@@ -367,7 +367,7 @@ test "Windows can read our window to another program" {
                 smooth.win.Base.pause(2)
             }
             assert done
-            assert std.text.join(found, "|") == "Smooth 50033|Sheet 50026|Zażółć 50000|Wi-Fi 50002"
+            assert std.text.join(found, "|") == "Light 50033|Sheet 50026|Zażółć 50000|Wi-Fi 50002"
             assert asks == [0x200000]
             smooth.shell.uia.forget(h)
             smooth.shell.win.destroy(h)

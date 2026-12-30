@@ -72,7 +72,7 @@ pub fn report(dir: str) needs { smooth.win.Os, std.sys.Fs } {
 pub fn collect(dir: str) needs { std.sys.Fs } {
     let from = "$dir/crash.new"
     let text = std.sys.Fs.read_text(from) ?? ""
-    if !text.is_empty() { std.sys.write_text("$dir/crash.txt", "Smooth ${smooth.core.release.OWN}\n$text") catch { _ => return } }
+    if !text.is_empty() { std.sys.write_text("$dir/crash.txt", "Light ${smooth.core.release.OWN}\n$text") catch { _ => return } }
     std.sys.Fs.remove(from) catch { _ => () }
 }
 

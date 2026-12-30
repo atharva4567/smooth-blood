@@ -27,7 +27,7 @@ priv fn first(mut ui: smooth.shell.ui.Ui, area: smooth.shapes.Rect) needs { smoo
     let a = area
     ui.mark(smooth.shapes.rect(a.x, a.y, 44.0, 44.0))
     let _ = a.cut_top(62.0)
-    ui.text("${smooth.core.i18n.tr("This is")} Smooth", a.cut_top(36.0), 26.0, 600, c.text)
+    ui.text("${smooth.core.i18n.tr("This is")} Light", a.cut_top(36.0), 26.0, 600, c.text)
     let _ = a.cut_top(6.0)
     let h = ui.para(smooth.core.i18n.tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim)
     let _ = a.cut_top(h + 20.0)

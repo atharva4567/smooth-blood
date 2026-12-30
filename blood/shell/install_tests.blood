@@ -52,3 +52,38 @@ test "a status line of our own" {
     ai.count = .Left
     assert smooth.shell.install.own_line("{\"model\":{\"display_name\":\"Opus\"}}", .Some(plan), ai) == "Opus · 5h 58% left · 7d 90% left"
 }
+/// Until 0.5 the program was called Smooth.
+test "what the old name left behind" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let user = smooth.win.HKEY_CURRENT_USER
+            let (run, off) = (r"Software\Smooth-tests\Run", r"Software\Smooth-tests\Approved")
+            // It did not start with Windows: neither does this one.
+            smooth.shell.install.carry(run, off, "C:/l.exe")?
+            assert smooth.platform.util.reg_text(user, run, "Light") is .None
+            // Switched off in Task Manager: it stays off.
+            smooth.platform.util.reg_set_text(user, run, "Smooth", "x")?
+            smooth.platform.util.reg_set_u32(user, off, "Smooth", 3)?
+            smooth.shell.install.carry(run, off, "C:/l.exe")?
+            assert smooth.platform.util.reg_text(user, run, "Light") is .None && smooth.platform.util.reg_text(user, run, "Smooth") is .None
+            smooth.platform.util.reg_set_text(user, run, "Smooth", "x")?
+            smooth.shell.install.carry(run, off, "C:/l.exe")?
+            assert smooth.platform.util.reg_text(user, run, "Light") is .Some("\"C:/l.exe\"") && smooth.platform.util.reg_text(user, run, "Smooth") is .None
+            smooth.platform.util.reg_delete_tree(user, r"Software\Smooth-tests")
+
+            let dir = "${smooth.platform.util.forward(smooth.platform.util.env("TEMP") ?? "C:/Windows/Temp")}/smooth-move-${smooth.win.get_current_process_id()}"
+            std.sys.Fs.make_dir_all("$dir/Smooth/stash")?
+            std.sys.write_text("$dir/Smooth/config.toml", "mine")?
+            smooth.shell.install.move_data(dir)
+            assert std.sys.Fs.read_text("$dir/Light/config.toml")? == "mine" && smooth.platform.util.is_dir("$dir/Light/stash")
+            assert !smooth.platform.util.is_dir("$dir/Smooth")
+            // Nothing that is there already is touched.
+            std.sys.Fs.make_dir_all("$dir/Smooth")?
+            smooth.shell.install.move_data(dir)
+            assert smooth.platform.util.is_dir("$dir/Smooth") && std.sys.Fs.read_text("$dir/Light/config.toml")? == "mine"
+            std.sys.Fs.remove_tree(dir)?
+        }
+        smooth.win.pool_free(at)
+    } }
+}

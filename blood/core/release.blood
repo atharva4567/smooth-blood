@@ -2,11 +2,11 @@
 namespace smooth.core.release
 
 /// Where releases come from.
-pub const REPO: str = "atharva4567/smooth-blood"
+pub const REPO: str = "atharva4567/light"
 /// The version that is running.
-pub const OWN: Version = Version { major: 0, minor: 4, patch: 6 }
+pub const OWN: Version = Version { major: 0, minor: 5, patch: 0 }
 /// The file of a release that is the program.
-const FILE: str = "smooth.exe"
+const FILE: str = "light.exe"
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 67_108_864
 

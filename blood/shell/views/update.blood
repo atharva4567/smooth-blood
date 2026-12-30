@@ -50,7 +50,7 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
     let own = smooth.core.release.OWN
     let newer = u.newer() is .Some(_)
     let shown = if u.release is .Some(r) { r.version } else { own }
-    ui.text("Smooth $shown", smooth.shapes.rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text)
+    ui.text("Light $shown", smooth.shapes.rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text)
     let sub = if newer {
         smooth.core.i18n.tr("You have {}").replace("{}", "$own")
     } else if u.stage is .Looking {

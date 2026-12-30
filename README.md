@@ -1,14 +1,17 @@
-# Smooth
+# Light
 
 A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need. It takes the place of the
 taskbar, the Start menu, Alt+Tab and the quick settings. Written in [Blood](https://blood-lang.org/).
 
 ## Install
 
-1. **[Download smooth.exe](https://github.com/atharva4567/smooth-blood/releases/latest/download/smooth.exe)**
+1. **[Download light.exe](https://github.com/atharva4567/light/releases/latest/download/light.exe)**
 2. Double-click it. That's it: the bar is there, and the Windows taskbar is hidden for as long as it runs.
 
-To keep it, open a terminal in the folder with the file and run `.\smooth.exe --install`. That copies it to your programs, with a shortcut.
+To keep it, open a terminal in the folder with the file and run `.\light.exe --install`. That copies it to your programs, with a shortcut.
+
+Light was called Smooth before version 0.5. The old copy cannot update itself to this one: download it and run `--install` once, and it
+takes over your settings and removes the old copy.
 
 You need Windows 11, 64-bit.
 
@@ -19,12 +22,12 @@ You need Windows 11, 64-bit.
 
 | Command | What it does |
 |---|---|
-| `.\smooth.exe --try` | Just a look: beside the Windows taskbar, no keys taken |
-| `.\smooth.exe --quit` | Ends it, and the taskbar comes back |
-| `.\smooth.exe --restore` | Brings the taskbar back, if it is ever missing |
-| `.\smooth.exe --uninstall` | Removes it |
+| `.\light.exe --try` | Just a look: beside the Windows taskbar, no keys taken |
+| `.\light.exe --quit` | Ends it, and the taskbar comes back |
+| `.\light.exe --restore` | Brings the taskbar back, if it is ever missing |
+| `.\light.exe --uninstall` | Removes it |
 
-It is early, so expect rough edges. For a much smaller one, see [Smooth in assembly](https://github.com/atharva4567/smooth-asm).
+It is early, so expect rough edges. For a much smaller one, see [its assembly version](https://github.com/atharva4567/smooth-asm).
 
 ## Build it yourself
 
@@ -32,7 +35,7 @@ You need Blood 0.0.22, LLVM (Clang 16 or newer and `lld-link`), the Visual Studi
 In the *x64 Native Tools Command Prompt*:
 
 ```
-python tools\build.py          makes target\smooth.exe
+python tools\build.py          makes target\light.exe
 blood test                     runs the tests
 ```
 

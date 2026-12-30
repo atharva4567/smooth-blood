@@ -30,7 +30,7 @@ pub extern service Calls {
 /// The files next to the program that updating needs: the one to come and the one before.
 pub fn new(exe: str) -> str { "${stem(exe)}.new.exe" }
 pub fn old(exe: str) -> str { "${stem(exe)}.old.exe" }
-/// smooth.old.exe → smooth.exe
+/// light.old.exe → light.exe
 pub fn back(old: str) -> str {
     let s = stem(old)
     "${std.text.strip_suffix(s, ".old") ?? s}.exe"
@@ -43,7 +43,7 @@ pub fn clean() needs { smooth.win.Os, std.sys.Fs } {
 }
 
 /// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
+/// Light itself never sees a password or a token.
 priv fn gh(args: Vec<str>) -> Option<Vec<u8>> needs { smooth.win.Os } {
     let all: Vec<str> = ["api"]
     for a in args { all.push(a.clone()) }
@@ -109,7 +109,7 @@ priv fn run(text: str) needs { smooth.win.Os, std.sys.Fs } fails { smooth.shell.
 /// Texts are in English here; the main loop, which knows the language, translates them.
 pub const DIFFERENT: str = "What arrived is not what was published"
 pub const DEAD: str = "The new version does not start on this computer"
-pub const LOCKED: str = "Smooth cannot change its own file:"
+pub const LOCKED: str = "Light cannot change its own file:"
 priv fn wrong(t: str) -> smooth.shell.place.Trouble { smooth.shell.place.Trouble { text: t.clone() } }
 priv fn locked(e: std.sys.IoError) -> smooth.shell.place.Trouble { smooth.shell.place.Trouble { text: "$LOCKED ${smooth.shell.place.io(e)}" } }
 /// The text of `UPDATED` in the user's language.
@@ -141,7 +141,7 @@ pub fn replace(exe: str, bytes: Vec<u8>, version: str, trial: bool) needs { smoo
     let (new, old) = (new(exe), old(exe))
     // A folder that belongs to administrators, for example.
     std.sys.Fs.write_durable(new, bytes, .Stable) catch { e => fail locked(e) }
-    if says(new) != .Some("Smooth $version") {
+    if says(new) != .Some("Light $version") {
         std.sys.Fs.remove(new) catch { _ => () }
         fail wrong(DEAD)
     }

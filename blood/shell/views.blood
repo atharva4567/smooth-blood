@@ -43,7 +43,7 @@ pub fn title(st: smooth.shell.state.State, w: smooth.shell.state.What) -> str ne
         .Windows(id) => st.app_name(id)
         .Carried(h) => if st.win(h) is .Some(x) { x.title.clone() } else { "" }
         .Settings(_) => smooth.core.i18n.tr("Settings")
-        .Welcome(_) => "Smooth"
+        .Welcome(_) => "Light"
         .Switcher => smooth.core.i18n.tr("Switch windows")
         .Menu(m) => if m is .Uninstall(id) { smooth.shell.views.menu.question(st, id) } else if m is .StashClear { smooth.shell.views.menu.clearing(st) } else { smooth.core.i18n.tr("Menu") }
         .Tip(t) => t.clone()

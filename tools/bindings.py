@@ -480,7 +480,7 @@ hand = re.findall(r'= "(\w+)";', inside)
 libs |= {'runtimeobject', 'kernel32', 'ole32', 'user32'}
 man = f'''Package {{
     name: "smooth.win"
-    version: "0.4.6"
+    version: "0.5.0"
     ffi: Ffi {{
         symbols: [{", ".join(f'"{s}"' for s in sorted(set(symbols + hand + ['smooth_*'])))}, "@indirect"]
         windows: Link {{ libs: [{", ".join(f'"{x}"' for x in sorted(libs, key=lambda x: (x.startswith('OneCore'), x)))}] }}

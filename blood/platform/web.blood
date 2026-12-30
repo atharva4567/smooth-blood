@@ -103,7 +103,7 @@ priv fn drained(r: u64, more: u64 -> bool) needs { smooth.win.Os } fails { smoot
     }
 }
 priv fn session() -> u64 needs { smooth.win.Os } fails { smooth.win.Hr } {
-    let agent = smooth.win.wide("Smooth/${smooth.core.release.OWN}")
+    let agent = smooth.win.wide("Light/${smooth.core.release.OWN}")
     let s = there(smooth.win.win_http_open(.Some(agent), smooth.win.WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, .None, .None, 0))?
     if !smooth.win.win_http_set_timeouts(s, 5000, 5000, 5000, 10000) {
         let e = smooth.win.last()

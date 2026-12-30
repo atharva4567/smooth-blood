@@ -1,9 +1,9 @@
 namespace smooth.shell.update_tests
 
 test "names of the files" {
-    let exe = "C:/Some.folder/smooth.exe"
-    assert smooth.shell.update.new(exe) == "C:/Some.folder/smooth.new.exe"
-    assert smooth.shell.update.old(exe) == "C:/Some.folder/smooth.old.exe"
+    let exe = "C:/Some.folder/light.exe"
+    assert smooth.shell.update.new(exe) == "C:/Some.folder/light.new.exe"
+    assert smooth.shell.update.old(exe) == "C:/Some.folder/light.old.exe"
     assert smooth.shell.update.back(smooth.shell.update.old(exe)) == exe
     assert smooth.shell.update.back(exe) == exe
 }
@@ -19,7 +19,7 @@ test "a wrong file changes nothing" {
         provide { smooth.win.Pooled(at) } {
             let dir = "${smooth.platform.util.forward(smooth.platform.util.env("TEMP") ?? "C:/Windows/Temp")}/smooth-update-${smooth.win.get_current_process_id()}"
             std.sys.Fs.make_dir_all(dir)?
-            let exe = "$dir/smooth.exe"
+            let exe = "$dir/light.exe"
             std.sys.Fs.write(exe, std.bytes.of_str("the old one"))?
             let r = ""
             smooth.shell.update.replace(exe, std.bytes.of_str("not a program"), "9.9.9", false) catch { e => { r = e.text } }
@@ -60,7 +60,7 @@ test "what a crash leaves" {
             std.sys.Fs.make_dir_all(dir)?
             std.sys.write_text("$dir/crash.new", "it broke")?
             smooth.shell.guard.collect(dir)
-            assert std.sys.Fs.read_text("$dir/crash.txt")? == "Smooth ${smooth.core.release.OWN}\nit broke"
+            assert std.sys.Fs.read_text("$dir/crash.txt")? == "Light ${smooth.core.release.OWN}\nit broke"
             // A copy that ended well says nothing, and the last report stays.
             std.sys.write_text("$dir/crash.new", "")?
             smooth.shell.guard.collect(dir)

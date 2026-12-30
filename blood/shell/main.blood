@@ -1,7 +1,7 @@
 /// The program: what it was started for, and the turns of the main loop.
 namespace smooth.shell.main
 
-priv const HELP: str = "smooth [option]\n  (nothing)     start, or open the settings of the running copy\n  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken\n  --quit        end the running copy\n  --restore     bring the Windows taskbar back\n  --install     copy to your programs, with a shortcut\n  --uninstall   remove that copy\n  --version"
+priv const HELP: str = "light [option]\n  (nothing)     start, or open the settings of the running copy\n  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken\n  --quit        end the running copy\n  --restore     bring the Windows taskbar back\n  --install     copy to your programs, with a shortcut\n  --uninstall   remove that copy\n  --version"
 
 /// What to do after the first look at the arguments.
 priv enum Next {
@@ -49,7 +49,7 @@ priv fn command(args: Vec<str>) -> Next needs { Whole } {
             smooth.shell.install.uninstall() catch { e => return .End(failed(e.text)) }
         }
         "--claude-statusline" => smooth.shell.install.claude_line()
-        "--version" => say("Smooth ${smooth.core.release.OWN}")
+        "--version" => say("Light ${smooth.core.release.OWN}")
         "--help" | "-h" | "/?" => say(HELP)
         _ => {
             let _ = complain("unknown option: $first\n$HELP")

@@ -610,7 +610,7 @@ priv fn toast(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.St
             ui.sender(st, n, r.center(34.0, 34.0))
         } else if smooth.shapes.Color.parse(n.body) is .Some(picked) {
             ui.p.fill(r.center(30.0, 30.0), 9.0, picked)
-        } else if n.app == "Smooth" {
+        } else if n.app == "Light" {
             ui.mark(r.center(26.0, 26.0))
         } else {
             ui.p.icon(smooth.shell.g.BELL, r, 20.0, c.dim)

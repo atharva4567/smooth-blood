@@ -2,11 +2,14 @@
 /// the connection to Claude Code. All of it belongs to the current user and can be undone.
 namespace smooth.shell.install
 
-priv const APP: str = "Smooth"
+priv const APP: str = "Light"
+/// What the program was called before 0.5.
+priv const BEFORE: str = "Smooth"
 priv const RUN: str = r"Software\Microsoft\Windows\CurrentVersion\Run"
 /// Task Manager's switch for it.
 priv const APPROVED: str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
-priv const REMOVE: str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth"
+priv const LISTED: str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+priv const REMOVE: str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Light"
 priv const USER: u64 = smooth.win.HKEY_CURRENT_USER
 
 priv fn exe() -> str needs { smooth.win.Os } { smooth.shell.process.exe() }
@@ -14,9 +17,10 @@ priv fn trouble(text: str) -> smooth.shell.place.Trouble { smooth.shell.place.Tr
 priv fn windows(e: smooth.win.Hr) -> smooth.shell.place.Trouble needs { smooth.win.Os } { trouble(smooth.platform.util.message(e)) }
 priv fn files(e: std.sys.IoError) -> smooth.shell.place.Trouble { trouble(smooth.shell.place.io(e)) }
 
-pub fn autostart() -> bool needs { smooth.win.Os } {
-    let off = if smooth.platform.util.reg_bytes(USER, APPROVED, APP) is .Some(b) { !b.is_empty() && b[0] & 1 != 0 } else { false }
-    !off && smooth.platform.util.reg_text(USER, RUN, APP) is .Some(_)
+pub fn autostart() -> bool needs { smooth.win.Os } { starts(RUN, APPROVED, APP) }
+priv fn starts(run: str, approved: str, name: str) -> bool needs { smooth.win.Os } {
+    let off = if smooth.platform.util.reg_bytes(USER, approved, name) is .Some(b) { !b.is_empty() && b[0] & 1 != 0 } else { false }
+    !off && smooth.platform.util.reg_text(USER, run, name) is .Some(_)
 }
 pub fn set_autostart(on: bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
     smooth.platform.util.reg_delete(USER, APPROVED, APP)
@@ -28,9 +32,9 @@ pub fn set_autostart(on: bool) needs { smooth.win.Os } fails { smooth.win.Hr } {
 }
 
 priv fn folder(name: str, rest: str) -> str needs { smooth.win.Os } { "${smooth.platform.util.env(name) ?? ""}\\$rest" }
-priv fn home() -> str needs { smooth.win.Os } { folder("LOCALAPPDATA", r"Programs\Smooth") }
-priv fn installed() -> str needs { smooth.win.Os } { "${home()}\\smooth.exe" }
-priv fn shortcut() -> str needs { smooth.win.Os } { folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk") }
+priv fn home() -> str needs { smooth.win.Os } { folder("LOCALAPPDATA", r"Programs\Light") }
+priv fn installed() -> str needs { smooth.win.Os } { "${home()}\\light.exe" }
+priv fn shortcut() -> str needs { smooth.win.Os } { folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Light.lnk") }
 priv fn same(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) }
 
 /// Nobody has this file open, or there is none.
@@ -49,7 +53,7 @@ priv fn stop(file: str) needs { smooth.win.Os, smooth.core.i18n.Lang } fails { s
         if unused(file) { return }
         smooth.win.Base.pause(100)
     }
-    fail trouble(smooth.core.i18n.tr("Smooth is still running"))
+    fail trouble(smooth.core.i18n.tr("Light is still running"))
 }
 priv fn kilobytes(file: str) -> u32 needs { std.sys.Fs } {
     let s = std.sys.Fs.stat(file) catch { _ => return 0 }
@@ -66,6 +70,7 @@ pub fn install() needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fail
         std.sys.Fs.make_dir_all(smooth.platform.util.forward(home())) catch { e => fail files(e) }
         let _ = std.sys.Fs.copy_file(from, to) catch { e => fail files(e) }
     }
+    take_over(from, to)?
     entry(from, to) catch { e => fail windows(e) }
     if !same(from, to) && !smooth.shell.process.launch(smooth.shell.process.quoted(to), 0) { fail windows(smooth.win.last()) }
 }
@@ -74,7 +79,7 @@ priv fn entry(from: str, to: str) needs { smooth.win.Os, std.sys.Fs, smooth.core
     let texts: Vec<(str, str)> = [
         ("DisplayName", APP),
         ("DisplayVersion", "${smooth.core.release.OWN}"),
-        ("Publisher", "Smooth contributors"),
+        ("Publisher", "Light contributors"),
         ("DisplayIcon", to.clone()),
         ("InstallLocation", home()),
         ("UninstallString", "\"$to\" --uninstall"),
@@ -85,6 +90,41 @@ priv fn entry(from: str, to: str) needs { smooth.win.Os, std.sys.Fs, smooth.core
     smooth.platform.util.reg_set_u32(USER, REMOVE, "NoRepair", 1)?
     // From now on Windows starts the installed copy, not the downloaded one.
     if !same(from, to) && smooth.platform.util.reg_text(USER, RUN, APP) is .Some(_) { smooth.platform.util.reg_set_text(USER, RUN, APP, "\"$to\"")? }
+}
+
+/// Before 0.5 the program was called Smooth. What that copy left behind goes on under the new name:
+/// settings and lists, starting with Windows, and the status line of Claude Code.
+priv fn take_over(from: str, to: str) needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fails { smooth.shell.place.Trouble } {
+    let place = folder("LOCALAPPDATA", r"Programs\Smooth")
+    let was = "$place\\smooth.exe"
+    if same(from, was) { return }
+    // Nothing may be moved while the old copy still writes to it.
+    stop(was)?
+    if smooth.platform.util.env("SMOOTH_HOME") is .None && smooth.platform.util.env("LOCALAPPDATA") is .Some(base) { move_data(smooth.platform.util.forward(base)) }
+    if !smooth.platform.util.is_file(was) { return }
+    carry(RUN, APPROVED, to) catch { e => fail windows(e) }
+    let settings = claude_settings()
+    let v = read_settings(settings) catch { _ => std.json.object().finish() }
+    if line_of(v) is .Some(c) && is_ours(v) && c.lower().contains("/smooth/smooth.exe") {
+        setup(settings, earlier(), claude_command(to))?
+    }
+    std.sys.Fs.remove(folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")) catch { _ => () }
+    smooth.platform.util.reg_delete_tree(USER, "$LISTED\\$BEFORE")
+    let was = smooth.platform.util.forward(was)
+    for f in [was.clone(), smooth.shell.update.new(was), smooth.shell.update.old(was)] { std.sys.Fs.remove(f) catch { _ => () } }
+    // Only if nothing else is in it.
+    let _ = smooth.win.remove_directory_w(.Some(smooth.win.wide(place)))
+}
+/// Move the data folder. If it cannot be moved, it stays in use where it is.
+pub fn move_data(base: str) needs { smooth.win.Os, std.sys.Fs } {
+    let (before, new) = ("$base/$BEFORE", "$base/$APP")
+    if smooth.platform.util.is_dir(before) && !smooth.platform.util.is_dir(new) { std.sys.Fs.rename(before, new) catch { _ => () } }
+}
+/// Starting with Windows, if the old copy did. The keys are arguments for the sake of the test.
+pub fn carry(run: str, approved: str, to: str) needs { smooth.win.Os } fails { smooth.win.Hr } {
+    if starts(run, approved, BEFORE) { smooth.platform.util.reg_set_text(USER, run, APP, "\"$to\"")? }
+    smooth.platform.util.reg_delete(USER, run, BEFORE)
+    smooth.platform.util.reg_delete(USER, approved, BEFORE)
 }
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
@@ -100,7 +140,7 @@ priv fn ask(text: str, kind: u32) -> i32 needs { smooth.win.Os } {
 }
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() needs { smooth.win.Os, std.sys.Fs, std.sys.Clock, smooth.core.i18n.Lang } fails { smooth.shell.place.Trouble } {
-    if ask(smooth.core.i18n.tr("Remove Smooth from this computer?"), smooth.win.MB_YESNO | smooth.win.MB_ICONQUESTION) != smooth.win.IDYES { return }
+    if ask(smooth.core.i18n.tr("Remove Light from this computer?"), smooth.win.MB_YESNO | smooth.win.MB_ICONQUESTION) != smooth.win.IDYES { return }
     let to = installed()
     let _ = smooth.shell.win.call(.Quit)
     smooth.win.Base.pause(1500)
@@ -117,7 +157,7 @@ pub fn uninstall() needs { smooth.win.Os, std.sys.Fs, std.sys.Clock, smooth.core
     if ours && ask(smooth.core.i18n.tr("Delete your settings, notes and lists too?"), smooth.win.MB_YESNO | smooth.win.MB_ICONQUESTION | smooth.win.MB_DEFBUTTON2) == smooth.win.IDYES {
         std.sys.Fs.remove_tree(data) catch { _ => () }
     }
-    let _ = ask(smooth.core.i18n.tr("Smooth has been removed."), smooth.win.MB_OK | smooth.win.MB_ICONINFORMATION)
+    let _ = ask(smooth.core.i18n.tr("Light has been removed."), smooth.win.MB_OK | smooth.win.MB_ICONINFORMATION)
     if me {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -190,13 +230,15 @@ pub fn claude_ready() -> bool needs { smooth.win.Os, std.sys.Fs } {
     let v = read_settings(claude_settings()) catch { _ => return false }
     is_ours(v)
 }
+priv fn claude_command(program: str) -> str needs { smooth.win.Os } {
+    // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
+    let path = smooth.platform.util.forward(smooth.platform.util.short_path(program))
+    if path.contains(" ") { "\"$path\" $FLAG" } else { "$path $FLAG" }
+}
 /// Called only when the user asks for it.
 pub fn claude_setup() needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fails { smooth.shell.place.Trouble } {
-    // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
-    let path = smooth.platform.util.forward(smooth.platform.util.short_path(exe()))
-    let command = if path.contains(" ") { "\"$path\" $FLAG" } else { "$path $FLAG" }
     let p = claude_settings()
-    setup(p, earlier(), command) catch { e => {
+    setup(p, earlier(), claude_command(exe())) catch { e => {
         if e.text == UNREADABLE { fail trouble("${smooth.core.i18n.tr(UNREADABLE)}: ${smooth.platform.util.backward(p)}") }
         fail if e.text == MISSING { trouble(smooth.core.i18n.tr(MISSING)) } else { e }
     } }

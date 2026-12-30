@@ -101,7 +101,7 @@ test "what is known about the version" {
             // A new version is told even while looking for another.
             st.update.release = .Some(smooth.core.release.Release { version: smooth.core.release.Version.new(99, 1, 0), notes: [], url: "", api: "", size: 1, sum: "", page: "" })
             let out = page_body(g, st, .About, "settings-about-4")?
-            assert out.spots[0].act is .Open(.Update) && out.spots[0].detail.ends_with("Smooth 99.1.0 is here")
+            assert out.spots[0].act is .Open(.Update) && out.spots[0].detail.ends_with("Light 99.1.0 is here")
             st.update.stage = .Fetching(0.5)
             assert !smooth.shell.views.look_tests.has(page_body(g, st, .About, "settings-about-5")?, "See what is new")
         }
