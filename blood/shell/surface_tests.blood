@@ -17,11 +17,12 @@ test "a surface lives through everything that can happen to it" {
             start()
             let gfx = smooth.compose.Gfx.new()?
             let st = state()
+            for i in 0..96 { st.apps.push(smooth.platform.apps.App { id: "app$i", name: "App $i" }) }
             for reduced in [false, true] {
                 let cx = smooth.shell.surface.Cx { gfx, motion: smooth.motion.Motion { style: .Springy, speed: .Normal, reduced }, ctx: smooth.shell.ui.Ctx { w: 1920.0, h: 1080.0, apps: 8, monitor: 1 }, scale: 1.5, lens: smooth.compose.Lens.new(gfx)? }
                 let style = smooth.compose.GlassStyle.new(gfx, .Solid, 1.5, 1.0)?
                 let r = smooth.shapes.rect(100.0, 100.0, 460.0, 700.0)
-                let list: Vec<smooth.shell.state.What> = [.Island(.Pill), .Home, .Quick(.Main), .Settings(.General), .Settings(.Look), .Tip("#ff0000"), .Tip("#00ff00"), .Tip("a word"), .Menu(.Bar), .Clips]
+                let list: Vec<smooth.shell.state.What> = [.Start, .Island(.Pill), .Home, .Quick(.Main), .Settings(.General), .Settings(.Look), .Tip("#ff0000"), .Tip("#00ff00"), .Tip("a word"), .Menu(.Bar), .Clips]
                 let s = smooth.shell.surface.Surface.new(cx, st, style, (1920.0, 1080.0), .Island(.Apps), r, (0.5, 1.0))?
                 for what in list {
                     s.update(cx, st, what, r, 0, cx.motion.panel())?
@@ -39,6 +40,10 @@ test "a surface lives through everything that can happen to it" {
                     let moved = s.page.scroll(cx, st, what, 100.0)?
                     let _ = s.page.scroll(cx, st, what, -1.0e6)?
                     let _ = s.page.scroll(cx, st, what, 1.0e6)?
+                    if what is .Start {
+                        assert order.len() >= 96
+                        assert s.page.order() == order
+                    }
                     s.page.reveal(cx, st, what)?
                     s.page.point(cx, st, .None)?
                     s.page.focus_on(cx, st, what, .None)?

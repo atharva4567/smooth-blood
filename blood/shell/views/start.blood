@@ -71,12 +71,12 @@ priv fn corner(mut ui: smooth.shell.ui.Ui, r: smooth.shapes.Rect, glyph: u16, la
     ui.out.spots[n].tip = .Some(label.clone())
 }
 
-priv fn tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect, id: str) needs { smooth.shell.state.View } {
-    let name = st.app_name(id)
+priv fn tile(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, r: smooth.shapes.Rect, id: str, name: str) needs { smooth.shell.state.View } {
     let q = r.inset(4.0, 3.0)
     ui.spot(q, name, 16.0, .Launch(id.clone()))
     let n = ui.last()
     ui.out.spots[n].alt = .Open(.Menu(.StartApp(id.clone())))
+    if !ui.p.sees(q) { return }
     ui.picture(st, .App(st.cfg.bar.icons.lookup_str(id) ?? id.clone()), smooth.shapes.rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0))
     ui.center(name, smooth.shapes.rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text)
 }
@@ -89,7 +89,7 @@ pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
     if pins.is_empty() { ui.text(smooth.core.i18n.tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint) }
     for l in 0..lines(pins.len(), COLS) {
         let cells = a.cut_top(TILE).columns(COLS, 0.0)
-        for i in l * COLS..std.num.min(pins.len(), (l + 1) * COLS) { tile(mut ui, st, cells[i % COLS], pins[i]) }
+        for i in l * COLS..std.num.min(pins.len(), (l + 1) * COLS) { tile(mut ui, st, cells[i % COLS], pins[i], st.app_name(pins[i])) }
     }
     let files = recent(st)
     if files > 0 { ui.text(smooth.core.i18n.tr("Recent"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim) }
@@ -110,9 +110,17 @@ pub fn body(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
     // The list takes a moment after the start.
     let apps = listed(st)
     if apps > 0 { ui.text(smooth.core.i18n.tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim) }
-    for l in 0..lines(apps, COLS) {
+    let rows = lines(apps, COLS)
+    let first: u64 = 0
+    let last = rows
+    if ui.strip is .Some(strip) && strip.2 {
+        first = std.num.min(rows, ((strip.0 - a.y) / TILE).floor().max(0.0).to_u64())
+        last = std.num.min(rows, ((strip.1 - a.y) / TILE).ceil().max(0.0).to_u64())
+        let _ = a.cut_top(first.to_f32() * TILE)
+    }
+    for l in first..last {
         let cells = a.cut_top(TILE).columns(COLS, 0.0)
-        for i in l * COLS..std.num.min(apps, (l + 1) * COLS) { tile(mut ui, st, cells[i % COLS], st.apps[i].id) }
+        for i in l * COLS..std.num.min(apps, (l + 1) * COLS) { tile(mut ui, st, cells[i % COLS], st.apps[i].id, st.apps[i].name) }
     }
 }
 

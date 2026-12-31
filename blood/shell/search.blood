@@ -41,11 +41,10 @@ priv fn more(glyph: u16, name: str, move act: smooth.shell.state.Act) -> smooth.
     smooth.shell.state.More { glyph, name: smooth.core.i18n.tr(name), act }
 }
 
-pub fn app_hit(st: smooth.shell.state.State, id: str, score: i64) -> smooth.shell.state.Hit needs { smooth.core.i18n.Lang } {
-    let key = st.cfg.bar.icons.lookup_str(id) ?? id.clone()
-    let h = hit(st.app_name(id), "", .App(key), if id.starts_with("steam:") { "Game" } else { "App" }, .Launch(id.clone()), score)
-    h.more = with_app(st, id).all()
-    h
+/// Without what else can be done with it: see `complete`.
+priv fn app_hit(st: smooth.shell.state.State, a: smooth.platform.apps.App, score: i64) -> smooth.shell.state.Hit needs { smooth.core.i18n.Lang } {
+    let key = st.cfg.bar.icons.lookup_str(a.id) ?? a.id.clone()
+    hit(a.name, "", .App(key), if a.id.starts_with("steam:") { "Game" } else { "App" }, .Launch(a.id.clone()), score)
 }
 /// Where the program of an app is.
 pub fn place(st: smooth.shell.state.State, id: str) -> Option<smooth.shell.state.More> needs { smooth.core.i18n.Lang } {
@@ -63,10 +62,10 @@ pub struct Ways {
     pub pins: Vec<smooth.shell.state.More>
     pub gone: Vec<smooth.shell.state.More>
 }
-pub fn Ways.all(w: Ways) -> Vec<smooth.shell.state.More> {
-    let out = w.run.clone()
-    out.append_move(w.pins.clone())
-    out.append_move(w.gone.clone())
+pub fn Ways.all(move w: Ways) -> Vec<smooth.shell.state.More> {
+    let out = std.mem.replace(mut w.run, Vec.new())
+    out.append_move(std.mem.replace(mut w.pins, Vec.new()))
+    out.append_move(std.mem.replace(mut w.gone, Vec.new()))
     out
 }
 pub fn with_app(st: smooth.shell.state.State, id: str) -> Ways needs { smooth.core.i18n.Lang } {
@@ -93,12 +92,18 @@ pub fn with_app(st: smooth.shell.state.State, id: str) -> Ways needs { smooth.co
     }
     Ways { run, pins, gone }
 }
-/// After something was pinned or unpinned, with the results still on the screen.
-pub fn pins_changed(mut st: smooth.shell.state.State) needs { smooth.core.i18n.Lang } {
-    for i in 0..st.results.len() {
-        let id = if st.results[i].act is .Launch(id) { id.clone() } else { continue }
-        let ways = with_app(st, id).all()
-        st.results[i].more = ways
+/// Say what else can be done with the apps among the results. Only for those that can be seen:
+/// a single letter finds half of all apps. To be called again when their order or the pins change.
+pub fn complete(mut st: smooth.shell.state.State) needs { smooth.core.i18n.Lang } {
+    let v = std.mem.replace(mut st.results, Vec.new())
+    sort(mut v)
+    ways(st, mut v)
+    st.results = v
+}
+priv fn ways(st: smooth.shell.state.State, mut v: Vec<smooth.shell.state.Hit>) needs { smooth.core.i18n.Lang } {
+    for i in 0..std.num.min(v.len(), smooth.shell.views.start.ROWS) {
+        let id = if v[i].act is .Launch(id) { id.clone() } else { continue }
+        v[i].more = with_app(st, id).all()
     }
 }
 /// The folder a file is in.
@@ -115,10 +120,11 @@ pub fn file_hit(f: smooth.platform.files.Hit) -> smooth.shell.state.Hit needs { 
 }
 
 /// By its name in either language.
-priv fn named(q: str, name: str) -> Option<i64> needs { smooth.core.i18n.Lang } {
-    let own = smooth.core.search.score(q, smooth.core.i18n.tr(name))
-    let english = smooth.core.search.score(q, name)
-    match (own, english) {
+priv fn named(q: smooth.core.search.Query, name: str) -> Option<i64> needs { smooth.core.i18n.Lang } {
+    let english = q.score(name)
+    let here = smooth.core.i18n.tr(name)
+    if here == name { return english }
+    match (q.score(here), english) {
         (.Some(a), .Some(b)) => .Some(std.num.max(a, b))
         (.Some(a), .None) => .Some(a)
         (.None, b) => b
@@ -152,6 +158,16 @@ priv fn commands(st: smooth.shell.state.State) -> Vec<Command> {
 
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: smooth.shell.state.State, query: str) -> Vec<smooth.shell.state.Hit> needs { smooth.core.i18n.Lang } {
+    collect(st, query, false)
+}
+
+/// File batches can displace apps but never promote an app below the first seven
+/// non-file results. Keep the full results API for callers that need the tail.
+pub fn visible(st: smooth.shell.state.State, query: str) -> Vec<smooth.shell.state.Hit> needs { smooth.core.i18n.Lang } {
+    collect(st, query, true)
+}
+
+priv fn collect(st: smooth.shell.state.State, query: str, limited: bool) -> Vec<smooth.shell.state.Hit> needs { smooth.core.i18n.Lang } {
     let q = query.trim()
     let v: Vec<smooth.shell.state.Hit> = []
     if q.is_empty() { return v }
@@ -166,22 +182,42 @@ pub fn results(st: smooth.shell.state.State, query: str) -> Vec<smooth.shell.sta
         v.push(hit("${smooth.core.i18n.tr("Timer")} ${smooth.core.date.exact(s)}", "", .Glyph(smooth.shell.g.TIMER), "Command", .Timer(s), 990))
     }
     if smooth.core.search.shortcut(q) is .Some(s) { v.push(hit("${s.name}: $rest", "", .Glyph(smooth.shell.g.GLOBE), "Web", .Url(s.url.clone()), 950)) }
-    for a in st.apps {
-        if smooth.core.search.score(q, a.name) is .Some(s) {
+    let wanted = smooth.core.search.Query.new(q)
+    let top: Vec<(u64, i64)> = []
+    let indexed = st.search_names.len() == st.apps.len()
+    for i in 0..st.apps.len() {
+        let score = if indexed { wanted.prepared(st.search_names[i]) } else { wanted.score(st.apps[i].name) }
+        if score is .Some(s) {
             // Something already open or pinned is more likely to be meant.
-            let known = if (st.tasks.any { t => t.id == a.id }) { 25 } else { 0 }
-            v.push(app_hit(st, a.id, s + known))
+            let known = if (st.tasks.any { t => t.id == st.apps[i].id }) { 25 } else { 0 }
+            let rank = s + known
+            if !limited {
+                v.push(app_hit(st, st.apps[i], rank))
+                continue
+            }
+            let at = top.len()
+            while at > 0 {
+                let prev = top[at - 1]
+                if prev.1 > rank || (prev.1 == rank && st.apps[prev.0].name.len() <= st.apps[i].name.len()) { break }
+                at -= 1
+            }
+            if at >= smooth.shell.views.start.ROWS { continue }
+            top.push((i, rank))
+            let j = top.len() - 1
+            while j > at { top.swap(j, j - 1); j -= 1 }
+            if top.len() > smooth.shell.views.start.ROWS { top.truncate(smooth.shell.views.start.ROWS) }
         }
     }
+    for pair in top { v.push(app_hit(st, st.apps[pair.0], pair.1)) }
     for c in commands(st) {
-        if named(q, c.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(c.name), "Light", .Glyph(c.glyph), "Command", c.act.clone(), s - 30)) }
+        if named(wanted, c.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(c.name), "Light", .Glyph(c.glyph), "Command", c.act.clone(), s - 30)) }
     }
     for p in PAGES {
-        if named(q, p.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(p.name), smooth.core.i18n.tr("Windows settings"), .Glyph(p.glyph), "Settings", .Url(p.url.clone()), s - 45)) }
+        if named(wanted, p.name) is .Some(s) { v.push(hit(smooth.core.i18n.tr(p.name), smooth.core.i18n.tr("Windows settings"), .Glyph(p.glyph), "Settings", .Url(p.url.clone()), s - 45)) }
     }
     if q.char_count() >= 3 {
         for w in st.wins {
-            if smooth.core.search.score(q, w.title) is .Some(s) && s > 100 {
+            if wanted.score(w.title) is .Some(s) && s > 100 {
                 let id = st.owner.lookup(w.hwnd) ?? ""
                 v.push(hit(w.title, st.app_name(id), .App(id), "Open window", .Window(w.hwnd), s - 70))
             }
@@ -191,6 +227,7 @@ pub fn results(st: smooth.shell.state.State, query: str) -> Vec<smooth.shell.sta
     let e = st.cfg.search.engine
     v.push(hit(q, "${smooth.core.i18n.tr("Search with")} ${e.name()}", .Glyph(smooth.shell.g.GLOBE), "Web", .Url(e.url(q)), 40))
     sort(mut v)
+    ways(st, mut v)
     v
 }
 /// The best first, and of two equally good ones the shorter.

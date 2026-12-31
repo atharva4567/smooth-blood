@@ -163,7 +163,7 @@ pub fn Engine.name(e: Engine) -> str {
     }
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Config {
     pub general: General = General {}
     pub look: Look = Look {}
@@ -177,7 +177,7 @@ pub struct Config {
     pub ai: Ai = Ai {}
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct General {
     pub language: Lang = .Auto
     pub name: str = ""
@@ -195,7 +195,7 @@ pub struct General {
     pub updates: bool = true
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Look {
     pub theme: Theme = .Auto
     pub glass: Glass = .Live
@@ -210,7 +210,7 @@ pub struct Look {
     pub album_colour: bool = true
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Bar {
     pub edge: Edge = .Bottom
     pub order: Vec<Island> = [.Disk, .Memory, .Cpu, .Status, .Pill, .Apps, .Ai]
@@ -227,7 +227,7 @@ pub struct Bar {
     pub start_pins: Option<Vec<str>> = .None
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Home {
     pub media: bool = true
     pub timer: bool = true
@@ -237,13 +237,13 @@ pub struct Home {
     pub focus_minutes: i64 = 25
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Weather {
     pub town: Option<smooth.core.feeds.Town> = .None
     pub units: Units = .Celsius
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Search {
     pub engine: Engine = .Google
     pub files: bool = true
@@ -252,7 +252,7 @@ pub struct Search {
     pub all_apps: bool = true
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Alerts {
     pub do_not_disturb: bool = false
     pub in_pill: bool = true
@@ -264,20 +264,20 @@ pub struct Alerts {
     pub muted: Vec<str> = Vec.new()
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Games {
     pub step_aside: bool = true
     pub exes: Vec<str> = Vec.new()
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Feeds {
     pub github: str = ""
     pub calendars: Vec<str> = Vec.new()
     pub clipboard: bool = true
 }
 
-@derive(std.Json, Default)
+@derive(Eq, std.Json, Default)
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool = true

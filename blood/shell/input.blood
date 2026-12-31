@@ -670,7 +670,7 @@ pub fn App.typed(mut a: App, c: u32) needs { World } {
 pub fn App.edited(mut a: App, f: smooth.shell.state.Field) needs { World } {
     match f {
         .Search => {
-            a.st.results = smooth.shell.search.results(a.st, a.st.draft(f))
+            a.st.results = smooth.shell.search.visible(a.st, a.st.draft(f))
             a.st.selected = 0
             a.later(.Files, 120)
             a.dirty |= smooth.shell.views.SEARCH
@@ -992,10 +992,11 @@ pub fn App.go_switcher(mut a: App, dy: f32) needs { World } {
 pub fn App.filter_switcher(mut a: App) needs { World } {
     let q = a.st.draft(.Filter).trim()
     let v: Vec<u64> = []
+    let wanted = smooth.core.search.Query.new(q)
     for h in a.switch_all {
         if a.st.win(h) is .Some(w) {
             let app = if a.st.owner.lookup(h) is .Some(o) { a.st.app_name(o) } else { "" }
-            if q.is_empty() || smooth.core.search.score(q, app) is .Some(_) || smooth.core.search.score(q, w.title) is .Some(_) { v.push(h) }
+            if q.is_empty() || wanted.score(app) is .Some(_) || wanted.score(w.title) is .Some(_) { v.push(h) }
         }
     }
     a.st.switch = v

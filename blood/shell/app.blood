@@ -236,6 +236,8 @@ pub struct App {
     apps_at: Option<u64> = .None
     /// About updates, from one run to the next.
     memory: smooth.core.release.Memory
+    backlog: bool = false
+    next_icon: u64 = 0
     over: bool = false
 }
 
@@ -338,25 +340,37 @@ pub fn App.turn(mut a: App) -> bool needs { World } {
     let m = smooth.win.MSG {}
     let now = smooth.win.now()
     let wait: u64 = if next is .Some(t) { t.saturating_sub(now) } else { 60 * SECOND }
-    if wait != 0 {
+    if wait != 0 && !a.backlog {
         let _ = smooth.win.set_timer(a.host, 1, std.num.min(wait / MS, 60_000).to_u32() + 1, 0)
         if !smooth.win.get_message_w(mut m, 0, 0, 0) { a.over = true }
         // Without this the key that wakes us up types nothing.
         let _ = smooth.win.translate_message(m)
         let _ = smooth.win.dispatch_message_w(m)
     }
+    // A full batch schedules another turn without sleeping, even if the wake message
+    // has already been consumed. Give timers and rendering a turn between batches.
+    a.backlog = false
+    let count: u64 = 0
     while smooth.win.peek_message_w(mut m, 0, 0, 0, smooth.win.PM_REMOVE) {
         if m.message == smooth.win.WM_QUIT { a.over = true }
         let _ = smooth.win.translate_message(m)
         let _ = smooth.win.dispatch_message_w(m)
+        count += 1
+        if count >= 128 { a.backlog = true; break }
     }
+    count = 0
     while smooth.shell.win.next() is .Some(e) {
         a.event(e)
         smooth.win.Pool.drain(mark)
+        count += 1
+        if count >= 128 { a.backlog = true; break }
     }
+    count = 0
     while smooth.win.main_queue().next() is .Some((kind, text)) {
         a.message(kind, text)
         smooth.win.Pool.drain(mark)
+        count += 1
+        if count >= 32 { a.backlog = true; break }
     }
     let later = smooth.win.now()
     let due: Vec<Tick> = []
@@ -397,6 +411,7 @@ pub fn App.refresh(mut a: App, dirty: u32) needs { World } {
     let wanted: Vec<str> = []
     for s in mut a.screens { s.wanted(mut wanted) }
     a.take_off()
+    let revealing = a.reveal
     if a.reveal {
         a.reveal = false
         if a.front() is .Some((n, slot)) {
@@ -407,7 +422,8 @@ pub fn App.refresh(mut a: App, dirty: u32) needs { World } {
     a.fetch(wanted)
     a.check_focus()
     a.demand()
-    a.publish()
+    // Bitmap arrivals alone leave labels, positions and focus unchanged.
+    if dirty != smooth.shell.views.ICONS || failed || revealing || !a.told || a.dirty != 0 { a.publish() }
 }
 
 /// Load pictures that nobody has asked for yet.
@@ -553,7 +569,14 @@ pub fn App.tick(mut a: App, t: Tick) needs { World } {
             // Before anyone scrolls that far.
             if a.shows(.Start) && a.st.cfg.search.all_apps {
                 let keys: Vec<str> = []
-                for x in a.st.apps { keys.push(a.st.cfg.bar.icons.lookup_str(x.id) ?? x.id.clone()) }
+                // Leave room for visible icons requested while the user scrolls.
+                let end = std.num.min(a.next_icon + 16, a.st.apps.len())
+                while a.next_icon < end {
+                    let id = a.st.apps[a.next_icon].id
+                    keys.push(a.st.cfg.bar.icons.lookup_str(id) ?? id.clone())
+                    a.next_icon += 1
+                }
+                if end < a.st.apps.len() { a.after(.AppPictures, 50) }
                 a.fetch(keys)
             }
         }
@@ -792,13 +815,11 @@ pub fn App.refresh_apps(mut a: App) needs { World } {
 /// Read the list of windows and match them with apps.
 pub fn App.windows(mut a: App) needs { World } {
     let list = a.lister.list()
-    let apps: Vec<smooth.core.tasks.Installed> = []
-    for x in a.st.apps { apps.push(smooth.core.tasks.Installed { id: x.id.clone(), exe: x.target.clone() }) }
     let owner: Map<u64, str> = Map.new()
     let pairs: Vec<smooth.core.tasks.Open> = []
     for w in list {
         // A pinned program that is not in the app list goes by its path.
-        let id = if smooth.core.tasks.match_app(w.aumid, w.exe, apps) is .Some(i) { apps[i].id.clone() } else if !w.exe.is_empty() { w.exe.clone() } else { w.aumid.clone() }
+        let id = if a.st.owners.owner(w.aumid, w.exe) is .Some(i) { a.st.apps[i].id.clone() } else if !w.exe.is_empty() { w.exe.clone() } else { w.aumid.clone() }
         owner.insert(w.hwnd, id.clone())
         pairs.push(smooth.core.tasks.Open { window: w.hwnd, id })
     }
@@ -806,7 +827,7 @@ pub fn App.windows(mut a: App) needs { World } {
     let hidden = a.st.cfg.bar.hidden_apps.clone()
     let tasks = smooth.core.tasks.arrange(mut a.st.order, pins, pairs, hidden)
     for p in pairs {
-        if p.id.contains(":\\") && !(apps.any { x => x.id == p.id }) && !a.st.names.contains(p.id) {
+        if p.id.contains(":\\") && !a.st.app_ids.contains(p.id) && !a.st.names.contains(p.id) {
             a.st.names.insert(p.id.clone(), smooth.platform.util.file_stem(p.id))
             smooth.shell.jobs.describe(p.id)
         }
@@ -1017,6 +1038,7 @@ pub fn App.prepare(mut a: App, w: smooth.shell.state.What) needs { World } {
             a.set_field(.Some(.Search))
             a.refresh_apps()
             // Those that can be seen come first.
+            a.next_icon = 0
             a.after(.AppPictures, 250)
             if a.st.cfg.search.recent { smooth.shell.jobs.recent() }
         }
@@ -1125,8 +1147,6 @@ pub fn App.is_open(a: App, w: smooth.shell.state.What, monitor: u64) -> bool {
 
 // Settings and files.
 
-priv fn differ<T: std.Json>(a: T, b: T) -> bool { std.json.encode(a) != std.json.encode(b) }
-
 /// Change the settings and do whatever follows from the change.
 pub fn App.set(mut a: App, change: (mut smooth.core.config.Config) -> ()) needs { World } {
     let was = a.st.cfg.clone()
@@ -1136,10 +1156,10 @@ pub fn App.set(mut a: App, change: (mut smooth.core.config.Config) -> ()) needs 
 }
 pub fn App.changed(mut a: App, was: smooth.core.config.Config) needs { World } {
     let now = a.st.cfg.clone()
-    if !differ(was, now) { return }
+    if was == now { return }
     a.unsaved.config = true
     a.after(.Save, 400)
-    if differ(was.look, now.look) || was.general.language != now.general.language {
+    if was.look != now.look || was.general.language != now.general.language {
         if was.look.font != now.look.font { a.gfx.fonts.set_family(now.look.font) }
         a.look()
         if was.look.glass != now.look.glass { a.wallpaper() }
@@ -1157,7 +1177,7 @@ pub fn App.changed(mut a: App, was: smooth.core.config.Config) needs { World } {
         a.take_over()
         a.look_around()
     }
-    if differ(was.weather.town, now.weather.town) {
+    if was.weather.town != now.weather.town {
         a.st.weather = .None
         a.st.towns.clear()
         a.later(.Weather, 0)
@@ -1167,15 +1187,15 @@ pub fn App.changed(mut a: App, was: smooth.core.config.Config) needs { World } {
         a.later(.Calendars, 0)
     }
     if was.alerts.agents != now.alerts.agents { a.after(.Agents, 0) }
-    if differ(was.ai, now.ai) { a.after(.Limits, 0) }
+    if was.ai != now.ai { a.after(.Limits, 0) }
     if now.general.updates && !was.general.updates { a.look_for_update() }
     if was.feeds.github != now.feeds.github {
         a.st.github.clear()
         a.later(.Github, 0)
     }
     if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps { a.windows() }
-    if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins { smooth.shell.search.pins_changed(mut a.st) }
-    if differ(was.bar.icons, now.bar.icons) || was.bar.magnify != now.bar.magnify { a.after(.Restyle, 0) }
+    if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins { smooth.shell.search.complete(mut a.st) }
+    if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify { a.after(.Restyle, 0) }
     a.dirty = smooth.shell.views.ALL
 }
 

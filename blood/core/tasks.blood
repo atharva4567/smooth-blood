@@ -94,6 +94,33 @@ priv fn split(p: str) -> Option<(str, str)> {
     .Some((p[0..i + 1].lower(), p[i + 1..].lower()))
 }
 
+/// Rebuilt only when the installed applications change. First entry wins ties.
+pub struct Index {
+    ids: Map<str, u64> = Map.new()
+    paths: Map<str, u64> = Map.new()
+    launchers: Vec<(u64, str, str)> = Vec.new()
+}
+pub fn Index.add(mut x: Index, i: u64, id: str, exe: str) {
+    let key = id.ascii_lower_str()
+    if !x.ids.contains(key) { x.ids.insert(key, i) }
+    if exe.is_empty() { return }
+    let path = exe.ascii_lower_str()
+    if !x.paths.contains(path) { x.paths.insert(path, i) }
+    if split(exe) is .Some(p) { x.launchers.push((i, p.0.clone(), p.1.clone())) }
+}
+pub fn Index.owner(x: Index, aumid: str, exe: str) -> Option<u64> {
+    if !aumid.is_empty() && x.ids.lookup_str(aumid.ascii_lower_str()) is .Some(i) { return .Some(i) }
+    if exe.is_empty() { return .None }
+    let path = exe.ascii_lower_str()
+    if path.ends_with("\\explorer.exe") && x.ids.lookup_str(EXPLORER.ascii_lower_str()) is .Some(i) { return .Some(i) }
+    if x.paths.lookup_str(path) is .Some(i) { return .Some(i) }
+    let .Some(own) = split(exe) else { return .None }
+    for a in x.launchers {
+        if (a.2 == "update.exe" || a.2 == own.1) && own.0.starts_with(a.1) { return .Some(a.0) }
+    }
+    .None
+}
+
 /// Finds the installed app a window belongs to.
 pub fn match_app(aumid: str, exe: str, apps: Vec<Installed>) -> Option<u64> {
     if !aumid.is_empty() {

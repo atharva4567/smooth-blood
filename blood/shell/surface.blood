@@ -134,6 +134,7 @@ priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.
         }
     }
     b.strips.retain { s => s.i >= from - slack && s.i <= to + slack }
+    let reuse = again != .All && !b.out.spots.is_empty()
     for i in from..to + 1 {
         let old = b.strips.find_index { s => s.i == i }
         if old is .Some(n) && (again == .New || (again == .Pictures && !smooth.shell.ui.arrived(b.strips[n].missing, st))) { continue }
@@ -145,6 +146,7 @@ priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.
         let out = smooth.shell.ui.Out {}
         l.paint(b.area.w, h, k, { mut p =>
             let ui = smooth.shell.ui.Ui.new(p.sub(whole), st, cx.ctx)
+            if w is .Start { ui.strip = .Some((y, y + h, reuse)) }
             smooth.shell.views.body(mut ui, st, w)
             p.end_sub(mut ui.p)
             out = std.mem.replace(mut ui.out, smooth.shell.ui.Out {})
@@ -152,6 +154,11 @@ priv fn Body.paint(mut b: Body, cx: Cx, st: smooth.shell.state.State, w: smooth.
         let wanted = std.mem.replace(mut b.out.wanted, Vec.new())
         out.wanted.append_move(move wanted)
         if (b.strips.find_index { s => s.i == i }) is .Some(n) { b.strips[n].missing = std.mem.replace(mut out.missing, Vec.new()) }
+        // Keep every keyboard and accessibility target, even for rows outside this strip.
+        if w is .Start {
+            if reuse { out.spots = std.mem.replace(mut b.out.spots, Vec.new()) }
+            reuse = true
+        }
         b.out = move out
         if old is .None {
             let top = (y * k).round()

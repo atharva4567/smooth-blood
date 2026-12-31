@@ -125,6 +125,8 @@ pub enum Kind { Primary, Normal, Quiet }
 /// The painter, the colours and what the view declares. The state goes beside it, because it is
 /// only read.
 pub struct Ui {
+    /// Body coordinates of a Start strip and whether the full hit list is cached.
+    pub strip: Option<(f32, f32, bool)> = .None
     pub p: smooth.compose.Painter
     pub c: smooth.shapes.Palette
     pub out: Out = Out {}

@@ -38,4 +38,12 @@ test "whose window" {
     assert match_app("", r"C:\L\Discord\app-1.0\Tool.exe", one) is .None
     assert match_app("Unknown", r"C:\L\tool.exe", one) is .None
     assert match_app("", "", [app("a", "")]) is .None
+    apps.push(app("BRAVE", r"C:\Edge\msedge.exe"))
+    let index = Index {}
+    for i in 0..apps.len() { index.add(i, apps[i].id, apps[i].exe) }
+    for id in ["", "BRAVE", "Unknown", "Edge"] {
+        for path in ["", r"C:\Windows\EXPLORER.EXE", r"C:\Edge\MSEDGE.exe", r"C:\L\Discord\app-1.0\Discord.exe", r"C:\Other\x.exe"] {
+            assert index.owner(id, path) == match_app(id, path, apps)
+        }
+    }
 }

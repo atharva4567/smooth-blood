@@ -28,6 +28,15 @@ test "ranks" {
     assert whole > part
 }
 
+test "the best place in a name counts" {
+    // At the beginning, the whole of it, at the beginning of a word, inside one: the earlier the better.
+    assert score("no", "Notion no") == .Some(800 + 8 - 2) && score("no", "No") == .Some(1000 + 8)
+    assert score("no", "Piano no") == .Some(600 + 8 - 2) && score("no", "Piano") == .Some(300 - 3 + 8 - 1)
+    assert score("no", "Nano piano") == .Some(300 - 2 + 8 - 2) && score("no", "Pixel") is .None
+    let q = Query.new("  Edge  mic ")
+    assert q.score("Microsoft Edge") == score("edge mic", "Microsoft Edge") && q.score("Edge") is .None && Query.new(" ").score("Edge") is .None
+}
+
 test "urls and shortcuts" {
     assert as_url("github.com/x") == .Some("https://github.com/x")
     assert as_url("notes.txt") is .None

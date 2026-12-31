@@ -294,6 +294,9 @@ pub struct State {
     pub now: i64
     pub user: str = ""
 
+    pub owners: smooth.core.tasks.Index = smooth.core.tasks.Index {}
+    pub app_ids: Map<str, u64> = Map.new()
+    pub search_names: Vec<smooth.core.search.Name> = Vec.new()
     pub apps: Vec<smooth.platform.apps.App> = Vec.new()
     pub wins: Vec<smooth.platform.wins.Win> = Vec.new()
     /// Window → app id.
@@ -419,9 +422,28 @@ pub fn State.sender(st: State, n: smooth.platform.notify.Note) -> str {
     if !n.app.is_empty() && (st.apps.find { a => a.name == n.app }) is .Some(a) { return a.id }
     n.aumid.clone()
 }
-pub fn State.app(st: State, id: str) -> Option<smooth.platform.apps.App> { st.apps.find { a => a.id == id } }
+/// Install the new inventory and its indexes together.
+pub fn State.inventory(mut st: State, move apps: Vec<smooth.platform.apps.App>) {
+    st.apps = apps
+    st.owners = smooth.core.tasks.Index {}
+    st.app_ids = Map.new()
+    st.search_names.clear()
+    for i in 0..st.apps.len() {
+        let a = st.apps[i]
+        st.owners.add(i, a.id, a.target)
+        if !st.app_ids.contains(a.id) { st.app_ids.insert(a.id.clone(), i) }
+        st.search_names.push(smooth.core.search.take_apart(a.name))
+    }
+}
+pub fn State.app(st: State, id: str) -> Option<smooth.platform.apps.App> {
+    if st.search_names.len() != st.apps.len() { return st.apps.find { a => a.id == id } }
+    if st.app_ids.lookup_str(id) is .Some(i) { return .Some(st.apps[i].clone()) }
+    .None
+}
 pub fn State.app_name(st: State, id: str) -> str {
-    if st.app(id) is .Some(a) { return a.name }
+    if st.search_names.len() == st.apps.len() {
+        if st.app_ids.lookup_str(id) is .Some(i) { return st.apps[i].name.clone() }
+    } else if st.app(id) is .Some(a) { return a.name }
     st.names.lookup_str(id) ?? smooth.platform.util.file_stem(id)
 }
 pub fn State.win(st: State, h: u64) -> Option<smooth.platform.wins.Win> { st.wins.find { w => w.hwnd == h } }

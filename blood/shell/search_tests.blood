@@ -43,6 +43,45 @@ test "open windows are found by their titles" {
     }
 }
 
+test "inventory refresh replaces search names and ownership together" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        st.inventory([smooth.platform.apps.App { id: "editor", name: "Źródło" }])
+        assert best(st, "zrodlo") == "Źródło"
+        assert st.owners.owner("EDITOR", "") == .Some(0)
+        st.inventory([smooth.platform.apps.App { id: "viewer", name: "Image Viewer" }])
+        assert st.app("editor") is .None && st.owners.owner("EDITOR", "") is .None
+        assert best(st, "image view") == "Image Viewer"
+        assert !(results(st, "zrodlo").any { h => h.act is .Launch(_) })
+    }
+}
+
+test "the visible prefix matches a full sort after results change" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        for i in 0..80 { st.apps.push(smooth.platform.apps.App { id: "id$i", name: "Example $i" }) }
+        st.inventory(st.apps.clone())
+        for q in ["e", "ex", "example 2", "zzz", "not"] {
+            let full = results(st, q)
+            let fast = visible(st, q)
+            for i in 0..std.num.min(full.len(), smooth.shell.views.start.ROWS) {
+                assert fast[i].title == full[i].title && fast[i].score == full[i].score
+            }
+        }
+        st.results = results(st, "ex")
+        for n in 0..10 {
+            let _ = st.results.remove(0)?
+            let all = st.results.clone()
+            all.sort_by { (a: smooth.shell.state.Hit, b: smooth.shell.state.Hit) -> Ordering => if a.score != b.score { b.score.cmp(a.score) } else { a.title.len().cmp(b.title.len()) } }
+            complete(mut st)
+            for i in 0..smooth.shell.views.start.ROWS {
+                assert st.results[i].score == all[i].score
+                assert st.results[i].title.len() == all[i].title.len()
+            }
+        }
+    }
+}
+
 priv fn can(st: smooth.shell.state.State, on: bool) -> bool {
     for m in st.results[0].more { if m.act is .StartPin(id, x) && id == "notepad" && x == on { return true } }
     false
@@ -53,9 +92,24 @@ test "pinning from the results can be taken back" {
         st.results = results(st, "notep")
         assert can(st, true) && !can(st, false)
         st.cfg.bar.start_pins = .Some(["notepad"])
-        pins_changed(mut st)
+        complete(mut st)
         assert can(st, false) && !can(st, true)
         for h in st.results { assert h.act is .Launch(_) || h.more.is_empty() }
+    }
+}
+
+test "what can be done is known for everything that can be seen" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        for i in 0..40 { st.apps.push(smooth.platform.apps.App { id: "n$i", name: "Note $i" }) }
+        st.results = results(st, "n")
+        let rows = smooth.shell.views.start.ROWS
+        assert st.results.len() > 40
+        for i in 0..rows { assert !(st.results[i].act is .Launch(_)) || !st.results[i].more.is_empty() }
+        // What was further down comes into sight when something above it goes.
+        let _ = st.results.remove(0)?
+        complete(mut st)
+        for i in 0..rows { assert !(st.results[i].act is .Launch(_)) || !st.results[i].more.is_empty() }
     }
 }
 

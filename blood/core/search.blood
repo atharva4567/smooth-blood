@@ -28,7 +28,7 @@ pub fn fold_str(s: str) -> str {
 }
 
 /// A name taken apart once, so that every word of a query can be held against it.
-priv struct Name {
+pub struct Name {
     low: Vec<std.text.Char>
     /// Whether a word begins there.
     starts: Vec<bool>
@@ -36,7 +36,7 @@ priv struct Name {
 
 priv fn is_digit(c: std.text.Char) -> bool { c >= '0' && c <= '9' }
 
-priv fn take_apart(name: str) -> Name {
+pub fn take_apart(name: str) -> Name {
     let out = Name { low: [], starts: [] }
     let before: std.text.Char = ' '
     for c in name.chars() {
@@ -56,20 +56,32 @@ priv fn take_apart(name: str) -> Name {
     out
 }
 
-/// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
-pub fn score(query: str, name: str) -> Option<i64> {
-    let n = take_apart(name)
-    let total: i64 = 0
-    let any = false
-    for word in query.split_whitespace() {
-        any = true
+/// What is looked for, made ready once for all the names it is held against.
+pub struct Query { words: Vec<Vec<std.text.Char>> }
+pub fn Query.new(text: str) -> Query {
+    let words: Vec<Vec<std.text.Char>> = []
+    for word in text.split_whitespace() {
         let q: Vec<std.text.Char> = []
         for c in word.chars() { q.push(fold(c)) }
-        let .Some(s) = word_score(q, n) else { return .None }
+        words.push(q)
+    }
+    Query { words }
+}
+/// Higher is better; `None` when it does not match. Every word must match somewhere.
+pub fn Query.score(q: Query, name: str) -> Option<i64> {
+    if q.words.is_empty() { return .None }
+    q.prepared(take_apart(name))
+}
+pub fn Query.prepared(q: Query, n: Name) -> Option<i64> {
+    if q.words.is_empty() { return .None }
+    let total: i64 = 0
+    for w in q.words {
+        let .Some(s) = word_score(w, n) else { return .None }
         total += s
     }
-    if any { .Some(total - n.low.len().to_i64() / 4) } else { .None }
+    .Some(total - n.low.len().to_i64() / 4)
 }
+pub fn score(query: str, name: str) -> Option<i64> { Query.new(query).score(name) }
 
 priv fn word_score(q: Vec<std.text.Char>, name: Name) -> Option<i64> {
     let n = q.len()
@@ -79,16 +91,10 @@ priv fn word_score(q: Vec<std.text.Char>, name: Name) -> Option<i64> {
     let best: i64 = -1
     for i in 0..=(m - n) {
         if !same_at(q, name.low, i) { continue }
-        let s: i64 = if i == 0 && n == m {
-            1000
-        } else if i == 0 {
-            800
-        } else if name.starts[i] {
-            600
-        } else {
-            300 - std.num.min(i, 40).to_i64()
-        }
-        best = std.num.max(best, s + worth)
+        // Nothing further on is worth more than the beginning, nor then than the beginning of a word.
+        if i == 0 { return .Some((if n == m { 1000 } else { 800 }) + worth) }
+        if name.starts[i] { return .Some(600 + worth) }
+        if best < 0 { best = 300 - std.num.min(i, 40).to_i64() + worth }
     }
     if best >= 0 { return .Some(best) }
     // Initials: "vsc" finds Visual Studio Code.

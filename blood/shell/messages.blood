@@ -280,7 +280,9 @@ pub fn App.job(mut a: App, kind: u32, text: str) needs { World } {
     } else if kind == smooth.shell.jobs.APPS {
         let v: Option<Vec<smooth.platform.apps.App>> = read(text)
         let .Some(v) = v else { return }
-        a.st.apps = v
+        a.st.inventory(move v)
+        a.next_icon = 0
+        if a.shows(.Start) { a.after(.AppPictures, 250) }
         a.windows()
         a.dirty |= smooth.shell.views.APPS | smooth.shell.views.SEARCH
     } else if kind == smooth.shell.jobs.GONE {
@@ -303,7 +305,7 @@ pub fn App.job(mut a: App, kind: u32, text: str) needs { World } {
         if f is .Some(f) && a.st.draft(.Search).trim() == f.query {
             a.st.results.retain { h => !(h.icon is .File(_)) }
             for h in f.hits { a.st.results.push(smooth.shell.search.file_hit(h)) }
-            smooth.shell.search.sort(mut a.st.results)
+            smooth.shell.search.complete(mut a.st)
             a.dirty |= smooth.shell.views.SEARCH
         }
     } else if kind == smooth.shell.jobs.WEATHER {
