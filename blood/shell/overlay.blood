@@ -131,6 +131,7 @@ pub struct Overlay {
     lens: smooth.compose.Lens
     thumbs: smooth.compose.Thumbs
     thumbs_at: Option<u64> = .None
+    preview_app: Option<str> = .None
     strip: Vec<smooth.platform.taskbar.Strip> = Vec.new()
     pub bar: Vec<Bar> = Vec.new()
     rides: Vec<Ride> = Vec.new()
@@ -529,10 +530,19 @@ pub fn Overlay.nest(o: Overlay, st: smooth.shell.state.State) -> Option<smooth.s
 }
 /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
 priv fn Overlay.pictures(mut o: Overlay, motion: smooth.motion.Motion) needs { smooth.win.Os } {
+    let app: Option<str> = .None
+    if !o.pop.is_empty() && o.pop[0].what is .Windows(id) { app = .Some(id.clone()) }
+    if o.preview_app != app {
+        // Never show the previous app's windows over the new titles.
+        o.thumbs.clear()
+        o.thumbs_at = .None
+        o.preview_app = app
+    }
     if o.wanted_pictures().is_empty() {
         o.thumbs.clear()
         o.thumbs_at = .None
-    } else {
+    } else if o.preview_app is .None || o.thumbs_at is .None {
+        // Icon and clock refreshes must not postpone an already scheduled preview.
         o.thumbs_at = .Some(smooth.win.now() + (if o.sheet.is_empty() { motion.popover() } else { motion.content_out() / 2 }))
     }
 }

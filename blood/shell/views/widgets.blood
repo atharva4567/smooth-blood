@@ -562,10 +562,13 @@ priv fn preview(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, w: smo
     ui.text(w.title, h, 12.0, 400, ui.c.text)
     let shot = smooth.shapes.rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0)
     ui.plate(shot, 9.0, ui.c.card)
-    if !w.minimized {
-        ui.out.thumbs.push(smooth.shell.ui.Thumb { window: w.hwnd, r: shot })
-    } else if st.owner.get_cloned(w.hwnd) is .Some(id) {
+    // DWM can retain the last frame while a window is minimized. Keep the icon
+    // underneath in case the desktop cannot provide a thumbnail.
+    if w.minimized && st.owner.get_cloned(w.hwnd) is .Some(id) {
         ui.picture(st, .App(id), shot.center(40.0, 40.0))
+    }
+    if !w.minimized || closes {
+        ui.out.thumbs.push(smooth.shell.ui.Thumb { window: w.hwnd, r: shot })
     }
 }
 

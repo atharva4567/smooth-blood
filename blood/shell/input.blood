@@ -262,7 +262,7 @@ pub fn App.previews(mut a: App, hit: Option<Spotted>, spot: Option<smooth.shell.
     let on_bar = if hit is .Some(h) { h.slot is .Bar(_) } else { false }
     let tip = if spot is .Some(s) { s.tip is .Some(_) } else { false }
     let app = ""
-    if on_bar && spot is .Some(s) && s.act is .App(id) && !a.windows_of(id).is_empty() { app = id.clone() }
+    if on_bar && spot is .Some(s) && s.act is .App(id) && (a.st.tasks.any { t => t.id == id && !t.windows.is_empty() }) { app = id.clone() }
     if a.soft {
         let over_it = false
         if hit is .Some(h) {
@@ -281,7 +281,9 @@ pub fn App.previews(mut a: App, hit: Option<Spotted>, spot: Option<smooth.shell.
     let free = a.shown.panel is .None
     let shot = if spot is .Some(s) { s.act is .Open(w) && w is .Shot } else { false }
     // Long enough for a pointer that only passes by.
-    if free && shot { a.after(.Tip, 140) } else if !app.is_empty() && free || app.is_empty() && tip { a.after(.Tip, rest) }
+    if free && shot { a.after(.Tip, 140) }
+    else if free && !app.is_empty() { a.after(.Tip, if calling { 350 } else { 180 }) }
+    else if app.is_empty() && tip { a.after(.Tip, rest) }
 }
 pub fn App.hide_tip(mut a: App) {
     a.cancel(.Tip)
@@ -299,7 +301,7 @@ pub fn App.show_tip(mut a: App) needs { World } {
     let .Some(s) = a.screens[n].spot(h.slot, place) else { return }
     let r: smooth.shapes.Rect = if a.screens[n].place(h.slot, place) is .Some(r) { r } else { return }
     let mon = a.screens[n].m.id
-    if s.act is .App(id) && h.slot is .Bar(_) && !a.windows_of(id).is_empty() {
+    if s.act is .App(id) && h.slot is .Bar(_) && (a.st.tasks.any { t => t.id == id && !t.windows.is_empty() }) {
         if a.soft || a.shown.panel is .None { a.open_soft(.Windows(id.clone()), mon, r) }
         return
     }

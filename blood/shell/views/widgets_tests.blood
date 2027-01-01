@@ -86,11 +86,12 @@ test "what the panels offer" {
             let g = smooth.shell.views.look_tests.gfx()?
             let ctx = smooth.shell.views.look_tests.screen()
             let st = full()
-            // The windows of one app: live pictures of all but the minimised one.
+            // The windows of one app: ask for the minimised window too.
             let size = smooth.shell.views.widgets.size(st, ctx, .Windows("writer"))
             assert size == (4.0 * 236.0 + 20.0, 2.0 * 176.0 + 20.0)
             let out = smooth.shell.views.look_tests.paint(g, st, ctx, size, "widget-windows", { mut ui => smooth.shell.views.widgets.draw(mut ui, st, .Windows("writer")) })?
-            assert out.thumbs.len() == 4 && !(out.thumbs.any { t => t.window == 12 || t.window == 15 })
+            assert out.thumbs.len() == 5 && (out.thumbs.any { t => t.window == 12 })
+            assert !(out.thumbs.any { t => t.window == 15 })
             assert smooth.shell.views.look_tests.has(out, "Close Report") && !smooth.shell.views.look_tests.has(out, "Someone else's")
             let n = smooth.shell.views.look_tests.spot(out, "Drawing") ?? 99
             assert out.spots[n].role == .Radio(true) && out.spots[n].act is .Window(h) && h == 13

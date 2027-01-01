@@ -837,6 +837,11 @@ pub fn App.windows(mut a: App) needs { World } {
     a.st.wins = list
     a.st.owner = owner
     a.st.tasks = tasks
+    // A hover panel has nothing to show after its last window closes.
+    if a.soft && a.shown.panel is .Some(p) && p.what is .Windows(id) && !(a.st.tasks.any { t => t.id == id && !t.windows.is_empty() }) {
+        a.cancel(.Unhover)
+        a.close(false)
+    }
     a.activated()
     if a.passing is .Some(p) {
         if (a.st.wins.find { w => !w.minimized && !p.known.contains(w.hwnd) }) is .Some(w) { let _ = a.pass_to(w.hwnd) }
