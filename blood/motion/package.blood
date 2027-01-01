@@ -1,5 +1,5 @@
 Package {
     name: "smooth.motion"
-    version: "0.5.3"
+    version: "0.5.4"
     caps: []
 }
