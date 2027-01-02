@@ -4,9 +4,11 @@ namespace smooth.core.release
 /// Where releases come from.
 pub const REPO: str = "atharva4567/light"
 /// The version that is running.
-pub const OWN: Version = Version { major: 0, minor: 5, patch: 8 }
+pub const OWN: Version = Version { major: 0, minor: 5, patch: 9 }
 /// The file of a release that is the program.
 const FILE: str = "light.exe"
+/// What `tools/release.py` has written about the newest release.
+pub const ABOUT: str = "https://github.com/atharva4567/light/releases/latest/download/light.json"
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 67_108_864
 
@@ -51,7 +53,7 @@ pub enum Note {
 pub struct Release {
     pub version: Version
     pub notes: Vec<Note>
-    /// Where the program can be fetched, and the same for somebody who has signed in.
+    /// Where the program can be fetched, and the same for somebody who has signed in, if that is known.
     pub url: str
     pub api: str
     pub size: u64
@@ -60,7 +62,7 @@ pub struct Release {
     pub page: str
 }
 
-/// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
+/// The answer of `/repos/…/releases/latest`, or the file at `ABOUT`. A release that lacks anything needed to check the file is none.
 pub fn read(json: str) -> Option<Release> {
     let .Some(v) = smooth.core.json.parse(json) else { return .None }
     if smooth.core.json.is_true(v, "draft") || smooth.core.json.is_true(v, "prerelease") { return .None }
@@ -75,7 +77,7 @@ pub fn read(json: str) -> Option<Release> {
         let api = smooth.core.json.text(file, "url")
         let page = smooth.core.json.text(v, "html_url")
         let ours = url.starts_with("https://github.com/$REPO/releases/download/")
-            && api.starts_with("https://api.github.com/repos/$REPO/releases/assets/")
+            && (api.is_empty() || api.starts_with("https://api.github.com/repos/$REPO/releases/assets/"))
             && page.starts_with("https://github.com/$REPO/releases/")
         let whole = sum.len() == 64 && sum.skip_bytes(0, std.text.is_ascii_hexdigit) == 64 && size >= 1 && size <= LARGEST.to_i64()
         if !ours || !whole { return .None }

@@ -35,8 +35,9 @@ You need Blood 0.0.22, LLVM (Clang 16 or newer and `lld-link`), the Visual Studi
 In the *x64 Native Tools Command Prompt*:
 
 ```
-python tools\build.py          makes target\light.exe
-blood test                     runs the tests
+python tools\build.py               makes target\light.exe
+blood test                          runs the tests
+python tools\release.py notes.md    makes light.json, which goes into a release beside light.exe
 ```
 
 ## Licence

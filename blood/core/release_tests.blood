@@ -17,7 +17,7 @@ test "versions" {
     assert Version.parse("v0.2.10") == .Some(Version.new(0, 2, 10))
     assert Version.new(0, 2, 10) > Version.new(0, 2, 9) && Version.new(1, 0, 0) > Version.new(0, 99, 99)
     for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] { assert Version.parse(bad) is .None }
-    assert "$OWN" == "0.5.8"
+    assert "$OWN" == "0.5.9"
 }
 
 test "a release" {
@@ -37,6 +37,14 @@ test "whatever cannot be checked, or comes from somewhere else, is not offered" 
     assert answer("/releases/download/", "-shell/releases/download/") is .None
     assert answer("\"https://github.com/$REPO/releases/download", "\"http://github.com/$REPO/releases/download") is .None
     assert read(r#"{"message": "Not Found"}"#) is .None
+}
+
+test "what the release says about itself" {
+    assert ABOUT == "https://github.com/$REPO/releases/latest/download/light.json"
+    // It does not know the number GitHub gives the file, and needs none.
+    let .Some(r) = answer("\"url\": \"https://api.github.com/repos/$REPO/releases/assets/1\",", "") else { fail NotFound {} }
+    assert r.api.is_empty() && r.version == Version.new(0, 5, 0) && r.url.ends_with("/v0.5.0/light.exe")
+    assert answer("https://api.github.com/repos/$REPO", "https://example.org/repos/$REPO") is .None
 }
 
 test "told once a day" {

@@ -61,6 +61,11 @@ pub fn on_look(_arg: u64) -> u32 {
     0
 }
 priv fn asked() -> str needs { smooth.win.Os } {
+    // GitHub answers its API only 60 times an hour for everybody behind one address, which an office
+    // soon uses up. Files of a release are not counted, and always those of the newest one.
+    let told = smooth.platform.web.get(smooth.core.release.ABOUT) ?? ""
+    if smooth.core.release.read(told) is .Some(_) { return told }
+    // A release without that file.
     let path = "repos/${smooth.core.release.REPO}/releases/latest"
     // Whatever keeps answers on the way may still have the one from before the release; it has none for a new address.
     smooth.platform.web.get("https://api.github.com/$path?at=${smooth.platform.util.now()}") catch { e => {
@@ -129,7 +134,7 @@ priv fn bytes(job: Job) -> Vec<u8> needs { smooth.win.Os } fails { smooth.shell.
             smooth.win.tell(FETCHED, "$p")
         }
     } }) catch { e => {
-        if !smooth.platform.web.missing(e) { fail wrong(smooth.platform.util.message(e)) }
+        if !smooth.platform.web.missing(e) || job.api.is_empty() { fail wrong(smooth.platform.util.message(e)) }
         let path = std.text.strip_prefix(job.api, "https://api.github.com/") ?? job.api.clone()
         let .Some(got) = gh(["-H", "Accept: application/octet-stream", path]) else { fail wrong(smooth.platform.util.message(e)) }
         got
