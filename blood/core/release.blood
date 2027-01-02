@@ -155,6 +155,8 @@ pub struct Memory {
     pub ran: str = ""
     /// The newest one the user was told about.
     pub told: str = ""
+    /// When that was, in seconds since 1970, UTC.
+    pub told_at: i64 = 0
     /// One that did not start and was taken back.
     pub failed: str = ""
 }
@@ -174,10 +176,19 @@ pub fn Memory.begin(mut m: Memory, own: Version) -> Option<News> {
     if was is .Some(w) && w < own { .Some(.Updated) } else { .None }
 }
 
-pub fn Memory.unheard(m: Memory, v: Version) -> bool { if Version.parse(m.told) is .Some(t) { t < v } else { true } }
-/// Whether this version is still news. It is only once.
-pub fn Memory.tell(mut m: Memory, v: Version) -> bool {
-    if !m.unheard(v) { return false }
-    m.told = "$v"
+/// Seconds after which the user is reminded of a version that is still not installed.
+pub const REMIND: i64 = 86_400
+/// Whether the user was told about this one before.
+pub fn Memory.heard(m: Memory, v: Version) -> bool { if Version.parse(m.told) is .Some(t) { t >= v } else { false } }
+/// Whether it is time to say something about this version: it is news, or a day has gone by.
+pub fn Memory.due(m: Memory, v: Version, now: i64) -> bool {
+    // A clock that was ahead must not keep us quiet.
+    !m.heard(v) || now < m.told_at || now - m.told_at >= REMIND
+}
+/// Remembers that the user was told about it now, if it was time. Says whether it was.
+pub fn Memory.tell(mut m: Memory, v: Version, now: i64) -> bool {
+    if !m.due(v, now) { return false }
+    if !m.heard(v) { m.told = "$v" }
+    m.told_at = now
     true
 }

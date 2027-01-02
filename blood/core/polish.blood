@@ -471,6 +471,8 @@ pub fn find(en: str) -> Option<str> {
         "Look for new versions" => .Some("Szukaj nowych wersji"),
         "Asks GitHub every hour; nothing is installed by itself" => .Some("Pyta GitHuba co godzinę; nic nie instaluje się samo"),
         "Light {} is here" => .Some("Jest już Light {}"),
+        "Light {} is still waiting" => .Some("Light {} wciąż czeka"),
+        "Click here to update" => .Some("Kliknij tutaj, aby zaktualizować"),
         "Light is now {}" => .Some("Light ma już wersję {}"),
         "Click to see what is new" => .Some("Kliknij, aby zobaczyć, co nowego"),
         "Light {} did not start" => .Some("Light {} nie uruchomił się"),

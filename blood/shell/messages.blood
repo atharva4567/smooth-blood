@@ -583,20 +583,22 @@ pub fn App.newest(mut a: App, said: smooth.shell.update.Answer) needs { World } 
     a.dirty |= smooth.shell.views.PILL
     if asked || a.shows(.Update) {
         // Whoever is looking sees it.
-        if a.st.update.newer() is .Some(r) && a.memory.tell(r.version) { smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () } }
+        if a.st.update.newer() is .Some(r) && a.memory.tell(r.version, smooth.platform.util.now()) { smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () } }
     } else { a.tell_update() }
 }
-/// Told once for each version, so it waits until somebody can see it.
+/// Told once a day until it is installed, so it waits until somebody can see it.
 pub fn App.tell_update(mut a: App) needs { World } {
     let v: smooth.core.release.Version = if a.st.update.newer() is .Some(r) { r.version } else { return }
-    if a.st.update.busy() || !a.memory.unheard(v) { return }
+    let now = smooth.platform.util.now()
+    if a.st.update.busy() || !a.memory.due(v, now) { return }
+    let again = a.memory.heard(v)
     let away = !a.visible || !a.run.hands_off && smooth.platform.util.idle_seconds() >= AWAY
     // The pill is behind a film, or has turned into a panel.
     let hidden = a.shown.panel is .Some(_) || !(a.screens.any { s => !a.covered.contains(s.m.id) })
     if away || hidden || a.quiet() || a.game { return a.later(.Tell, 20_000) }
-    let _ = a.memory.tell(v)
+    let _ = a.memory.tell(v, now)
     smooth.core.store.save(smooth.shell.place.memory(), a.memory) catch { _ => () }
-    a.say_update(smooth.core.i18n.tr("Light {} is here").replace("{}", "$v"), smooth.core.i18n.tr("Click to see what is new"))
+    a.say_update(smooth.core.i18n.tr(if again { "Light {} is still waiting" } else { "Light {} is here" }).replace("{}", "$v"), smooth.core.i18n.tr("Click here to update"))
 }
 /// A timer goes on in the next copy.
 pub fn App.keep_timer(a: App) needs { World } {
