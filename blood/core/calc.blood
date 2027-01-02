@@ -4,9 +4,10 @@ namespace smooth.core.calc
 priv const DEEPEST: u64 = 64
 
 /// The value of `src`, or `None` when it is not a calculation.
-pub fn eval(src: str) -> Option<f64> {
+pub fn eval(src: str) -> Option<f64> needs { smooth.core.i18n.Lang } {
     let s = src.trim()
     while s.ends_with("=") { s = s[0..s.len() - 1].clone() }
+    if !smooth.core.i18n.Lang.polish() { s = ungrouped(s) }
     s = s.replace(",", ".").replace("×", "*").replace("÷", "/").replace(" of ", "*").replace(" z ", "*")
     if s.find_byte_from(0, std.text.is_ascii_digit) is .None && !s.contains("pi") { return .None }
     // A bare number is not a calculation.
@@ -16,6 +17,23 @@ pub fn eval(src: str) -> Option<f64> {
     let p = P { c, i: 0, depth: 0 }
     let v = sum(mut p) catch { No { } => return .None }
     if p.i == p.c.len() && v.is_finite() { .Some(v) } else { .None }
+}
+
+/// Without the commas between thousands: `1,000` is a thousand in English and one in Polish. Any other
+/// comma is a decimal point in both.
+priv fn ungrouped(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != ',' || s.skip_bytes(i + 1, std.text.is_ascii_digit) != i + 4 { continue }
+        let n = s.rskip_bytes(i, std.text.is_ascii_digit)
+        let after_another = n > 0 && s.byte(n - 1) == ','
+        if n == i || i - n > 3 || (s.byte(n) == '0' && !after_another) { continue }
+        out.push(s[from..i])
+        from = i + 1
+    }
+    out.push(s[from..])
+    out
 }
 
 pub fn show(v: f64) -> str {

@@ -85,6 +85,23 @@ pub fn App.forget_pictures(mut a: App, gone: Vec<str>) needs { World } {
     a.after(.Save, 500)
     a.dirty |= smooth.shell.views.LISTS
 }
+/// Delete pictures in `dir` that nothing in the list has. They are left when the program ends before the
+/// time to bring them back is over.
+pub fn sweep(dir: str, s: smooth.core.stash.Stash) needs { smooth.win.Os, std.sys.Fs } {
+    for f in std.sys.Fs.list(dir) ?? [] {
+        let name = std.text.strip_suffix(f.name, ".png") ?? f.name
+        // Only what `keep_picture` makes: sixteen digits.
+        if name.len() != 16 || name.skip_bytes(0, { b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' }) != 16 || s.holds(name) { continue }
+        if name != f.name {
+            std.sys.Fs.remove("$dir/${f.name}") catch { _ => () }
+            continue
+        }
+        for p in std.sys.Fs.list("$dir/$name") ?? [] {
+            if p.name.ends_with(".png") || p.name.ends_with(".png.tmp") { std.sys.Fs.remove("$dir/$name/${p.name}") catch { _ => () } }
+        }
+        let _ = smooth.win.remove_directory_w(.Some(smooth.win.wide("$dir/$name")))
+    }
+}
 /// These were taken out of the list by the user, who has a moment to think again.
 pub fn App.set_aside(mut a: App, items: Vec<smooth.core.stash.Item>) needs { World } {
     if items.is_empty() { return }

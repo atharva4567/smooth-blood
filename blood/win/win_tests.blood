@@ -26,11 +26,12 @@ pub fn worker(arg: u64) -> u32 {
 
 test "threads talk through queues" {
     provide { std.Unsafe } { provide { smooth.win.Base, Calls } {
+        // Before the thread starts: made by both at once, there would be two.
+        let main = smooth.win.main_queue()
         let q = smooth.win.Queue.new()
         smooth.win.spawn(Calls.worker_p().raw(), q.p)
         for i in 0u32..100 { q.send(i + 1, "żółw $i ") }
         q.send(0, "")
-        let main = smooth.win.main_queue()
         for i in 0u32..100 {
             let .Some((kind, text)) = main.wait(5000) else { fail smooth.win.Hr { code: -1 } }
             assert kind == i + 2

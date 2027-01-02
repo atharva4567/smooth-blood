@@ -44,9 +44,7 @@ priv const PNG_START: [u8; 8] = b"\x89PNG\r\n\x1a\n"
 /// `g` must be a live handle.
 pub fn text_in(g: u64) -> Option<str> needs { smooth.win.Os } {
     let .Some(b) = copy(g) else { return .None }
-    let units: Vec<u16> = Vec.with_capacity(b.len() / 2)
-    for i in 0..b.len() / 2 { units.push(b[i * 2].to_u16() | b[i * 2 + 1].to_u16() << 8) }
-    let t = smooth.win.text(units)
+    let t = smooth.win.text(smooth.core.store.units(b))
     if t.trim().is_empty() || t.len() >= LONGEST { .None } else { .Some(t) }
 }
 priv fn bytes(format: u32) -> Option<Vec<u8>> needs { smooth.win.Os } { copy(smooth.win.get_clipboard_data(format)) }

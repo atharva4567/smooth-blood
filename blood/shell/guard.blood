@@ -83,12 +83,7 @@ pub fn collect(dir: str) needs { std.sys.Fs } {
 
 /// Each data folder has its own instance.
 pub fn name() -> str needs { smooth.win.Os } { name_of(smooth.platform.util.backward(smooth.platform.util.data_dir())) }
-@overflow(wrap)
-pub fn name_of(dir: str) -> str {
-    let id: u64 = 0xcbf2_9ce4_8422_2325
-    for b in std.bytes.of_str(dir.lower()) { id = (id ^ b.to_u64()) * 0x100_0000_01b3 }
-    "Local\\SmoothShell-${smooth.shell.place.hex(id, 16)}"
-}
+pub fn name_of(dir: str) -> str { "Local\\SmoothShell-${smooth.shell.place.hex(smooth.shell.place.hash(dir.lower()), 16)}" }
 priv fn running() -> bool needs { smooth.win.Os } {
     let m = smooth.win.open_mutex_w(smooth.win.SYNCHRONIZATION_SYNCHRONIZE, 0, .Some(smooth.win.wide(name())))
     if m != 0 { let _ = smooth.win.close_handle(m) }

@@ -77,28 +77,36 @@ pub fn parse(text: str, today: smooth.core.date.Date) -> Option<Entry> {
     let day: Option<smooth.core.date.Date> = .None
     let minutes: Option<i64> = .None
     let words: Vec<str> = []
+    // Whether the word before was a time.
+    let timed = false
     let toks = text.split_whitespace()
     let i: u64 = 0
     while i < toks.len() {
         let raw = toks[i].clone()
         let low = trim_any(raw, ',', ';').lower()
         i += 1
+        let after_time = timed
+        timed = false
         if minutes is .None {
             // "3 pm"
             let next = if i < toks.len() { toks[i].lower() } else { "" }
             if (next == "pm" || next == "am") && time("$low$next") is .Some(m) {
                 minutes = .Some(m)
                 i += 1
+                timed = true
                 drop_joiner(mut words)
                 continue
             }
             if time(low) is .Some(m) {
                 minutes = .Some(m)
+                timed = true
                 drop_joiner(mut words)
                 continue
             }
         }
-        if day is .None && day_of(low, today) is .Some(d) {
+        // "Buy sun cream" is not about Sunday.
+        let meant = !is_word(low) || i == toks.len() || after_time || time_at(toks, i) || (!words.is_empty() && joins(words[words.len() - 1]))
+        if meant && day is .None && day_of(low, today) is .Some(d) {
             day = .Some(d)
             drop_joiner(mut words)
             continue
@@ -117,14 +125,27 @@ priv fn trim_any(s: str, a: u8, b: u8) -> str {
     s[i..n].clone()
 }
 
-priv fn drop_joiner(mut words: Vec<str>) {
-    if words.is_empty() { return }
-    let last = words.len() - 1
-    let joins = match words[last].lower() {
+priv fn joins(w: str) -> bool {
+    match w.lower() {
         "at" | "on" | "o" | "w" | "we" | "na" | "@" => true,
         _ => false,
     }
-    if joins { words.truncate(last) }
+}
+priv fn drop_joiner(mut words: Vec<str>) {
+    if !words.is_empty() && joins(words[words.len() - 1]) { words.truncate(words.len() - 1) }
+}
+/// Short for a day, but also a word of its own.
+priv fn is_word(w: str) -> bool {
+    match w {
+        "sun" | "sat" | "mon" | "wed" => true,
+        _ => false,
+    }
+}
+/// Whether a time begins at this word: `3pm`, `3 pm`, `at 15:30`.
+priv fn time_at(toks: Vec<str>, i: u64) -> bool {
+    let n = if i < toks.len() && joins(toks[i]) { i + 1 } else { i }
+    if n >= toks.len() { return false }
+    time(toks[n]) is .Some(_) || n + 1 < toks.len() && time("${toks[n]}${toks[n + 1]}") is .Some(_)
 }
 
 /// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.

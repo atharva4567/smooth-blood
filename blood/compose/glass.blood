@@ -361,13 +361,6 @@ pub fn Glass.style(g: Glass, s: GlassStyle, p: smooth.shapes.Palette) needs { Dr
     animate(g.shadow.p, "Size", g.expr("Vector2(g.w + ${r * 2.0}, g.h + ${r * 2.0})")?)?
 }
 
-pub fn Glass.resize_overlay(g: Glass, w: f32, h: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
-    let s = smooth.win.Vector2 { x: w, y: h }
-    visual(g.rim.p)?.set_size(s)?
-    visual(g.halo.p)?.set_size(s)?
-    visual(g.body.p)?.set_size(s)?
-}
-
 /// Tie content of size `w`×`h` to the resting point: while the glass grows from its bottom edge
 /// the content stays on that edge and is only uncovered.
 pub fn Glass.pin(g: Glass, v: u64, w: f32, h: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {

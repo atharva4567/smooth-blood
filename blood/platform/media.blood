@@ -78,24 +78,10 @@ pub fn Player.new() -> Player { Player { track: .None, cover: .None, cover_id: 0
 pub fn Player.take(mut p: Player, text: str) needs { smooth.win.Mem } {
     let t: Told = std.json.decode(text) catch { _ => return }
     if t.picture != 0 {
-        p.cover = .Some(receive(t.picture))
+        p.cover = .Some(smooth.platform.image.Pixels.receive(t.picture))
         p.cover_id = if t.track is .Some(n) { n.cover } else { 0 }
     }
     p.track = t.track.clone()
-}
-/// Words: width, height; then the pixels.
-priv fn send(p: smooth.platform.image.Pixels) -> u64 needs { smooth.win.Mem } {
-    let at = smooth.win.alloc(16 + p.bgra.len())
-    smooth.win.set_word(at, 0, p.w.to_u64())
-    smooth.win.set_word(at, 1, p.h.to_u64())
-    smooth.win.put_bytes(at + 16, p.bgra)
-    at
-}
-priv fn receive(at: u64) -> smooth.platform.image.Pixels needs { smooth.win.Mem } {
-    let (w, h) = (smooth.win.word(at, 0), smooth.win.word(at, 1))
-    let bgra = smooth.win.bytes_at(at + 16, w * h * 4)
-    smooth.win.free(at)
-    smooth.platform.image.Pixels { w: w.to_u32(), h: h.to_u32(), bgra }
 }
 
 // Covers.
@@ -112,37 +98,9 @@ priv fn cover(r: smooth.win.IRandomAccessStreamReference) -> smooth.platform.ima
     smooth.win.wait(reader.load_async(n.to_u32())?, PATIENCE)?
     let b = std.Vec.zeroed_u8(n)
     reader.read_bytes(n.to_u32(), mut b)?
-    decode(b, 400)?
+    smooth.platform.image.decode(b, 400)?
 }
 priv const NOTHING: smooth.win.Hr = smooth.win.Hr { code: -2147467259 }
-/// A picture file, scaled down so that its longer side is at most `max`.
-priv fn decode(b: [u8], max: u32) -> smooth.platform.image.Pixels needs { smooth.win.Os } fails { smooth.win.Hr } {
-    let f = smooth.win.IWICImagingFactory { p: smooth.win.own(smooth.win.co_create_instance(smooth.win.CLSID_WICImagingFactory, 0, smooth.win.CLSCTX_INPROC_SERVER, smooth.win.IID_IWICImagingFactory)?) }
-    let s = f.create_stream()?
-    // The stream does not copy them.
-    let at = smooth.win.scratch(b.len + 1)
-    smooth.win.put_bytes(at, b)
-    smooth.win.ok(s.initialize_from_memory_raw(at, b.len.to_u32()))?
-    let d = f.create_decoder_from_stream(s.p, smooth.win.Guid {}, smooth.win.WICDecodeMetadataCacheOnDemand)?
-    let from = smooth.win.IWICBitmapSource.of(d.get_frame(0)?.p)?
-    let (w, h) = (0u32, 0u32)
-    from.get_size(mut w, mut h)?
-    if w == 0 || h == 0 { fail NOTHING }
-    let long = std.num.max(w, h)
-    if long > max {
-        let k = max.to_f64() / long.to_f64()
-        w = std.num.max((w.to_f64() * k).to_u32(), 1)
-        h = std.num.max((h.to_f64() * k).to_u32(), 1)
-        let smaller = f.create_bitmap_scaler()?
-        smaller.initialize(from.p, w, h, smooth.win.WICBitmapInterpolationModeFant)?
-        from = smooth.win.IWICBitmapSource.of(smaller.p)?
-    }
-    let c = f.create_format_converter()?
-    c.initialize(from.p, smooth.win.GUID_WICPixelFormat32bppPBGRA, smooth.win.WICBitmapDitherTypeNone, 0, 0.0, smooth.win.WICBitmapPaletteTypeCustom)?
-    let bgra = std.Vec.zeroed_u8(w.to_u64() * h.to_u64() * 4)
-    c.copy_pixels(smooth.win.WICRect { width: w.to_i32(), height: h.to_i32() }, w * 4, bgra.len().to_u32(), mut bgra)?
-    smooth.platform.image.Pixels { w, h, bgra }
-}
 
 // Events. The words of these objects: the queue of the worker, and what to tell it.
 
@@ -465,7 +423,7 @@ priv fn run(me: Sender) needs { smooth.win.Os, Calls } fails { smooth.win.Hr } {
         if !same {
             let picture: u64 = 0
             if now is .Some(t) && t.cover != 0 && t.cover != sent && song.cover is .Some(c) {
-                picture = send(c)
+                picture = c.send()
                 sent = t.cover
             }
             last = now.clone()

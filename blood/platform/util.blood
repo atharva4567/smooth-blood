@@ -31,11 +31,6 @@ pub fn top_windows() -> Vec<u64> needs { smooth.win.Os, Calls } {
     let _ = smooth.win.enum_windows(Calls.windows_p().raw(), at.to_i64())
     noted(at)
 }
-pub fn child_windows(parent: u64) -> Vec<u64> needs { smooth.win.Os, Calls } {
-    let at = smooth.win.scratch((ROOM + 1) * 8)
-    let _ = smooth.win.enum_child_windows(parent, Calls.windows_p().raw(), at.to_i64())
-    noted(at)
-}
 
 /// Take over a string allocated by COM.
 pub fn take(p: u64) -> str needs { smooth.win.Os } {
@@ -118,9 +113,7 @@ pub fn reg_u32(root: u64, path: str, name: str) -> Option<u32> needs { smooth.wi
 }
 pub fn reg_text(root: u64, path: str, name: str) -> Option<str> needs { smooth.win.Os } {
     let .Some(b) = reg_bytes(root, path, name) else { return .None }
-    let units: Vec<u16> = []
-    for i in 0..b.len() / 2 { units.push(b[i * 2].to_u16() | b[i * 2 + 1].to_u16() << 8) }
-    .Some(smooth.win.text(units))
+    .Some(smooth.win.text(smooth.core.store.units(b)))
 }
 /// The names of the keys under a key.
 pub fn reg_keys(root: u64, path: str) -> Vec<str> needs { smooth.win.Os } {

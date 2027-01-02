@@ -7,7 +7,11 @@ priv fn ids(t: Vec<Task>) -> str {
 }
 
 priv fn open(window: u64, id: str) -> Open { Open { window, id: id.clone() } }
-priv fn app(id: str, exe: str) -> Installed { Installed { id: id.clone(), exe: exe.clone() } }
+priv fn index(apps: Vec<(str, str)>) -> Index {
+    let out = Index {}
+    for i in 0..apps.len() { out.add(i, apps[i].0, apps[i].1) }
+    out
+}
 
 test "pins first, then open ones" {
     let o: Vec<str> = []
@@ -22,28 +26,23 @@ test "pins first, then open ones" {
 }
 
 test "whose window" {
-    let apps: Vec<Installed> = [
-        app("Brave", r"C:\Brave\brave.exe"),
-        app("Discord.Discord", r"C:\L\Discord\Update.exe"),
-        app("Edge", r"C:\Edge\msedge.exe"),
-        app("Kit", r"C:\Windows\explorer.exe"),
-        app("Microsoft.Windows.Explorer", ""),
-    ]
-    assert match_app("", r"C:\Windows\Explorer.EXE", apps) == .Some(4)
-    assert match_app("brave", r"C:\other.exe", apps) == .Some(0)
-    assert match_app("", r"c:\edge\MSEDGE.exe", apps) == .Some(2)
-    assert match_app("", r"C:\L\Discord\app-1.0\Discord.exe", apps) == .Some(1)
-    let one: Vec<Installed> = [app("Discord.Discord", r"C:\L\Discord\Discord.exe")]
-    assert match_app("", r"C:\L\discord\app-1.0\Discord.exe", one) == .Some(0)
-    assert match_app("", r"C:\L\Discord\app-1.0\Tool.exe", one) is .None
-    assert match_app("Unknown", r"C:\L\tool.exe", one) is .None
-    assert match_app("", "", [app("a", "")]) is .None
-    apps.push(app("BRAVE", r"C:\Edge\msedge.exe"))
-    let index = Index {}
-    for i in 0..apps.len() { index.add(i, apps[i].id, apps[i].exe) }
-    for id in ["", "BRAVE", "Unknown", "Edge"] {
-        for path in ["", r"C:\Windows\EXPLORER.EXE", r"C:\Edge\MSEDGE.exe", r"C:\L\Discord\app-1.0\Discord.exe", r"C:\Other\x.exe"] {
-            assert index.owner(id, path) == match_app(id, path, apps)
-        }
-    }
+    let apps = index([
+        ("Brave", r"C:\Brave\brave.exe"),
+        ("Discord.Discord", r"C:\L\Discord\Update.exe"),
+        ("Edge", r"C:\Edge\msedge.exe"),
+        ("Kit", r"C:\Windows\explorer.exe"),
+        ("Microsoft.Windows.Explorer", ""),
+        // The first one of the same name, or of the same program, stays.
+        ("BRAVE", r"C:\Edge\msedge.exe"),
+    ])
+    assert apps.owner("", r"C:\Windows\Explorer.EXE") == .Some(4)
+    assert apps.owner("brave", r"C:\other.exe") == .Some(0)
+    assert apps.owner("", r"c:\edge\MSEDGE.exe") == .Some(2)
+    assert apps.owner("Unknown", r"C:\Edge\msedge.exe") == .Some(2)
+    assert apps.owner("", r"C:\L\Discord\app-1.0\Discord.exe") == .Some(1)
+    let one = index([("Discord.Discord", r"C:\L\Discord\Discord.exe")])
+    assert one.owner("", r"C:\L\discord\app-1.0\Discord.exe") == .Some(0)
+    assert one.owner("", r"C:\L\Discord\app-1.0\Tool.exe") is .None
+    assert one.owner("Unknown", r"C:\L\tool.exe") is .None
+    assert index([("a", "")]).owner("", "") is .None
 }

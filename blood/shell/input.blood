@@ -677,7 +677,12 @@ pub fn App.edited(mut a: App, f: smooth.shell.state.Field) needs { World } {
             a.later(.Files, 120)
             a.dirty |= smooth.shell.views.SEARCH
         }
-        .Town => a.later(.Towns, 350)
+        .Town => {
+            // What was found for the text before must not be taken for this one.
+            a.st.towns.clear()
+            a.dirty |= smooth.shell.views.VIEW
+            a.later(.Towns, 350)
+        }
         .Filter => a.filter_switcher()
         .Clips => a.first_clip()
         _ => ()

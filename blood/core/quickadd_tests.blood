@@ -37,3 +37,14 @@ test "today is a day somebody named" {
     // Only the first day is the day; another one belongs to the title.
     assert is("Call today about Friday", "Call about Friday", .Some(0), .None)
 }
+
+test "days that are also words" {
+    // Today is a Thursday.
+    for t in ["Buy sun cream", "Sat nav update", "Anna and Tom wed party"] { assert is(t, t, .None, .None) }
+    assert is("Buy sun cream tomorrow", "Buy sun cream", .Some(1), .None)
+    assert is("Dentist sun 3pm", "Dentist", .Some(3), .Some(900))
+    assert is("Dentist sat at 3 pm", "Dentist", .Some(2), .Some(900))
+    assert is("Dentist 3pm mon early", "Dentist early", .Some(4), .Some(900))
+    assert is("Lunch on sat with Bob", "Lunch with Bob", .Some(2), .None)
+    assert is("Lunch sun", "Lunch", .Some(3), .None)
+}

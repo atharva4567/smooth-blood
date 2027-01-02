@@ -104,7 +104,7 @@ test "the same picture keeps its number" {
 test "a track and its picture reach the other end" {
     provide { std.Unsafe } { provide { smooth.win.Base } {
         let p = Player.new()
-        p.take(std.json.encode(Told { track: .Some(track()), picture: send(dot(7)) }))
+        p.take(std.json.encode(Told { track: .Some(track()), picture: dot(7).send() }))
         let .Some(t) = p.track else { assert false; return }
         assert t.title == "żółw" && t.artist == "a \"b\"" && t.at == 5_000_000_000 && t.position == 10.0
         assert p.cover_id == t.cover
@@ -146,9 +146,6 @@ test "a cover out of a stream" {
             let p = cover(r)?
             assert p.w == 400 && p.h == 100 && p.bgra.len() == 400 * 100 * 4
             assert p.bgra[0] == 10 && p.bgra[1] == 20 && p.bgra[2] == 30 && p.bgra[3] == 255
-
-            let nothing: [u8; 4] = [1, 2, 3, 4]
-            assert (try decode(nothing, 400)) is .Err(_)
         }
         smooth.win.pool_free(at)
     } }

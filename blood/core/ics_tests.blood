@@ -34,6 +34,18 @@ test "rules" {
     assert one("FREQ=SECONDLY", "20261224T100000", day(2026, 12, 24), 1).len() == 1
 }
 
+/// How long something with this `DURATION` is.
+priv fn long(d: str) -> i64 {
+    let e = events("BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261224T100000\nDURATION:$d\nEND:VEVENT\nEND:VCALENDAR", day(2026, 12, 24), day(2026, 12, 25), { u => u })
+    e[0].end - e[0].start
+}
+test "a length instead of an end, and dates on top" {
+    assert long("PT1H30M") == 5400 && long("P1DT2H") == 93_600 && long("+P2W") == 1_209_600
+    for bad in ["", "P", "1H", "PT", "PT1", "PTH", "-PT1H", "PT9999999999H", "PT1X"] { assert long(bad) == 0 }
+    let r = list("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261224T100000\nRRULE:FREQ=DAILY;COUNT=2\nRDATE:20261225T100000,20261228T120000/PT1H\nRDATE;TZID=UTC:20261229T100000\nEXDATE:20261224T100000\nEND:VEVENT", day(2026, 12, 20), 20)
+    assert r == ["x 2026-12-25 10:00", "x 2026-12-28 12:00", "x 2026-12-29 11:00"]
+}
+
 /// Only the days of the month, in one string.
 priv fn dates(rule: str, start: str, from: smooth.core.date.Date, days: i64) -> str {
     let out: Vec<str> = []

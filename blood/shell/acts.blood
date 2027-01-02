@@ -502,7 +502,7 @@ pub fn App.picked(mut a: App, p: Option<smooth.shell.pick.Picked>) needs { World
     let hex = smooth.shapes.rgb(p.red.to_u32() << 16 | p.green.to_u32() << 8 | p.blue.to_u32()).hex()
     if p.taken {
         let _ = a.put_text(hex)
-        a.keep(.Text(hex.clone()))
+        if a.st.cfg.feeds.clipboard { a.keep(.Text(hex.clone())) }
         a.say(smooth.core.i18n.tr("Copied"), hex)
     } else { a.cursor_tip(hex) }
 }

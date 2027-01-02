@@ -1,7 +1,8 @@
 namespace smooth.core.calc
 
-priv fn shown(s: str) -> str {
-    match eval(s) {
+priv fn shown(s: str) -> str { in_language(s, false) }
+priv fn in_language(s: str, polish: bool) -> str {
+    match provide { smooth.core.i18n.Chosen(polish) } { eval(s) } {
         .Some(v) => show(v),
         .None => "nothing",
     }
@@ -17,6 +18,12 @@ test "works" {
     assert shown("sqrt(2)*10") == "14.1421356237"
     assert shown("2(3)") == "6"
     assert shown("2^3^2") == "512"
+}
+
+test "commas between thousands" {
+    for x in [("1,000*3", "3000"), ("1,234,567+1", "1234568"), ("1,000.5*2", "2001"), ("2*12,500", "25000"), ("0,125*8", "1"), ("1,25*4", "5"), ("1,0000*2", "2"), ("1234,567*1", "1234.567")] { assert shown(x.0) == x.1 }
+    assert in_language("1,000*3", true) == "3" && in_language("1,5*2", true) == "3"
+    assert shown("1,000") == "nothing"
 }
 
 test "leaves what is not a calculation" {

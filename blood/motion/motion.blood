@@ -61,11 +61,6 @@ pub fn Spring.settle(s: Spring, eps: f32) -> f32 {
     -eps.ln() / decay
 }
 
-pub fn Spring.overshoot(s: Spring) -> f32 {
-    if s.zeta >= 1.0 { return 0.0 }
-    (-s.zeta * std.f32.PI / (1.0 - s.zeta * s.zeta).sqrt()).exp()
-}
-
 /// A value on a spring. Mirrors what the compositor runs, so a new target can start from the exact
 /// position and velocity on screen.
 @derive(Copy)

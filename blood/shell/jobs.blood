@@ -294,7 +294,7 @@ priv fn events(urls: Vec<str>) -> Vec<smooth.core.ics.Event> needs { Work } {
     let today = smooth.core.date.Date.of(smooth.platform.util.local_now())
     let all: Vec<smooth.core.ics.Event> = []
     for u in urls {
-        let copy = smooth.shell.place.file("calendars/${smooth.shell.place.hex(hash(u), 16)}.ics")
+        let copy = smooth.shell.place.file("calendars/${copy_of(u)}")
         let text = page(u) ?? ""
         if text.contains("BEGIN:VCALENDAR") { smooth.core.store.write_atomic(copy, text) catch { _ => () } } else { text = smooth.core.store.read(copy) ?? "" }
         all.append_move(smooth.core.ics.events(text, today.add(-60), today.add(370), { t => smooth.platform.util.to_local(t) }))
@@ -302,11 +302,12 @@ priv fn events(urls: Vec<str>) -> Vec<smooth.core.ics.Event> needs { Work } {
     all.sort_by { (a: smooth.core.ics.Event, b: smooth.core.ics.Event) -> Ordering => a.start.cmp(b.start) }
     all
 }
-@overflow(wrap)
-pub fn hash(s: str) -> u64 {
-    let h: u64 = 0xcbf2_9ce4_8422_2325
-    for b in std.bytes.of_str(s) { h = (h ^ b.to_u64()) * 0x100_0000_01b3 }
-    h
+priv fn copy_of(url: str) -> str { "${smooth.shell.place.hex(smooth.shell.place.hash(url), 16)}.ics" }
+/// Deletes the copies in `dir` of calendars that are not among `urls` any more.
+pub fn forget_calendars(dir: str, urls: Vec<str>) needs { std.sys.Fs } {
+    for f in std.sys.Fs.list(dir) ?? [] {
+        if f.name.ends_with(".ics") && !urls.any({ u => copy_of(u) == f.name }) { std.sys.Fs.remove("$dir/${f.name}") catch { _ => () } }
+    }
 }
 
 /// `x`, `y`: a point on the main screen.
@@ -421,7 +422,13 @@ priv fn kept_name(p: smooth.platform.image.Pixels, png: Option<Vec<u8>>, own: st
     if png is .Some(b) {
         std.sys.Fs.write_durable(path, b, .Stable) catch { _ => return .None }
     } else {
-        smooth.platform.image.save_png(path, p) catch { _ => return .None }
+        // Under another name first: half a picture would be taken for the whole one from then on.
+        let part = "$path.tmp"
+        let done = (try smooth.platform.image.save_png(part, p)) is .Ok(_) && (try std.sys.Fs.rename(part, path)) is .Ok(_)
+        if !done {
+            std.sys.Fs.remove(part) catch { _ => () }
+            return .None
+        }
     }
     .Some(path)
 }

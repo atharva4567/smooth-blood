@@ -281,6 +281,9 @@ pub fn App.new(run: Run, cfg: smooth.core.config.Config) -> App needs { World } 
             smooth.core.store.save(file("stash.json"), st.stash) catch { _ => () }
         }
     }
+    // A list that was broken once lies beside as `.bad`, and somebody may still want its pictures.
+    if !run.trial && !run.hands_off && st.stash.known() && !smooth.platform.util.is_file(file("stash.bad")) { sweep(file("stash"), st.stash) }
+    if !run.trial && !run.hands_off { smooth.shell.jobs.forget_calendars(file("calendars"), st.cfg.feeds.calendars) }
     st.screen = smooth.core.store.load(file("screen.json"))
     st.battery = smooth.platform.power.battery()
     st.claude_ready = smooth.shell.install.claude_ready()
@@ -1209,6 +1212,7 @@ pub fn App.changed(mut a: App, was: smooth.core.config.Config) needs { World } {
     }
     if was.feeds.calendars != now.feeds.calendars {
         a.st.events.clear()
+        smooth.shell.jobs.forget_calendars(file("calendars"), now.feeds.calendars)
         a.later(.Calendars, 0)
     }
     if was.alerts.agents != now.alerts.agents { a.after(.Agents, 0) }

@@ -27,7 +27,11 @@ priv struct Raw {
     place: str = ""
     start: Option<Stamp> = .None
     end: Option<Stamp> = .None
+    /// In seconds, for those that say that instead of an end.
+    long: i64 = 0
     rule: str = ""
+    /// More times of the same thing.
+    also: Vec<Stamp> = Vec.new()
     skip: Vec<Stamp> = Vec.new()
     /// The moment this one stands in for.
     instead: Option<Stamp> = .None
@@ -43,6 +47,35 @@ priv fn digits(s: str, from: u64, to: u64) -> Option<i64> {
     if p.skip_bytes(0, std.text.is_ascii_digit) != to - from { return .None }
     let n = std.num.parse_i64(p) catch { _ => return .None }
     .Some(n)
+}
+
+/// `PT1H30M`, `P1DT2H`, `P2W` in seconds; 0 for what makes no sense.
+priv fn duration(v: str) -> i64 {
+    let total: i64 = 0
+    let i: u64 = if v.starts_with("+") { 1 } else { 0 }
+    if i >= v.len() || v.byte(i) != 'P' { return 0 }
+    i += 1
+    while i < v.len() {
+        if v.byte(i) == 'T' {
+            i += 1
+            continue
+        }
+        let to = v.skip_bytes(i, std.text.is_ascii_digit)
+        // No part is longer than nine digits, so the sum always fits.
+        if to == i || to - i > 9 || to >= v.len() { return 0 }
+        let n = digits(v, i, to) ?? 0
+        let unit: i64 = match v.byte(to) {
+            'W' => 7 * DAY,
+            'D' => DAY,
+            'H' => 3600,
+            'M' => 60,
+            'S' => 1,
+            _ => return 0,
+        }
+        total += n * unit
+        i = to + 1
+    }
+    total
 }
 
 /// One line: `NAME;TZID=zone;X=y:value`. What is in quotation marks may have a `:` or `;` in it.
@@ -233,9 +266,14 @@ pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date,
             "LOCATION" => { cur.place = unescape(val) },
             "DTSTART" => { cur.start = stamp(val, p.zone) },
             "DTEND" => { cur.end = stamp(val, p.zone) },
+            "DURATION" => { cur.long = duration(val) },
             "RRULE" => { cur.rule = val.clone() },
             "EXDATE" => for v in val.split(",") {
                 if stamp(v, p.zone) is .Some(s) { cur.skip.push(s) }
+            },
+            // A period, `start/end`, counts by its start.
+            "RDATE" => for v in val.split(",") {
+                if stamp(v.split("/")[0], p.zone) is .Some(s) { cur.also.push(s) }
             },
             "RECURRENCE-ID" => { cur.instead = stamp(val, p.zone) },
             "UID" => { cur.uid = val.clone() },
@@ -254,7 +292,7 @@ pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date,
         let .Some(first) = r.start else { continue }
         if r.cancelled { continue }
         let start = local(first, zones, to_local)
-        let end = if r.end is .Some(e) { local(e, zones, to_local) } else { start + (if first.whole_day { DAY } else { 0 }) }
+        let end = if r.end is .Some(e) { local(e, zones, to_local) } else { start + (if r.long > 0 { r.long } else if first.whole_day { DAY } else { 0 }) }
         let len = std.num.max(end - start, 0)
         let skip: Vec<i64> = []
         for s in r.skip { skip.push(local(s, zones, to_local)) }
@@ -262,6 +300,12 @@ pub fn events(text: str, from: smooth.core.date.Date, to: smooth.core.date.Date,
         if !r.rule.is_empty() && r.instead is .None {
             // It repeats by the clock it was made for, which may change to summer time on another day than the one here.
             times = repeat(r.rule, first.at, clock(zones, first.zone), lo - len, hi, zones, to_local)
+        }
+        if r.instead is .None {
+            for x in r.also {
+                let s = local(x, zones, to_local)
+                if !times.contains(s) { times.push(s) }
+            }
         }
         for s in times {
             if s >= hi || (s + len <= lo && s < lo) || skip.contains(s) { continue }

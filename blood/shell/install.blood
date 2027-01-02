@@ -69,10 +69,10 @@ pub fn install() needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fail
         stop(to)?
         std.sys.Fs.make_dir_all(smooth.platform.util.forward(home())) catch { e => fail files(e) }
         let _ = std.sys.Fs.copy_file(from, to) catch { e => fail files(e) }
-    }
+    } else if smooth.shell.win.call(.Quit) is .Some(pid) { let _ = smooth.shell.guard.ended(pid, 10_000) }
     take_over(from, to)?
     entry(from, to) catch { e => fail windows(e) }
-    if !same(from, to) && !smooth.shell.process.launch(smooth.shell.process.quoted(to), 0) { fail windows(smooth.win.last()) }
+    if !smooth.shell.process.launch(smooth.shell.process.quoted(to), 0) { fail windows(smooth.win.last()) }
 }
 priv fn entry(from: str, to: str) needs { smooth.win.Os, std.sys.Fs, smooth.core.i18n.Lang } fails { smooth.win.Hr } {
     smooth.platform.apps.write_link(shortcut(), to, "", smooth.core.i18n.tr("A shell for Windows 11"))?

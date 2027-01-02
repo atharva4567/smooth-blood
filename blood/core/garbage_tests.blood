@@ -120,8 +120,8 @@ test "typed text" {
         let _a = smooth.core.quickadd.parse(t, today)
         let _b = smooth.core.quickadd.duration(t)
     }
-    feed(["2*(3+4)^2/sqrt(2)", "15% of 80", "-2^-3^2"]) { t =>
-        if smooth.core.calc.eval(t) is .Some(x) { assert !smooth.core.calc.show(x).is_empty() }
+    feed(["2*(3+4)^2/sqrt(2)", "1,234,567+0,5", "15% of 80", "-2^-3^2"]) { t =>
+        if provide { smooth.core.i18n.English } { smooth.core.calc.eval(t) } is .Some(x) { assert !smooth.core.calc.show(x).is_empty() }
     }
     feed(["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"]) { t => let _c = smooth.core.codes.find(t) }
     feed(["yt lo fi", "github.com/x?a=b", "wiki Łódź"]) { t =>

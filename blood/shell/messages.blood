@@ -426,7 +426,7 @@ pub fn App.toast(mut a: App, n: smooth.platform.notify.Note) needs { World } {
     if a.st.cfg.alerts.agents != .Off && a.st.t3() is .Some(t) && t.id == a.st.sender(n) { return }
     if a.st.cfg.alerts.codes && smooth.core.codes.find(text) is .Some(d) {
         let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() }
-        a.keep(.Code { code: d.clone(), from: from.clone() })
+        if a.st.cfg.feeds.clipboard { a.keep(.Code { code: d.clone(), from: from.clone() }) }
         a.st.code = .Some(smooth.shell.state.Code { digits: d, from, copied: false, until: now + CODE })
         a.dirty |= smooth.shell.views.PILL
         return

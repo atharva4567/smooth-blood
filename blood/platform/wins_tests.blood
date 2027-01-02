@@ -34,7 +34,6 @@ test "the windows that are open" {
                 known += 1
                 whole = whole && !w.title.is_empty() && w.pid != 0 && w.monitor != 0
                 if !w.minimized && smooth.platform.wins.fullscreen(w.hwnd) is .Some(m) { whole = whole && m != 0 }
-                let _ = smooth.platform.wins.hung(w.hwnd)
                 whole = whole && smooth.platform.wins.root_owner(w.hwnd) != 0
                 // Only asks where it would go.
                 if smooth.platform.wins.landing(w.hwnd, 10, 10) is .Some(to) { whole = whole && to.monitor != 0 && to.seen.w > 0.0 }

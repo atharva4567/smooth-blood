@@ -13,6 +13,13 @@ pub struct Trouble { pub text: str }
 
 /// What the file system says.
 pub fn io(e: std.sys.IoError) -> str { "$e" }
+/// The same number for the same text, in every version.
+@overflow(wrap)
+pub fn hash(s: str) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    for b in std.bytes.of_str(s) { h = (h ^ b.to_u64()) * 0x100_0000_01b3 }
+    h
+}
 /// A number in `digits` small hexadecimal digits, an even number of them.
 pub fn hex(n: u64, digits: u32) -> str {
     let b: Vec<u8> = []

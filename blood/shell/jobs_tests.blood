@@ -21,3 +21,66 @@ test "a town search answers only what is typed now" {
     assert f.fits("Gdy") && f.fits(" Gdy ")
     assert !f.fits("Gdynia") && !f.fits("")
 }
+
+/// A folder for one test, gone when it is over.
+priv fn with_folder(name: str, f: str -> ()) needs { smooth.win.Os, std.sys.Fs } {
+    let dir = "${smooth.platform.util.forward(smooth.platform.util.env("TEMP") ?? "C:/Windows/Temp")}/$name-${smooth.win.get_current_process_id()}"
+    f(dir)
+    std.sys.Fs.remove_tree(dir) catch { _ => () }
+}
+test "a picture is there whole or not at all" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs, std.sys.Clock.Live, smooth.core.i18n.English } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            com(smooth.win.COINIT_MULTITHREADED)
+            with_folder("light-picture") { dir =>
+                let p = pixels(1, 1, [1, 2, 3, 255])
+                let own = "$dir/ab"
+                std.sys.Fs.make_dir_all(own) catch { _ => () }
+                // Begun once, and never finished.
+                std.sys.Fs.write("$own/Picture 1.png.tmp", std.bytes.of_str("half")) catch { _ => () }
+                let name = kept_name(p, .None, own, false) ?? ""
+                assert name.ends_with(".png") && !name.ends_with("Picture 1.png")
+                assert (smooth.platform.image.load(name, 0) catch { _ => pixels(0, 0, []) }) == p
+                assert !smooth.platform.util.is_file("$name.tmp")
+                assert kept_name(p, .None, own, false) == .Some(name)
+                // Nothing to draw: no file stays behind.
+                assert kept_name(pixels(0, 0, []), .None, "$dir/cd", false) is .None
+                assert (std.sys.Fs.list("$dir/cd") ?? []).is_empty()
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}
+priv fn put(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "") catch { _ => () }
+    std.sys.Fs.write(path, std.bytes.of_str("x")) catch { _ => () }
+}
+test "what nothing in the lists has goes" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            with_folder("light-sweep") { dir =>
+                let (kept, file, gone) = ("00000000000000aa", "00000000000000bb", "00000000000000cc")
+                for f in ["$kept/a.png", "$file/b.png", "$gone/c.png", "$gone/d.png.tmp", "00000000000000dd.png", "00000000000000ee/mine.txt", "holiday/e.png", "f.png"] { put("$dir/$f") }
+                let s = smooth.core.stash.Stash {}
+                assert !s.known()
+                let _ = s.push(.Image("C:\\L\\Light\\stash\\$kept\\a.png"), 1, .None)
+                let _ = s.push(.Files(["C:/L/Light/stash/$file/b.png"]), 2, .None)
+                let _ = s.push(.Text("C:/L/Light/stash/$gone/c.png"), 3, .None)
+                assert s.known()
+                smooth.shell.app.sweep(dir, s)
+                assert smooth.platform.util.is_file("$dir/$kept/a.png") && smooth.platform.util.is_file("$dir/$file/b.png")
+                assert !smooth.platform.util.is_dir("$dir/$gone") && !smooth.platform.util.is_file("$dir/00000000000000dd.png")
+                // Not ours.
+                assert smooth.platform.util.is_file("$dir/00000000000000ee/mine.txt") && smooth.platform.util.is_file("$dir/holiday/e.png") && smooth.platform.util.is_file("$dir/f.png")
+
+                let (a, b) = ("https://a.example/x.ics", "https://b.example/x.ics")
+                for u in [a.clone(), b.clone()] { put("$dir/calendars/${copy_of(u)}") }
+                forget_calendars("$dir/calendars", [b.clone()])
+                assert !smooth.platform.util.is_file("$dir/calendars/${copy_of(a)}") && smooth.platform.util.is_file("$dir/calendars/${copy_of(b)}")
+            }
+        }
+        smooth.win.pool_free(at)
+    } }
+}

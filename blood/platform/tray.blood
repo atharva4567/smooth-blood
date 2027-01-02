@@ -87,9 +87,7 @@ priv fn number(b: [u8], at: u64) -> Option<u32> {
 }
 priv fn words(b: [u8], at: u64, n: u64) -> str {
     if at + n * 2 > b.len() { return "" }
-    let units: Vec<u16> = []
-    for i in 0..n { units.push(b[at + i * 2].to_u16() | b[at + i * 2 + 1].to_u16() << 8) }
-    smooth.win.text(units)
+    smooth.win.text(smooth.core.store.units(b[at..at + n * 2]))
 }
 priv fn long(b: [u8], at: u64) -> u64 { (number(b, at) ?? 0).to_u64() | (number(b, at + 4) ?? 0).to_u64() << 32 }
 /// Handles travel as 32 bits and are sign-extended.

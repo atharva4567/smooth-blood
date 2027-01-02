@@ -1,8 +1,11 @@
 /// Fetching documents, and new versions of the program.
 namespace smooth.platform.web
 
-priv const LIMIT: u64 = 8 << 20
+/// Enough for many years of a busy calendar.
+priv const LIMIT: u64 = 32 << 20
 priv const BAD: smooth.win.Hr = smooth.win.Hr { code: -2147024809 }
+/// ERROR_FILE_TOO_LARGE
+priv const TOO_LARGE: smooth.win.Hr = smooth.win.Hr { code: -2147024673 }
 
 pub fn get(url: str) -> str needs { smooth.win.Os } fails { smooth.win.Hr } {
     std.text.from_utf8_lossy(fetch(url, LIMIT, { _ => () })?)
@@ -14,7 +17,7 @@ pub fn status(code: u32) -> smooth.win.Hr {
     smooth.win.Hr { code: code.to_i32() - 2_145_845_248 }
 }
 
-/// Not more than about `limit` bytes. `so_far` hears how many there are.
+/// Fails when there are more than `limit` bytes: half a document is worse than none. `so_far` hears how many there are.
 pub fn fetch(url: str, limit: u64, so_far: u64 -> ()) -> Vec<u8> needs { smooth.win.Os } fails { smooth.win.Hr } {
     let units = smooth.win.wide(url)
     let at = smooth.win.wide_at(url)
@@ -141,8 +144,9 @@ priv fn ask(host: str, port: u16, path: str, flags: u32, limit: u64, so_far: u64
         smooth.win.set_word(n, 0, 0)
         done(smooth.win.win_http_read_data_raw(r, room, 16384, n) != 0)?
         let got = smooth.win.read<u32>(n).to_u64()
-        if got == 0 || out.len() > limit { break }
+        if got == 0 { break }
         out.append_move(smooth.win.bytes_at(room, got))
+        if out.len() > limit { fail TOO_LARGE }
         so_far(out.len())
     }
     out

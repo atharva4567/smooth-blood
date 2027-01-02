@@ -599,7 +599,11 @@ priv fn obey(me: Sender, cmd: Cmd, mut d: Desk, mut net: Net) needs { smooth.win
         .Check(attempt, left) => {
             if attempt != d.attempt { return }
             let .Some(ssid) = net.joining.clone() else { return }
-            let .Some(w) = wlan() else { return }
+            let .Some(w) = wlan() else {
+                // The adapter has gone, and nothing would ever say that the joining is over.
+                net.joining = .None
+                return
+            }
             let all: Vec<Wifi> = w.list() ?? []
             if (all.any { n => n.ssid == ssid && n.connected }) {
                 net.joining = .None

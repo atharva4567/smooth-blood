@@ -224,7 +224,6 @@ pub fn move_to(h: u64, l: Landing) -> bool needs { smooth.win.Os } {
 }
 pub fn minimize(h: u64) needs { smooth.win.Os } { let _ = smooth.win.show_window_async(h, smooth.win.SW_MINIMIZE) }
 pub fn close(h: u64) needs { smooth.win.Os } { let _ = smooth.win.post_message_w(h, smooth.win.WM_SYSCOMMAND, smooth.win.SC_CLOSE.to_u64(), 0) }
-pub fn hung(h: u64) -> bool needs { smooth.win.Os } { smooth.win.is_hung_app_window(h) }
 /// The process that draws the desktop.
 pub fn is_shell(process: u32) -> bool needs { smooth.win.Os } { process == 0 || process == pid(smooth.win.get_shell_window()) }
 /// End a program, but never the desktop.

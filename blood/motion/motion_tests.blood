@@ -6,7 +6,8 @@ test "arrives and overshoots as configured" {
     for i in 0u64..2000 {
         peak = peak.max(s.sample(0.0, 0.0, 1.0, i.to_f32() / 1000.0).x)
     }
-    assert (peak - 1.0 - s.overshoot()).abs() < 0.001
+    // exp(-0.7 * pi / sqrt(1 - 0.7 * 0.7))
+    assert (peak - 1.046).abs() < 0.001
     assert (s.sample(0.0, 0.0, 1.0, 3.0).x - 1.0).abs() < 0.0001
 }
 
@@ -51,14 +52,15 @@ test "the wave starts at the pointer" {
     assert m.wave(100.0) < m.wave(300.0) && m.wave(1_000_000.0) <= 121 * MS
     let .Some(near) = m.emerge(1.0) else { fail NotFound {} }
     let .Some(far) = m.emerge(0.0) else { fail NotFound {} }
-    assert near.overshoot() > far.overshoot()
+    assert near.zeta < far.zeta
 }
 
 test "calm never overshoots" {
     let m = Motion { style: .Calm }
     let .Some(panel) = m.panel() else { fail NotFound {} }
     let .Some(near) = m.emerge(1.0) else { fail NotFound {} }
-    assert panel.overshoot() == 0.0
-    assert near.overshoot() == 0.0
+    // At 1 a spring comes to rest without passing its end.
+    assert panel.zeta >= 1.0
+    assert near.zeta >= 1.0
     assert m.hop() == 0
 }

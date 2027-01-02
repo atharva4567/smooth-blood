@@ -8,6 +8,13 @@ priv fn set_aside(path: str) needs { std.sys.Fs } {
     std.sys.Fs.rename(path, beside(path, "bad")) catch { _ => () }
 }
 
+/// Bytes as the numbers of UTF-16, the lower half of each first.
+pub fn units(b: [u8]) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(b.len / 2)
+    for i in 0..b.len / 2 { out.push(b[i * 2].to_u16() | b[i * 2 + 1].to_u16() << 8) }
+    out
+}
+
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
 /// text is copied to `.bad` first.
@@ -18,9 +25,7 @@ pub fn read(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
             .Ok(bytes) => {
                 if bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe {
                     // What Notepad calls Unicode.
-                    let units: Vec<u16> = []
-                    for i in 1..bytes.len() / 2 { units.push(bytes[2 * i].to_u16() + bytes[2 * i + 1].to_u16() * 256) }
-                    return .Some(std.utf16.utf16_to_utf8_lossy(units))
+                    return .Some(std.utf16.utf16_to_utf8_lossy(units(bytes.slice(2, bytes.len()))))
                 }
                 let marked = bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf
                 let text = if marked { bytes.slice(3, bytes.len()) } else { bytes.clone() }

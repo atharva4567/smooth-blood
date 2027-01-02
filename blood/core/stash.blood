@@ -247,6 +247,18 @@ pub fn Stash.put_back(mut s: Stash, gone: Vec<Item>) {
 pub fn Stash.unused(s: Stash, gone: Vec<Item>) -> Vec<str> {
     images(gone).filter { p => !s.items.any({ i => i.kind == .Image(p.clone()) }) }
 }
+/// Whether the list was read, or something was ever put into it. One that could not be read is as
+/// empty as a new one, and says nothing about the pictures on the disk.
+pub fn Stash.known(s: Stash) -> bool { s.next > 0 }
+/// Whether anything here has a file in the folder `name`, or one of that name.
+pub fn Stash.holds(s: Stash, name: str) -> bool {
+    s.items.any { i => match i.kind {
+        .Image(p) => has(p, name),
+        .Files(f) => f.any({ p => has(p, name) }),
+        _ => false,
+    } }
+}
+priv fn has(path: str, name: str) -> bool { path.replace("/", "\\").lower().contains("\\$name") }
 /// How many `clear` would take.
 pub fn Stash.loose(s: Stash) -> u64 {
     let n: u64 = 0

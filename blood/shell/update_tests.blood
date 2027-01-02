@@ -83,12 +83,17 @@ test "taking an update back never leaves the folder empty" {
             let (exe, old) = ("$dir/light.exe", "$dir/light.old.exe")
             std.sys.Fs.write(exe, std.bytes.of_str("new"))?
             // The old one cannot be put back: it is not there.
-            assert !smooth.shell.update.swapped(exe, old)
+            assert smooth.shell.update.swapped(exe, old) == old
             assert std.sys.Fs.read_text(exe)? == "new" && !smooth.platform.util.is_file(smooth.shell.update.new(exe))
             // And when it is, it takes the place of the new one.
             std.sys.Fs.write(old, std.bytes.of_str("old"))?
-            assert smooth.shell.update.swapped(exe, old)
+            assert smooth.shell.update.swapped(exe, old) == exe
             assert std.sys.Fs.read_text(exe)? == "old" && std.sys.Fs.read_text(smooth.shell.update.new(exe))? == "new"
+            // The new one cannot be moved away: the old one starts under its other name, not the broken one.
+            std.sys.Fs.write(old, std.bytes.of_str("old"))?
+            std.sys.Fs.remove(smooth.shell.update.new(exe))?
+            std.sys.Fs.make_dir_all("${smooth.shell.update.new(exe)}/busy")?
+            assert smooth.shell.update.swapped(exe, old) == old && smooth.platform.util.is_file(exe) && smooth.platform.util.is_file(old)
             std.sys.Fs.remove_tree(dir)?
         }
         smooth.win.pool_free(at)
