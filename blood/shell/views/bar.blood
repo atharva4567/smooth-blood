@@ -398,7 +398,7 @@ priv fn apps(mut f: Flow, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.Sta
     if n < st.tasks.len() {
         if f.add(SLOT) is .Some(r) {
             let alert = false
-            for i in n..st.tasks.len() { if st.alert(st.tasks[i]) { alert = true } }
+            for i in n..st.tasks.len() { if st.alert(st.tasks[i]) || st.unseen_of(st.tasks[i].id) > 0 { alert = true } }
             ui.p.icon(smooth.shell.g.MORE, r, 16.0, if alert { c.warn } else { c.dim })
             ui.spot(r.center(36.0, 32.0), smooth.core.i18n.tr("More apps"), 11.0, .Toggle(.Widget(.Apps)))
         }
@@ -410,7 +410,9 @@ priv fn app(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, t: smooth.
     let name = st.app_name(t.id)
     let windows = t.windows.len()
     let open = if windows == 0 { "" } else { ", ${smooth.core.i18n.plural(windows, "window", "windows", "okno", "okna", "okien")}" }
-    ui.spot(r.center(38.0, 34.0), "$name$open", 11.0, .App(t.id.clone()))
+    let unseen = st.unseen_of(t.id)
+    let news = if unseen == 0 { "" } else { ", ${smooth.core.i18n.plural(unseen, "new notification", "new notifications", "nowe powiadomienie", "nowe powiadomienia", "nowych powiadomień")}" }
+    ui.spot(r.center(38.0, 34.0), "$name$open$news", 11.0, .App(t.id.clone()))
     let s = ui.last()
     ui.out.spots[s].alt = .Open(.Menu(.App(t.id.clone())))
     ui.out.spots[s].tip = .Some(name.clone())
@@ -419,6 +421,8 @@ priv fn app(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State, t: smooth.
     let icon = smooth.shapes.rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON)
     let draw: smooth.shell.ui.Drawn = if ui.picture_of(st, st.cfg.bar.icons.lookup_str(t.id) ?? t.id.clone()) is .Some(b) { .Icon(b, 1.0) } else { .Letter(name) }
     ui.out.sprites.push(smooth.shell.ui.Sprite { key: t.id.clone(), r: icon, draw, magnify: true })
+    // As high as the icon and around the same middle, so that both grow as one.
+    if unseen > 0 { ui.out.sprites.push(smooth.shell.ui.Sprite { key: "new:${t.id}", r: icon.inset(-6.0, 0.0), draw: .Count(unseen), magnify: true }) }
     if windows > 0 {
         let on = t.windows.contains(st.active)
         let w = if on { 16.0 } else if windows > 1 { 9.0 } else { 4.0 }

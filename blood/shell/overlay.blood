@@ -541,8 +541,8 @@ priv fn Overlay.pictures(mut o: Overlay, motion: smooth.motion.Motion) needs { s
     if o.wanted_pictures().is_empty() {
         o.thumbs.clear()
         o.thumbs_at = .None
-    } else if o.preview_app is .None || o.thumbs_at is .None {
-        // Icon and clock refreshes must not postpone an already scheduled preview.
+    } else if o.thumbs_at is .None {
+        // Neither icons and the clock nor Tab held down may postpone pictures that are on their way.
         o.thumbs_at = .Some(smooth.win.now() + (if o.sheet.is_empty() { motion.popover() } else { motion.content_out() / 2 }))
     }
 }

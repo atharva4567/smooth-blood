@@ -276,7 +276,8 @@ test "the switcher" {
             st.switch = [1, 2, 3, 4, 5]
             st.selected = 1
             let s = paint(g, "switcher", st, .Switcher, 1920.0, 1080.0)?
-            assert s.front.spots.len() == 5 && s.front.thumbs.len() == 4 && s.front.ring is .Some(_)
+            // The minimised one has a picture like the others.
+            assert s.front.spots.len() == 5 && s.front.thumbs.len() == 5 && s.front.ring is .Some(_)
             assert s.spot("Window number 2").role is .Radio(true) && s.spot("Window number 4").act is .Window(4)
             st.switch = []
             st.set_draft(.Filter, "xyz")

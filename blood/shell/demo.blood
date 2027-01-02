@@ -267,6 +267,8 @@ pub fn demo(dark: bool, wall: Option<str>, accent: Option<smooth.shapes.Color>) 
     }
     st.active = 21
     st.attention.push(61)
+    for i in 0..3u32 { st.unseen.push((100 + i, st.tasks[1].id.clone())) }
+    for i in 0..12u32 { st.unseen.push((200 + i, st.tasks[3].id.clone())) }
     st.selected = 1
 
     let bgra: Vec<u8> = []

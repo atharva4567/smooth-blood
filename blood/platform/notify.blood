@@ -69,12 +69,25 @@ priv fn read(p: u64) -> Note needs { smooth.win.Os } fails { smooth.win.Hr } {
     Note { id: n.id()?, app, aumid, title, body: std.text.join(lines, "\n"), at: n.creation_time()?.universal_time / 10_000_000 - 11_644_473_600 }
 }
 
-/// The original text of these notifications, from the list Windows itself keeps. The official way in
-/// leaves out their pictures, so those are looked up here; if that ever stops working, there are icons instead.
+/// The list Windows itself keeps. Whoever opened it calls `close`.
+priv fn kept() -> Option<smooth.platform.sqlite.Db> needs { smooth.win.Os } {
+    let .Some(dir) = smooth.platform.util.env("LOCALAPPDATA") else { return .None }
+    smooth.platform.sqlite.Db.open("$dir\\Microsoft\\Windows\\Notifications\\wpndatabase.db")
+}
+/// Which notifications there are, as one text that is different as soon as one comes or goes.
+/// Takes a few milliseconds, however many there are. `None` if that list cannot be read.
+pub fn listed() -> Option<str> needs { smooth.win.Os } {
+    let .Some(db) = kept() else { return .None }
+    let rows = db.rows("SELECT group_concat(Id) FROM Notification WHERE Type = 'toast'", 0)
+    db.close()
+    if rows is .Some(r) && r.len() == 1 && r[0].len() == 1 { .Some(r[0][0].clone()) } else { .None }
+}
+
+/// The original text of these notifications. The official way in leaves out their pictures, so
+/// those are looked up here; if that ever stops working, there are icons instead.
 priv fn texts(ids: Vec<u32>) -> Vec<(u32, str)> needs { smooth.win.Os } {
     let out: Vec<(u32, str)> = []
-    let .Some(dir) = smooth.platform.util.env("LOCALAPPDATA") else { return out }
-    let .Some(db) = smooth.platform.sqlite.Db.open("$dir\\Microsoft\\Windows\\Notifications\\wpndatabase.db") else { return out }
+    let .Some(db) = kept() else { return out }
     for id in ids {
         let .Some(rows) = db.rows("SELECT Payload FROM Notification WHERE Id = ?1 ORDER BY ArrivalTime DESC LIMIT 1", id.to_i64()) else { continue }
         if rows.len() == 1 && rows[0].len() == 1 && !rows[0][0].is_empty() { out.push((id, rows[0][0].clone())) }
@@ -120,6 +133,33 @@ pub fn Seen.next(mut s: Seen, move now: Vec<Note>, xml: Vec<(u32, str)>) -> Opti
     .Some(.All { notes: now, fresh })
 }
 
+/// Decides when a look is worth it: Windows puts the whole list together anew for each, which
+/// takes a third of a second when there are fifty.
+pub struct Watch {
+    /// What `listed` said before the last look.
+    pub seen: Option<str> = .None
+    /// The list may be ahead of what Windows hands out, so a change is looked at twice.
+    pub again: bool = false
+    /// How often there was nothing to do since.
+    pub idle: u32 = 0
+}
+/// Look after this many quiet rounds anyway, about five minutes.
+pub const QUIET: u32 = 200
+/// Whether to look now. `asked`: something was done to them just now.
+pub fn Watch.due(mut w: Watch, now: Option<str>, asked: bool) -> bool {
+    if asked { w.again = true }
+    // Without the list there is no other way to find out.
+    if now is .None || w.seen != now || w.again { return true }
+    w.idle += 1
+    w.idle >= QUIET
+}
+/// A look worked. `now` is what was given to `due` before it.
+pub fn Watch.looked(mut w: Watch, now: Option<str>, asked: bool) {
+    w.again = asked || w.seen != now
+    w.seen = now.clone()
+    w.idle = 0
+}
+
 pub fn listener() -> smooth.win.IUserNotificationListener needs { smooth.win.Os } fails { smooth.win.Hr } {
     smooth.win.IUserNotificationListenerStatics.statics("Windows.UI.Notifications.Management.UserNotificationListener")?.current()?
 }
@@ -130,7 +170,7 @@ pub fn allowed(l: smooth.win.IUserNotificationListener) -> bool needs { smooth.w
 priv fn ask(l: smooth.win.IUserNotificationListener) -> bool needs { smooth.win.Os } fails { smooth.win.Hr } {
     smooth.win.result_of(l.request_access_async()?, smooth.win.FOREVER)? == smooth.win.UserNotificationListenerAccessStatus_Allowed.to_u64()
 }
-/// One look. Costs well under a millisecond when nothing changed.
+/// One look. Expensive even when nothing changed, so ask `Watch` first.
 pub fn look(l: smooth.win.IUserNotificationListener, mut s: Seen) -> Option<Event> needs { smooth.win.Os } fails { smooth.win.Hr } {
     let list = smooth.win.List { p: smooth.win.own(smooth.win.result_of(l.get_notifications_async(smooth.win.NotificationKinds_Toast)?, smooth.win.FOREVER)?) }
     let all: Vec<u64> = []
@@ -179,16 +219,24 @@ priv fn serve(q: smooth.win.Queue) needs { smooth.win.Os } {
     let _ = l.keep()
     if !allowed(l) && !(ask(l) ?? false) { post(.Denied) }
     let s = Seen {}
+    let w = Watch {}
     loop {
         smooth.win.Pool.drain(0)
-        // The change event only works for packaged apps, so look every now and then.
+        let asked = false
+        // The change event only works for packaged apps, so see every now and then.
         if q.wait(1500) is .Some((kind, text)) {
             if kind == STOP { break }
+            asked = true
             if kind == REMOVE { l.remove_notification(std.num.parse_u32(text) ?? 0) catch { _ => () } }
             if kind == CLEAR { l.clear_notifications() catch { _ => () } }
         }
-        if !allowed(l) { continue }
-        if (try look(l, mut s)) is .Ok(.Some(e)) { post(e) }
+        // Read before the look, so what comes in between is seen the next time.
+        let now = listed()
+        if !w.due(now, asked) || !allowed(l) { continue }
+        if (try look(l, mut s)) is .Ok(e) {
+            w.looked(now, asked)
+            if e is .Some(e) { post(e) }
+        }
     }
     l.drop()
 }

@@ -190,3 +190,32 @@ test "everything has a translation" {
         assert std.text.join(missing, "|") == ""
     } }
 }
+
+priv fn note(id: u32, aumid: str) -> smooth.platform.notify.Note { smooth.platform.notify.Note { id, aumid: aumid.clone(), title: "n$id" } }
+test "an app counts what came since it was last in front" {
+    provide { smooth.core.i18n.English } {
+        let st = state()
+        st.inventory([smooth.platform.apps.App { id: "chat!App", name: "Chat" }, smooth.platform.apps.App { id: "mail", name: "Mail" }, smooth.platform.apps.App { id: "loud", name: "Loud" }])
+        st.cfg.alerts.muted = ["loud"]
+        st.owner.insert(7, "mail")
+        st.active = 7
+        // What was there when we started is not counted.
+        st.notes = [note(1, "chat!App")]
+        assert !st.arrived([]) && st.unseen_of("chat!App") == 0
+        // Nor is what is muted, or belongs to the app in front.
+        st.notes = [note(1, "chat!App"), note(2, "chat!App"), note(3, "chat!App"), note(4, "mail"), note(5, "loud")]
+        assert st.arrived([2, 3, 4, 5])
+        assert st.unseen_of("chat!App") == 2 && st.unseen_of("mail") == 0 && st.unseen_of("loud") == 0
+        // Told twice, counted once.
+        assert !st.arrived([2]) && st.unseen_of("chat!App") == 2
+        // One was taken away.
+        st.notes.retain { n => n.id != 2 }
+        assert st.arrived([]) && st.unseen_of("chat!App") == 1
+        // Another app comes to the front, then this one.
+        assert !st.looked_at("mail") && st.unseen_of("chat!App") == 1
+        assert st.looked_at("chat!App") && st.unseen_of("chat!App") == 0
+        // Old ones do not come back with the next.
+        st.notes.push(note(6, "chat!App"))
+        assert st.arrived([6]) && st.unseen_of("chat!App") == 1
+    }
+}

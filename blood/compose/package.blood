@@ -1,6 +1,6 @@
 Package {
     name: "smooth.compose"
-    version: "0.5.4"
+    version: "0.5.5"
     deps: [Dep { name: "smooth.win", allow_ffi: true }, Dep { name: "smooth.shapes" }, Dep { name: "smooth.motion" }]
     ffi: Ffi { symbols: ["CreateDispatcherQueueController", "smooth_effect_*", "@indirect"], windows: Link { libs: ["CoreMessaging"] } }
 }

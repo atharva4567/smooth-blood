@@ -164,6 +164,7 @@ pub fn App.act(mut a: App, act: smooth.shell.state.Act, at: At) needs { World } 
         .NotesClear => {
             smooth.platform.notify.send(a.to.notes, .Clear)
             a.st.notes.clear()
+            if a.st.arrived([]) { a.dirty |= smooth.shell.views.APPS }
             a.st.toast = .None
             a.dirty |= smooth.shell.views.NOTES
         }
@@ -364,6 +365,7 @@ pub fn App.dismiss(mut a: App, id: u32) needs { World } {
     if id != 0 {
         smooth.platform.notify.send(a.to.notes, .Remove(id))
         a.st.notes.retain { n => n.id != id }
+        if a.st.arrived([]) { a.dirty |= smooth.shell.views.APPS }
     }
     if a.st.toast is .Some(t) && t.note.id == id { a.st.toast = .None }
     a.dirty |= smooth.shell.views.NOTES

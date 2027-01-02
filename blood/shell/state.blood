@@ -304,6 +304,8 @@ pub struct State {
     pub names: Map<str, str> = Map.new()
     pub active: u64 = 0
     pub attention: Vec<u64> = Vec.new()
+    /// Notifications that came since their app was last in front, and the app of each.
+    pub unseen: Vec<(u32, str)> = Vec.new()
     pub tasks: Vec<smooth.core.tasks.Task> = Vec.new()
     pub order: Vec<str> = Vec.new()
     pub taskbar_pins: Vec<str> = Vec.new()
@@ -421,6 +423,36 @@ pub fn State.sender(st: State, n: smooth.platform.notify.Note) -> str {
     if !best.is_empty() { return best }
     if !n.app.is_empty() && (st.apps.find { a => a.name == n.app }) is .Some(a) { return a.id }
     n.aumid.clone()
+}
+/// How many notifications of an app nobody has looked at yet.
+pub fn State.unseen_of(st: State, id: str) -> u64 {
+    let n: u64 = 0
+    for x in st.unseen { if x.1 == id { n += 1 } }
+    n
+}
+/// Takes note of the new ones and forgets those that are gone. Says whether anything is different.
+pub fn State.arrived(mut st: State, fresh: Vec<u32>) -> bool {
+    let before = st.unseen.len()
+    let ids: Vec<u32> = []
+    for n in st.notes { ids.push(n.id) }
+    st.unseen.retain { x => ids.contains(x.0) }
+    let changed = st.unseen.len() != before
+    let front = st.owner.lookup(st.active) ?? ""
+    for n in st.notes.clone() {
+        if !fresh.contains(n.id) || st.cfg.alerts.muted.contains(n.aumid) { continue }
+        let id = st.sender(n)
+        // What the user has in front of them needs no number.
+        if id.is_empty() || id == front || (st.unseen.any { x => x.0 == n.id }) { continue }
+        st.unseen.push((n.id, id))
+        changed = true
+    }
+    changed
+}
+/// An app came to the front. Says whether that changed anything.
+pub fn State.looked_at(mut st: State, id: str) -> bool {
+    let before = st.unseen.len()
+    st.unseen.retain { x => x.1 != id }
+    st.unseen.len() != before
 }
 /// Install the new inventory and its indexes together.
 pub fn State.inventory(mut st: State, move apps: Vec<smooth.platform.apps.App>) {

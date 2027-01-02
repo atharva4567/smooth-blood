@@ -211,6 +211,8 @@ priv fn apps(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { s
         let s = ui.last()
         ui.out.spots[s].alt = .Open(.Menu(.App(t.id.clone())))
         ui.picture(st, .App(t.id.clone()), smooth.shapes.rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0))
+        let unseen = st.unseen_of(t.id)
+        if unseen > 0 { smooth.shell.ui.draw_sprite(ui.p, c, .Count(unseen), smooth.shapes.rect(r.cx() - 24.0, r.y + 10.0, 48.0, 36.0)) }
         ui.center(name, smooth.shapes.rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text)
         if !t.windows.is_empty() { ui.p.fill(smooth.shapes.rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, if st.alert(t) { c.warn } else { c.accent }) }
     }

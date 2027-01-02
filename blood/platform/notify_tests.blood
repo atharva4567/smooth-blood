@@ -34,6 +34,55 @@ test "events go through a message unchanged" {
     let denied: smooth.platform.notify.Event = std.json.decode(std.json.encode(smooth.platform.notify.Event.Denied))?
     assert denied is .Denied
 }
+test "a look only when something changed" {
+    let w = smooth.platform.notify.Watch {}
+    let (a, b): (Option<str>, Option<str>) = (.Some("1,2"), .Some("1,2,3"))
+    // The first one, and once more in case Windows was behind its own list.
+    assert w.due(a, false)
+    w.looked(a, false)
+    assert w.due(a, false)
+    w.looked(a, false)
+    for _ in 0..50 { assert !w.due(a, false) }
+    // One came.
+    assert w.due(b, false)
+    // That look failed, so it is still to be done.
+    assert w.due(b, false)
+    w.looked(b, false)
+    assert w.due(b, false)
+    w.looked(b, false)
+    assert !w.due(b, false)
+    // All of them gone is a change like any other.
+    assert w.due(.Some(""), false)
+    w.looked(.Some(""), false)
+    w.looked(.Some(""), false)
+    assert !w.due(.Some(""), false)
+}
+test "a look after something was done to them, and now and then" {
+    let w = smooth.platform.notify.Watch {}
+    let a: Option<str> = .Some("1")
+    w.looked(a, false)
+    w.looked(a, false)
+    // At once, and again when it has had time to take effect.
+    assert w.due(a, true)
+    w.looked(a, true)
+    assert w.due(a, false)
+    w.looked(a, false)
+    for _ in 1..smooth.platform.notify.QUIET { assert !w.due(a, false) }
+    assert w.due(a, false)
+    w.looked(a, false)
+    assert !w.due(a, false)
+    // A failed look does not forget what was asked for.
+    assert w.due(a, true) && w.due(a, false)
+}
+test "without the list of Windows every round is a look" {
+    let w = smooth.platform.notify.Watch {}
+    for _ in 0..5 {
+        assert w.due(.None, false)
+        w.looked(.None, false)
+    }
+    // It is back.
+    assert w.due(.Some("1"), false)
+}
 /// Never asks for the right to read them: that could put a question on the screen.
 test "one look, if Windows lets us" {
     provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base } {

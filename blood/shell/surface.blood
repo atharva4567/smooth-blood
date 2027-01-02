@@ -434,7 +434,7 @@ priv fn Page.pictures(mut s: Page, cx: Cx, st: smooth.shell.state.State) needs {
         let was = old.find_index { l => l.sprite.key == sprite.key }
         let fresh = was is .None
         let live = if was is .Some(n) { old.remove(n) ?? Live { sprite: sprite.clone() } } else { Live { sprite: sprite.clone() } }
-        let held = if s.held is .Some(h) { h == sprite.key } else { false }
+        let held = if s.held is .Some(h) { goes_with(sprite.key, h) } else { false }
         live.follow(cx, st, s.above.p, (s.size.w, s.size.h), sprite, fresh, first, held)?
         live.sprite = sprite.clone()
         s.sprites.push(move live)
@@ -508,20 +508,20 @@ priv fn Live.follow(mut live: Live, cx: Cx, st: smooth.shell.state.State, host: 
 /// The side of a picture that is towards the edge of the screen.
 priv fn ground(st: smooth.shell.state.State, h: f32) -> f32 { if st.cfg.bar.edge is .Bottom { h } else { 0.0 } }
 
-priv fn Page.pic(s: Page, key: str) -> Option<Pic> {
-    for l in s.sprites { if l.sprite.key == key { return l.pic } }
-    .None
-}
+/// The picture with this key, or the number on it.
+priv fn goes_with(k: str, key: str) -> bool { k == key || k == "new:$key" }
 /// Put a held sprite under the pointer.
 pub fn Page.carry(s: Page, key: str, x: f32, k: f32) needs { smooth.win.Os } fails { smooth.win.Hr } {
     for l in s.sprites {
-        if l.sprite.key == key && l.pic is .Some(p) { smooth.compose.glide(p.holder.p, ((x - l.sprite.r.w / 2.0) * k).round(), (l.sprite.r.y * k).round(), .None)? }
+        if goes_with(l.sprite.key, key) && l.pic is .Some(p) { smooth.compose.glide(p.holder.p, ((x - l.sprite.r.w / 2.0) * k).round(), (l.sprite.r.y * k).round(), .None)? }
     }
 }
 /// Let a picture feel what happened to it.
 pub fn Page.poke(s: Page, cx: Cx, st: smooth.shell.state.State, key: str, p: Poke) needs { smooth.win.Os } fails { smooth.win.Hr } {
     if cx.motion.reduced { return }
-    if s.pic(key) is .Some(pic) {
+    for l in s.sprites {
+        if !goes_with(l.sprite.key, key) { continue }
+        let .Some(pic) = l.pic else { continue }
         let up = if st.cfg.bar.edge is .Bottom { cx.scale } else { -cx.scale }
         let v = pic.l.visual().p
         match p {

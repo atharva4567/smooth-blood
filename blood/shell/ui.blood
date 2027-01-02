@@ -50,6 +50,8 @@ pub enum Drawn {
     Dot(smooth.shapes.Color),
     /// The mark of Start.
     Mark,
+    /// How much is new, in the upper right corner.
+    Count(u64),
 }
 pub fn Drawn.same(a: Drawn, b: Drawn) -> bool {
     match (a, b) {
@@ -57,6 +59,7 @@ pub fn Drawn.same(a: Drawn, b: Drawn) -> bool {
         (.Letter(p), .Letter(q)) => p == q
         (.Dot(p), .Dot(q)) => p == q
         (.Mark, .Mark) => true
+        (.Count(p), .Count(q)) => p == q
         _ => false
     }
 }
@@ -370,6 +373,12 @@ pub fn draw_sprite(p: smooth.compose.Painter, c: smooth.shapes.Palette, d: Drawn
         .Icon(b, o) => p.image_fit(b, r, o)
         .Letter(n) => letter(p, c, n, r)
         .Dot(col) => p.fill(r, r.h / 2.0, col)
+        .Count(n) => {
+            let w = if n > 9 { 20.0 } else { 15.0 }
+            let q = smooth.shapes.rect(r.right() - w, r.y, w, 15.0)
+            p.fill(q, 7.5, smooth.shapes.rgb(0xe5383b))
+            p.text(if n > 9 { "9+" } else { "$n" }, q, style(10.0, 700, smooth.shapes.rgb(0xffffff), .Center))
+        }
         // Four drops around a point.
         .Mark => {
             for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

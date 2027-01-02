@@ -138,6 +138,7 @@ pub fn App.activated(mut a: App) needs { World } {
         a.dirty |= smooth.shell.views.APPS
     }
     a.used = a.st.owner.lookup(h) ?? ""
+    if a.st.looked_at(a.used) { a.dirty |= smooth.shell.views.APPS }
 }
 
 /// A thread has something to say.
@@ -392,6 +393,7 @@ pub fn App.notes(mut a: App, e: smooth.platform.notify.Event) needs { World } {
         .All { notes, fresh } => {
             a.st.notes_denied = false
             a.st.notes = notes.clone()
+            if a.st.arrived(fresh) { a.dirty |= smooth.shell.views.APPS }
             // Pictures of people go when their messages do.
             let faces: Vec<str> = []
             for n in notes { if n.face is .Some(f) { faces.push("${smooth.shell.icons.FACE}${f.path}") } }
