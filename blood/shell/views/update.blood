@@ -56,7 +56,7 @@ pub fn draw(mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { sm
     } else if u.stage is .Looking {
         smooth.core.i18n.tr("Looking for a new version…")
     } else {
-        smooth.core.i18n.tr("This is the newest version")
+        smooth.core.i18n.tr("You have the newest version")
     }
     ui.text(sub, smooth.shapes.rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim)
 

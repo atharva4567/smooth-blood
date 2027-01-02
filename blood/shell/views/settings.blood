@@ -480,7 +480,7 @@ priv fn version(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.
     let sub = if wrong is .Some(why) {
         why
     } else if st.update.looked is .Some(at) {
-        "${smooth.core.i18n.tr("This is the newest version")} · ${smooth.core.i18n.tr("looked at")} ${st.clock(smooth.core.date.minutes(at))}"
+        "${smooth.core.i18n.tr("You have the newest version")} · ${smooth.core.i18n.tr("looked at")} ${st.clock(smooth.core.date.minutes(at))}"
     } else { "" }
     button(mut l, mut ui, title, sub, smooth.core.i18n.tr("Check for updates"), .LookForUpdate)
 }

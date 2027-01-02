@@ -93,7 +93,7 @@ test "what is known about the version" {
             assert smooth.shell.views.look_tests.has(page_body(g, st, .About, "settings-about-0")?, "Check for updates")
             st.update.looked = .Some(smooth.shell.views.look_tests.NOW)
             let out = page_body(g, st, .About, "settings-about-1")?
-            assert out.spots[0].label == "Check for updates" && out.spots[0].act is .LookForUpdate && out.spots[0].detail.contains("This is the newest version · looked at ")
+            assert out.spots[0].label == "Check for updates" && out.spots[0].act is .LookForUpdate && out.spots[0].detail.contains("You have the newest version · looked at ")
             st.update.stage = .Failed("No connection")
             let out = page_body(g, st, .About, "settings-about-2")?
             assert out.spots[0].act is .LookForUpdate && out.spots[0].detail.ends_with(", No connection")

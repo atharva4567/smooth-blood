@@ -458,7 +458,7 @@ pub fn find(en: str) -> Option<str> {
         "Update to {}" => .Some("Zaktualizuj do {}"),
         "You have {}" => .Some("Masz {}"),
         "Looking for a new version…" => .Some("Szukam nowej wersji…"),
-        "This is the newest version" => .Some("To najnowsza wersja"),
+        "You have the newest version" => .Some("Masz najnowszą wersję"),
         "All changes" => .Some("Wszystkie zmiany"),
         "Fetching the new version" => .Some("Pobieram nową wersję"),
         "Starting it" => .Some("Uruchamiam"),
