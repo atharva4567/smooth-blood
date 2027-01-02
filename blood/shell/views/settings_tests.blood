@@ -90,20 +90,27 @@ test "what is known about the version" {
         provide { smooth.win.Pooled(at) } {
             let g = smooth.shell.views.look_tests.gfx()?
             let st = full()
-            assert smooth.shell.views.look_tests.has(page_body(g, st, .About, "settings-about-0")?, "Look for a new one")
+            assert smooth.shell.views.look_tests.has(page_body(g, st, .About, "settings-about-0")?, "Check for updates")
             st.update.looked = .Some(smooth.shell.views.look_tests.NOW)
             let out = page_body(g, st, .About, "settings-about-1")?
-            assert out.spots[0].label == "Look again" && out.spots[0].detail.contains("This is the newest version · looked at ")
+            assert out.spots[0].label == "Check for updates" && out.spots[0].act is .LookForUpdate && out.spots[0].detail.contains("This is the newest version · looked at ")
             st.update.stage = .Failed("No connection")
-            assert page_body(g, st, .About, "settings-about-2")?.spots[0].detail.ends_with(", No connection")
+            let out = page_body(g, st, .About, "settings-about-2")?
+            assert out.spots[0].act is .LookForUpdate && out.spots[0].detail.ends_with(", No connection")
             st.update.stage = .Looking
-            assert page_body(g, st, .About, "settings-about-3")?.spots[0].label == "Look for new versions"
+            assert page_body(g, st, .About, "settings-about-3")?.spots[0].label == "Check automatically"
             // A new version is told even while looking for another.
             st.update.release = .Some(smooth.core.release.Release { version: smooth.core.release.Version.new(99, 1, 0), notes: [], url: "", api: "", size: 1, sum: "", page: "" })
             let out = page_body(g, st, .About, "settings-about-4")?
             assert out.spots[0].act is .Open(.Update) && out.spots[0].detail.ends_with("Light 99.1.0 is here")
+            // It can be had right there.
+            assert out.spots[1].act is .Update && out.spots[1].label == "Update now"
+            st.update.stage = .Failed("No room")
+            let out = page_body(g, st, .About, "settings-about-6")?
+            assert out.spots[1].act is .Update && out.spots[1].label == "Try again" && out.spots[1].detail.ends_with(", No room")
             st.update.stage = .Fetching(0.5)
-            assert !smooth.shell.views.look_tests.has(page_body(g, st, .About, "settings-about-5")?, "See what is new")
+            let out = page_body(g, st, .About, "settings-about-5")?
+            assert !(out.spots.any { s => s.act is .Update | .Open(.Update) | .LookForUpdate })
         }
         smooth.win.pool_free(at)
     } }

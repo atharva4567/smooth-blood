@@ -453,28 +453,47 @@ priv fn privacy(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.
 priv fn about(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
     section(mut l, ui, APP)
     version(mut l, mut ui, st)
-    toggle(mut l, mut ui, smooth.core.i18n.tr("Look for new versions"), smooth.core.i18n.tr("Asks GitHub every hour; nothing is installed by itself"), st.cfg.general.updates, .Updates)
+    toggle(mut l, mut ui, smooth.core.i18n.tr("Check automatically"), smooth.core.i18n.tr("Asks GitHub every hour; nothing is installed by itself"), st.cfg.general.updates, .Updates)
     note(mut l, ui, smooth.core.i18n.tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."))
     button(mut l, mut ui, smooth.core.i18n.tr("Quit"), smooth.core.i18n.tr("The Windows taskbar comes back at once"), smooth.core.i18n.tr("Quit"), .Quit)
 }
-/// Which version this is, and what is known about newer ones.
+/// Which version this is, and what is known about newer ones. There is always one button to press here.
 priv fn version(mut l: List, mut ui: smooth.shell.ui.Ui, st: smooth.shell.state.State) needs { smooth.shell.state.View } {
     let title = "${smooth.core.i18n.tr("Version")} ${smooth.core.release.OWN}"
-    if st.update.busy() {
-        let _ = row(mut l, ui, title, smooth.core.i18n.tr("Fetching the new version"), 0.0)
+    match st.update.stage {
+        .Fetching(v) => {
+            let _ = row(mut l, ui, title, "${smooth.core.i18n.tr("Fetching the new version")} · ${(v * 100.0).round().to_u32()}%", 0.0)
+            return
+        }
+        .Ready => {
+            let _ = row(mut l, ui, title, smooth.core.i18n.tr("Starting it"), 0.0)
+            return
+        }
+        _ => ()
+    }
+    let wrong: Option<str> = if st.update.stage is .Failed(why) { .Some(why.clone()) } else { .None }
+    if st.update.newer() is .Some(r) { return waiting(mut l, mut ui, title, r, wrong) }
+    if st.update.stage is .Looking {
+        let _ = row(mut l, ui, title, smooth.core.i18n.tr("Looking for a new version…"), 0.0)
         return
     }
-    if st.update.newer() is .Some(r) {
-        return button(mut l, mut ui, title, smooth.core.i18n.tr("Light {} is here").replace("{}", "${r.version}"), smooth.core.i18n.tr("See what is new"), .Open(.Update))
-    }
-    match st.update.stage {
-        .Looking => { let _ = row(mut l, ui, title, smooth.core.i18n.tr("Looking for a new version…"), 0.0) }
-        .Failed(why) => button(mut l, mut ui, title, why, smooth.core.i18n.tr("Look again"), .LookForUpdate)
-        _ => {
-            let .Some(at) = st.update.looked else { return button(mut l, mut ui, title, "", smooth.core.i18n.tr("Look for a new one"), .LookForUpdate) }
-            let sub = "${smooth.core.i18n.tr("This is the newest version")} · ${smooth.core.i18n.tr("looked at")} ${st.clock(smooth.core.date.minutes(at))}"
-            button(mut l, mut ui, title, sub, smooth.core.i18n.tr("Look again"), .LookForUpdate)
-        }
+    let sub = if wrong is .Some(why) {
+        why
+    } else if st.update.looked is .Some(at) {
+        "${smooth.core.i18n.tr("This is the newest version")} · ${smooth.core.i18n.tr("looked at")} ${st.clock(smooth.core.date.minutes(at))}"
+    } else { "" }
+    button(mut l, mut ui, title, sub, smooth.core.i18n.tr("Check for updates"), .LookForUpdate)
+}
+/// A newer version, with the button that brings it. What went wrong the last time takes the place of the news.
+priv fn waiting(mut l: List, mut ui: smooth.shell.ui.Ui, title: str, r: smooth.core.release.Release, wrong: Option<str>) needs { smooth.shell.state.View } {
+    let sub = wrong ?? smooth.core.i18n.tr("Light {} is here").replace("{}", "${r.version}")
+    let (notes, go) = (smooth.core.i18n.tr("See what is new"), smooth.core.i18n.tr(if wrong is .Some(_) { "Try again" } else { "Update now" }))
+    let (a, b) = (ui.p.measure(notes, 13.0, 600) + 26.0, ui.p.measure(go, 13.0, 600) + 32.0)
+    let .Some(q) = row(mut l, ui, title, sub, a + 4.0 + b) else { return }
+    for (label, x, w, kind, act) in [(notes, q.right() - b - 4.0 - a, a, smooth.shell.ui.Kind.Quiet, smooth.shell.state.Act.Open(.Update)), (go, q.right() - b, b, smooth.shell.ui.Kind.Primary, smooth.shell.state.Act.Update)] {
+        ui.button(smooth.shapes.rect(x, q.cy() - 16.0, w, 32.0), .None, label, kind, act.clone())
+        let n = ui.last()
+        ui.out.spots[n].detail = "$title, $sub"
     }
 }
 

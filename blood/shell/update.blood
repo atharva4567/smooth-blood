@@ -62,7 +62,8 @@ pub fn on_look(_arg: u64) -> u32 {
 }
 priv fn asked() -> str needs { smooth.win.Os } {
     let path = "repos/${smooth.core.release.REPO}/releases/latest"
-    smooth.platform.web.get("https://api.github.com/$path") catch { e => {
+    // Whatever keeps answers on the way may still have the one from before the release; it has none for a new address.
+    smooth.platform.web.get("https://api.github.com/$path?at=${smooth.platform.util.now()}") catch { e => {
         if !smooth.platform.web.missing(e) { return SILENCE.clone() }
         if gh([path.clone()]) is .Some(b) { std.text.from_utf8_lossy(b) } else { "" }
     } }
