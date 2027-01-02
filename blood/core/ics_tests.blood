@@ -126,3 +126,13 @@ test "zones the way Outlook writes them" {
 test "garbage is harmless" {
     assert events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", day(2026, 1, 1), day(2026, 2, 1), { x => x }).is_empty()
 }
+
+test "weeks that are skipped start on the day the rule says" {
+    // The example of RFC 5545: only WKST differs.
+    let rule = "FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU"
+    assert one("$rule;WKST=MO", "19970805T090000", day(1997, 8, 1), 40) == ["x 1997-08-05 9:00", "x 1997-08-10 9:00", "x 1997-08-19 9:00", "x 1997-08-24 9:00"]
+    assert one("$rule;WKST=SU", "19970805T090000", day(1997, 8, 1), 40) == ["x 1997-08-05 9:00", "x 1997-08-17 9:00", "x 1997-08-19 9:00", "x 1997-08-31 9:00"]
+    // Without it, Monday; and nonsense is Monday as well.
+    assert one(rule, "19970805T090000", day(1997, 8, 1), 40) == one("$rule;WKST=MO", "19970805T090000", day(1997, 8, 1), 40)
+    assert one("$rule;WKST=XX", "19970805T090000", day(1997, 8, 1), 40) == one(rule, "19970805T090000", day(1997, 8, 1), 40)
+}

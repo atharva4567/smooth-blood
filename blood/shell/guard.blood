@@ -5,14 +5,19 @@ namespace smooth.shell.guard
 /// What a program ends with that has given up by itself. Blood ends one with 101, too.
 pub const PANIC: u32 = 101
 
-priv fn spawn(how: str, pid: u32) needs { smooth.win.Os } {
+priv fn line(how: str, pid: u32) -> str needs { smooth.win.Os } { smooth.shell.process.line(smooth.shell.process.exe(), [how.clone(), "$pid"]) }
+/// Says whether the guard is there. Without it nothing may be hidden: nobody would bring it back after a crash.
+pub fn start() -> bool needs { smooth.win.Os } {
     // Its own process group, so closing a console does not take it along.
-    let _ = smooth.shell.process.launch(smooth.shell.process.line(smooth.shell.process.exe(), [how.clone(), "$pid"]), smooth.shell.process.ALONE)
+    let .Some(c) = smooth.shell.process.start(line("--guard", smooth.win.get_current_process_id()), .None, smooth.shell.process.ALONE, .None, false) else { return false }
+    // Whoever looks for viruses may want to see it first.
+    let end = c.wait(10000)
+    c.close()
+    end == .Some(0)
 }
-pub fn start() needs { smooth.win.Os } { spawn("--guard", smooth.win.get_current_process_id()) }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
-/// "End process tree" in Task Manager does not reach it.
-pub fn detach(pid: u32) needs { smooth.win.Os } { spawn("--watch", pid) }
+/// "End process tree" in Task Manager does not reach it. Says whether it could be started.
+pub fn detach(pid: u32) -> bool needs { smooth.win.Os } { smooth.shell.process.launch(line("--watch", pid), smooth.shell.process.ALONE) }
 
 /// Come back after a crash, but not in circles, and not when somebody ended it on purpose.
 pub fn again(code: u32, lived: i64) -> bool { (code == PANIC || code >= 0xC000_0000) && lived > 60 }

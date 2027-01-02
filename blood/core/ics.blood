@@ -347,14 +347,14 @@ priv fn numbers(rule: str, key: str) -> Vec<i64> {
     for x in (part(rule, key) ?? "").split(",") { out.push(std.num.clamp(std.num.parse_i64(x) catch { _ => continue }, -1000, 1000)) }
     out
 }
+priv const NAMES: [str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
 priv fn by_days(rule: str) -> Vec<ByDay> {
     let out: Vec<ByDay> = []
-    let names: Vec<str> = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
     for x in (part(rule, "BYDAY") ?? "").split(",") {
         if x.len() < 2 || !x.is_char_boundary(x.len() - 2) { continue }
         let end = x[x.len() - 2..].clone()
         let n = x[0..x.len() - 2].clone()
-        let .Some(day) = names.find_index { m => m == end } else { continue }
+        let .Some(day) = NAMES.find_index { m => m == end } else { continue }
         out.push(ByDay { day, nth: std.num.clamp(std.num.parse_i64(n) catch { _ => 0 }, -100, 100) })
     }
     out
@@ -372,6 +372,8 @@ priv fn repeat(rule: str, start: i64, clock: Clock, lo: i64, hi: i64, zones: Vec
     let d0 = smooth.core.date.Date.of(start)
     let days = Days { week: by_days(rule), month: numbers(rule, "BYMONTHDAY"), months: numbers(rule, "BYMONTH") }
     let which = numbers(rule, "BYSETPOS")
+    // The day a week starts on, for rules that skip weeks. Monday, unless the rule says otherwise.
+    let wkst = NAMES.find_index({ m => m == (part(rule, "WKST") ?? "MO") }) ?? 0
     let freq = part(rule, "FREQ") ?? ""
     let whole_year = false
     // What a rule leaves open is as it was the first time.
@@ -400,7 +402,7 @@ priv fn repeat(rule: str, start: i64, clock: Clock, lo: i64, hi: i64, zones: Vec
         let k = i * step
         let first = match freq {
             "DAILY" => d0.add(k),
-            "WEEKLY" => d0.week_start(true).add(7 * k),
+            "WEEKLY" => d0.add(-((d0.weekday() + 7 - wkst) % 7).to_i64() + 7 * k),
             "MONTHLY" => smooth.core.date.Date { d: 1, ..d0 }.add_months(k),
             _ => smooth.core.date.Date.new(d0.y + k, 1, 1),
         }

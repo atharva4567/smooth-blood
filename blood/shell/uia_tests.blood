@@ -17,6 +17,13 @@ test "numbers lead back to places" {
     }
     assert smooth.shell.uia.decode(0) is .None
     assert smooth.shell.uia.decode(99 << 20) is .None
+    // The panel it belongs to rides along, and changes nothing about the place.
+    let id = smooth.shell.uia.encode(.Menu, .Body(900))
+    for t in [0u64, 1, 0xfffe] {
+        assert smooth.shell.uia.tag(smooth.shell.uia.tagged(id, t)) == t
+        assert smooth.shell.uia.decode(smooth.shell.uia.tagged(id, t)) == .Some((.Menu, .Body(900)))
+    }
+    assert smooth.shell.uia.tagged(id, 1) != smooth.shell.uia.tagged(id, 2)
 }
 
 priv const NAME: i32 = 30005

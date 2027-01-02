@@ -259,6 +259,36 @@ pub fn Stash.clear(mut s: Stash) -> Vec<Item> {
     s.items.retain { i => i.pinned }
     gone
 }
+/// Files under the folder `from` are under `to` now, as after it was renamed. Says whether anything changed.
+pub fn Stash.moved(mut s: Stash, from: str, to: str) -> bool {
+    let changed = false
+    for n in 0..s.items.len() {
+        let now: Kind = match s.items[n].kind {
+            .Image(p) => .Image(moved_to(p, from, to) ?? p.clone()),
+            .Files(f) => {
+                let all: Vec<str> = []
+                for p in f { all.push(moved_to(p, from, to) ?? p.clone()) }
+                .Files(all)
+            },
+            _ => continue,
+        }
+        if now != s.items[n].kind {
+            s.items[n].kind = now
+            changed = true
+        }
+    }
+    changed
+}
+/// Either slash, and any case: it is Windows.
+priv fn moved_to(p: str, from: str, to: str) -> Option<str> {
+    let (a, b) = (p.replace("/", "\\"), folder(from))
+    if b.is_empty() || a.len() <= b.len() || !a.is_char_boundary(b.len()) || a[..b.len()].lower() != b.lower() || a[b.len()..b.len() + 1] != "\\" { return .None }
+    .Some("${folder(to)}${a[b.len()..].clone()}")
+}
+priv fn folder(p: str) -> str {
+    let s = p.replace("/", "\\")
+    std.text.strip_suffix(s, "\\") ?? s
+}
 /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
 pub fn Stash.find(s: Stash, query: str, sort: Sort) -> Vec<u64> needs { smooth.core.i18n.Lang } {
     let words = smooth.core.search.fold_str(query).split_whitespace()

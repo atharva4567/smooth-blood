@@ -92,7 +92,7 @@ priv enum Job {
     Wallpapers,
     Files(str, u64),
     Weather(str),
-    Towns(str),
+    Towns(str, str),
     Calendars(Vec<str>),
     Github(str),
     Agents,
@@ -152,9 +152,9 @@ priv fn work(j: Job) needs { Work } {
             let w: Option<smooth.core.feeds.Weather> = if page(url) is .Some(t) { smooth.core.feeds.weather(t) } else { .None }
             smooth.win.tell(WEATHER, std.json.encode(w))
         }
-        .Towns(url) => {
-            let v: Vec<smooth.core.feeds.Town> = if page(url) is .Some(t) { smooth.core.feeds.towns(t) } else { [] }
-            smooth.win.tell(TOWNS, std.json.encode(v))
+        .Towns(query, url) => {
+            let towns: Vec<smooth.core.feeds.Town> = if page(url) is .Some(t) { smooth.core.feeds.towns(t) } else { [] }
+            smooth.win.tell(TOWNS, std.json.encode(Found { query: query.clone(), towns }))
         }
         .Calendars(urls) => smooth.win.tell(EVENTS, std.json.encode(events(urls)))
         .Github(url) => if page(url) is .Some(t) { smooth.win.tell(GITHUB, std.json.encode(smooth.core.feeds.contributions(t))) }
@@ -270,9 +270,17 @@ pub fn weather(t: smooth.core.feeds.Town) needs { smooth.win.Os, Calls } {
     let (lat, lon) = (std.text.fmt_f64_fixed(t.lat, 3), std.text.fmt_f64_fixed(t.lon, 3))
     begin(.Weather("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7"))
 }
+/// Towns found for what was typed. Answers may come back in another order than they were asked.
+@derive(std.Json)
+pub struct Found {
+    pub query: str
+    pub towns: Vec<smooth.core.feeds.Town>
+}
+/// Whether this is still the answer to what the field says.
+pub fn Found.fits(f: Found, typed: str) -> bool { f.query == typed.trim() }
 pub fn towns(name: str) needs { smooth.win.Os, smooth.core.i18n.Lang, Calls } {
     let lang = if smooth.core.i18n.Lang.polish() { "pl" } else { "en" }
-    begin(.Towns("https://geocoding-api.open-meteo.com/v1/search?count=6&language=$lang&name=${smooth.core.search.encode(name)}"))
+    begin(.Towns(name.clone(), "https://geocoding-api.open-meteo.com/v1/search?count=6&language=$lang&name=${smooth.core.search.encode(name)}"))
 }
 pub fn github(user: str) needs { smooth.win.Os, Calls } {
     if is_user(user) { begin(.Github("https://github.com/users/$user/contributions")) }
@@ -417,14 +425,19 @@ priv fn kept_name(p: smooth.platform.image.Pixels, png: Option<Vec<u8>>, own: st
     }
     .Some(path)
 }
+/// Every byte counts, and the last pixel too when their number is odd. Width and height apart: 1 × 62 is not 2 × 31.
 @overflow(wrap)
 priv fn sum(p: smooth.platform.image.Pixels) -> u64 {
-    let h = p.w.to_u64() * 31 + p.h.to_u64()
-    for i in 0..p.bgra.len() / 8 {
+    let h = (p.w.to_u64() << 32 | p.h.to_u64()) * 0x9e37_79b9_7f4a_7c15
+    let whole = p.bgra.len() / 8
+    for i in 0..whole {
         let n: u64 = 0
         for j in 0..8u64 { n = n | p.bgra[i * 8 + j].to_u64() << (j * 8) }
         h = ((h << 5 | h >> 59) ^ n) * 0x517c_c1b7_2722_0a95
     }
+    let rest: u64 = 0
+    for j in whole * 8..p.bgra.len() { rest = rest | p.bgra[j].to_u64() << ((j - whole * 8) * 8) }
+    for n in [rest, p.bgra.len()] { h = ((h << 5 | h >> 59) ^ n) * 0x517c_c1b7_2722_0a95 }
     h
 }
 

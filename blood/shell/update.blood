@@ -201,10 +201,16 @@ pub fn hand_over(pid: u32, version: str, args: Vec<str>) needs { smooth.win.Os, 
         m.failed = version.clone()
         smooth.core.store.save(smooth.shell.place.memory(), m) catch { _ => () }
     }
-    let _ = smooth.shell.process.launch(line, smooth.shell.process.ALONE)
+    // If even that did not work, this copy is still the one that ran before, under its other name.
+    let start = if smooth.platform.util.is_file(exe) { line } else { smooth.shell.process.line(me, args) }
+    let _ = smooth.shell.process.launch(start, smooth.shell.process.ALONE)
 }
-priv fn swapped(exe: str, me: str) -> bool needs { std.sys.Fs } {
+/// The old program back in place of the new one. Whatever fails, one of them stays as `exe`.
+pub fn swapped(exe: str, me: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.rename(exe, new(exe)) catch { _ => return false }
-    std.sys.Fs.rename(me, exe) catch { _ => return false }
+    std.sys.Fs.rename(me, exe) catch { _ => {
+        std.sys.Fs.rename(new(exe), exe) catch { _ => () }
+        return false
+    } }
     true
 }

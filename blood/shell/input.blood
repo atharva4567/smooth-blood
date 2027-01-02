@@ -1043,6 +1043,8 @@ pub fn App.dropped(mut a: App, files: bool, text: str) needs { World } {
 pub fn App.asked(mut a: App, h: u64, id: u64, what: u32, value: f32, text: str) needs { World } {
     let (slot, place): (smooth.shell.ui.Slot, smooth.shell.ui.Place) = if smooth.shell.uia.decode(id) is .Some(t) { t } else { return }
     let n: u64 = if a.index(h) is .Some(n) { n } else { return }
+    // It was a place of a panel that is no longer there.
+    if smooth.shell.uia.tag(id) != a.tag_now(n, slot) { return }
     let .Some(s) = a.screens[n].spot(slot, place) else { return }
     if what == smooth.shell.uia.FOCUS { return a.focus_on(n, slot, place) }
     if what == smooth.shell.uia.VALUE && s.act is .Slide(x) {

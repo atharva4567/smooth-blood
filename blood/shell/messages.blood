@@ -47,7 +47,7 @@ pub fn App.event(mut a: App, e: smooth.shell.win.Ev) needs { World } {
         .Power => a.battery()
         .Explorer => {
             // A new taskbar knows nothing about the old one, nor about our strips.
-            if !a.run.trial { smooth.platform.taskbar.cover_again() }
+            if a.hides() { smooth.platform.taskbar.cover_again() }
             for s in mut a.screens { s.reserve_none() }
             a.reserve()
             a.after(.Cover, 1500)
@@ -202,7 +202,7 @@ pub fn App.message(mut a: App, kind: u32, text: str) needs { World } {
                 .List => a.after(.Windows, 40)
                 .Moved => a.after(.Look, 60)
                 .Taskbar => {
-                    if !a.run.trial {
+                    if a.hides() {
                         smooth.platform.taskbar.cover()
                         a.after(.Cover, 300)
                     }
@@ -319,8 +319,11 @@ pub fn App.job(mut a: App, kind: u32, text: str) needs { World } {
             a.later(.Weather, 60_000)
         }
     } else if kind == smooth.shell.jobs.TOWNS {
-        a.st.towns = read<Vec<smooth.core.feeds.Town>>(text) ?? []
-        a.dirty |= smooth.shell.views.VIEW
+        // An older search that took longer must not take the place of the newest.
+        if read<smooth.shell.jobs.Found>(text) is .Some(f) && f.fits(a.st.draft(.Town)) {
+            a.st.towns = f.towns.clone()
+            a.dirty |= smooth.shell.views.VIEW
+        }
     } else if kind == smooth.shell.jobs.EVENTS {
         a.st.events = read<Vec<smooth.core.ics.Event>>(text) ?? []
         a.dirty |= smooth.shell.views.AGENDA
@@ -541,8 +544,9 @@ pub fn App.arrived(mut a: App) needs { World } {
     }
     // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
     a.after(.Update, if news == .Some(.Updated) { 1000 } else { 40_000 })
-    // By then the old copy has seen that this one is well.
-    a.after(.Clean, 40_000)
+    // By then the old copy has seen that this one is well. Without an update, what lies next to the program
+    // is not ours to take away.
+    if news is .Some(_) { a.after(.Clean, 40_000) }
     if news is .Some(n) {
         match n {
             .Updated => a.say_update(smooth.core.i18n.tr("Light is now {}").replace("{}", "$own"), smooth.core.i18n.tr("Click to see what is new"))

@@ -78,11 +78,15 @@ pub fn restore() needs { smooth.win.Os, std.sys.Fs } {
     let bars = explorer_bars()
     // Explorer is not running; it will start with a visible taskbar and the note stays for later.
     if bars.is_empty() { return }
-    // Forget first: the watcher must not hide it again.
-    std.sys.Fs.remove(note()) catch { _ => () }
+    let wanted = noted(std.text.from_utf8_lossy(was))
     for h in bars { let _ = smooth.win.show_window(h, smooth.win.SW_SHOWNA) }
-    set_state(noted(std.text.from_utf8_lossy(was)))
+    set_state(wanted)
+    // Forgotten only once it is back; until then whoever comes next tries again. Nothing hides it
+    // meanwhile: the program covers it only while it means to.
+    if back(bars.all({ h => smooth.win.is_window_visible(h) }), state(), wanted) { std.sys.Fs.remove(note()) catch { _ => () } }
 }
+/// Whether the taskbar is as it was: in view, and hiding by itself only if it did so before.
+pub fn back(shown: bool, state: u32, wanted: u32) -> bool { shown && state & smooth.win.ABS_AUTOHIDE == wanted & smooth.win.ABS_AUTOHIDE }
 /// The state in the file; one that hides nothing if it makes no sense.
 pub fn noted(text: str) -> u32 { std.num.parse_u32(text.trim()) catch { _ => smooth.win.ABS_ALWAYSONTOP } }
 

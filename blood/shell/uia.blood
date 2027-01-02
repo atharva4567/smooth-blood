@@ -56,8 +56,12 @@ pub fn encode(slot: smooth.shell.ui.Slot, place: smooth.shell.ui.Place) -> u64 {
     }
     surface_no(slot) << 20 | body << 19 | (n & 0x3ffff)
 }
+/// A place of one particular panel: another panel in the same spot has other numbers, so a screen reader
+/// that still holds a place of the one before cannot press what is there now.
+pub fn tagged(id: u64, tag: u64) -> u64 { id & 0xffff_ffff | (tag & 0xffff) << 32 }
+pub fn tag(id: u64) -> u64 { id >> 32 & 0xffff }
 pub fn decode(id: u64) -> Option<(smooth.shell.ui.Slot, smooth.shell.ui.Place)> {
-    let s = id >> 20
+    let s = (id & 0xffff_ffff) >> 20
     if s == 0 || s >= 4 + smooth.core.config.ISLANDS.len { return .None }
     let slot: smooth.shell.ui.Slot = if s == 1 { .Menu } else if s == 2 { .Sheet } else if s == 3 { .Pop } else { .Bar(smooth.core.config.ISLANDS[s - 4]) }
     let n = id & 0x3ffff
@@ -583,15 +587,16 @@ pub fn on_navigate(this: u64, d: i32, out: std.ffi.MutPtr<u64>) -> i32 {
 pub fn on_number(this: u64, out: std.ffi.MutPtr<u64>) -> i32 {
     provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Base } {
         // VT_I4
-        let a = smooth.win.Win.safe_array_create_vector_raw(3, 0, 2)
+        let a = smooth.win.Win.safe_array_create_vector_raw(3, 0, 3)
         out.write(a)
         if a == 0 { return -2147024882 }
         // Which one, and what goes there.
         let at = smooth.win.alloc(8)
         let r: i32 = 0
-        for i in 0u64..2 {
+        let id = smooth.win.data(this, PLACE)
+        for i in 0u64..3 {
             smooth.win.write(at, i.to_i32())
-            smooth.win.write(at + 4, if i == 0 { smooth.win.UiaAppendRuntimeId } else { smooth.win.data(this, PLACE).to_u32() })
+            smooth.win.write(at + 4, if i == 0 { smooth.win.UiaAppendRuntimeId } else if i == 1 { id.to_u32() } else { tag(id).to_u32() })
             if r >= 0 { r = smooth.win.Win.safe_array_put_element_raw(a, at, at + 4) }
         }
         smooth.win.free(at)

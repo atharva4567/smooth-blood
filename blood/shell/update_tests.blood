@@ -72,3 +72,25 @@ test "what a crash leaves" {
         smooth.win.pool_free(at)
     } }
 }
+
+/// Whatever fails while taking an update back, there is a program where the old one was.
+test "taking an update back never leaves the folder empty" {
+    provide { std.Unsafe } { provide { smooth.win.Win, smooth.win.Com, smooth.win.Base, std.sys.SystemFs } {
+        let at = smooth.win.pool_new()
+        provide { smooth.win.Pooled(at) } {
+            let dir = "${smooth.platform.util.forward(smooth.platform.util.env("TEMP") ?? "C:/Windows/Temp")}/smooth-back-${smooth.win.get_current_process_id()}"
+            std.sys.Fs.make_dir_all(dir)?
+            let (exe, old) = ("$dir/light.exe", "$dir/light.old.exe")
+            std.sys.Fs.write(exe, std.bytes.of_str("new"))?
+            // The old one cannot be put back: it is not there.
+            assert !smooth.shell.update.swapped(exe, old)
+            assert std.sys.Fs.read_text(exe)? == "new" && !smooth.platform.util.is_file(smooth.shell.update.new(exe))
+            // And when it is, it takes the place of the new one.
+            std.sys.Fs.write(old, std.bytes.of_str("old"))?
+            assert smooth.shell.update.swapped(exe, old)
+            assert std.sys.Fs.read_text(exe)? == "old" && std.sys.Fs.read_text(smooth.shell.update.new(exe))? == "new"
+            std.sys.Fs.remove_tree(dir)?
+        }
+        smooth.win.pool_free(at)
+    } }
+}

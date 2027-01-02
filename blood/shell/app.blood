@@ -129,6 +129,8 @@ pub struct Run {
     pub hands_off: bool = false
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32 = 0
+    /// The guard is watching, so the taskbar may be hidden.
+    pub guarded: bool = false
 }
 
 /// A place on a screen, given by its input window.
@@ -183,6 +185,11 @@ pub struct App {
     chosen: str = ""
     /// Does it know where the focus is?
     told: bool = true
+    /// That the taskbar stays because there is no guard, said once.
+    unguarded: bool = false
+    /// Which panel each place showed screen readers, and its number: places of another panel are other places.
+    tags: Vec<Tag> = Vec.new()
+    tag_no: u64 = 0
     // The pointer and the keyboard.
     pub hover: Option<Spotted> = .None
     /// Where it is, on which input window.
@@ -267,6 +274,13 @@ pub fn App.new(run: Run, cfg: smooth.core.config.Config) -> App needs { World } 
     st.todos = smooth.core.store.load(file("todos.json"))
     st.own = smooth.core.store.load(file("events.json"))
     st.stash = smooth.core.store.load(file("stash.json"))
+    // Before 0.5 the data folder was called Smooth. Once it has been renamed, the list still has the old paths.
+    if smooth.platform.util.env("SMOOTH_HOME") is .None && smooth.platform.util.env("LOCALAPPDATA") is .Some(base) {
+        let before = "${smooth.platform.util.forward(base)}/Smooth"
+        if !smooth.platform.util.is_dir(before) && st.stash.moved(before, smooth.platform.util.data_dir()) {
+            smooth.core.store.save(file("stash.json"), st.stash) catch { _ => () }
+        }
+    }
     st.screen = smooth.core.store.load(file("screen.json"))
     st.battery = smooth.platform.power.battery()
     st.claude_ready = smooth.shell.install.claude_ready()
@@ -541,7 +555,7 @@ pub fn App.tick(mut a: App, t: Tick) needs { World } {
             a.look_around()
             a.after(.Look, 2000)
         }
-        .Cover => smooth.platform.taskbar.cover()
+        .Cover => { if a.hides() { smooth.platform.taskbar.cover() } }
         .Tip => a.show_tip()
         .Unhover => { if a.soft { a.close(false) } }
         .Reveal => {
@@ -783,7 +797,11 @@ pub fn App.take_over(mut a: App) needs { World } {
     smooth.platform.keys.set(smooth.platform.keys.VOLUME, on && g.media_keys)
     smooth.platform.keys.set(smooth.platform.keys.CLIPS, on && clips)
     if on && !a.game && (g.win_key || g.alt_tab || g.media_keys || clips) { smooth.platform.keys.start() } else { smooth.platform.keys.stop() }
-    if on && g.replace_taskbar {
+    if on && g.replace_taskbar && !a.run.guarded && !a.unguarded {
+        a.unguarded = true
+        a.say(smooth.core.i18n.tr("The Windows taskbar stays"), smooth.core.i18n.tr("What brings it back after a crash could not be started"))
+    }
+    if a.hides() {
         let hidden = true
         smooth.platform.taskbar.hide() catch { _ => { hidden = false } }
         if hidden { a.after(.Cover, 500) }
@@ -795,6 +813,8 @@ pub fn App.take_over(mut a: App) needs { World } {
     }
     a.reserve()
 }
+/// Whether the Windows taskbar is to be hidden now.
+pub fn App.hides(a: App) -> bool { !a.run.trial && a.run.guarded && a.st.cfg.general.replace_taskbar }
 /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
 pub fn App.reserve(mut a: App) needs { World } {
     let bar = a.st.cfg.bar.clone()
@@ -1233,21 +1253,51 @@ pub fn App.leave(mut a: App) needs { World } {
     if !a.run.trial { smooth.platform.taskbar.restore() }
 }
 
+/// Which panel a place showed screen readers.
+priv struct Tag {
+    win: u64
+    slot: smooth.shell.ui.Slot
+    what: smooth.shell.state.What
+    no: u64
+}
+/// The number of what a place shows now, a new one for a new panel.
+priv fn App.tag(mut a: App, win: u64, slot: smooth.shell.ui.Slot, what: smooth.shell.state.What) -> u64 {
+    let at = a.tags.find_index { t => t.win == win && t.slot == slot }
+    if at is .Some(i) && a.tags[i].what == what { return a.tags[i].no }
+    a.tag_no = a.tag_no % 0xfffe + 1
+    let t = Tag { win, slot, what: what.clone(), no: a.tag_no }
+    if at is .Some(i) { a.tags[i] = t } else { a.tags.push(t) }
+    a.tag_no
+}
+/// The number of the panel in a place of a screen now; 0 if it is not the one screen readers were shown.
+pub fn App.tag_now(a: App, n: u64, slot: smooth.shell.ui.Slot) -> u64 {
+    let win = a.screens[n].input
+    let .Some(what) = a.screens[n].look(slot, { f => f.what.clone() }) else { return 0 }
+    if (a.tags.find { t => t.win == win && t.slot == slot && t.what == what }) is .Some(t) { t.no } else { 0 }
+}
 /// Copy what is shown now for screen readers.
 pub fn App.publish(mut a: App) needs { World } {
-    for s in a.screens {
+    for k in 0..a.screens.len() {
+        let slots: Vec<smooth.shell.ui.Slot> = [.Menu, .Sheet, .Pop]
+        for b in a.screens[k].bar { if a.screens[k].side.shows(b.island) { slots.push(.Bar(b.island)) } }
+        let win = a.screens[k].input
+        let tags: Vec<u64> = []
+        for slot in slots {
+            let what = a.screens[k].look(slot, { f => f.what.clone() })
+            tags.push(if what is .Some(w) { a.tag(win, slot, w) } else { 0 })
+        }
+        let s = a.screens[k]
         let nodes: Vec<smooth.shell.uia.Node> = []
         let focus: u64 = 0
-        let slots: Vec<smooth.shell.ui.Slot> = [.Menu, .Sheet, .Pop]
-        for b in s.bar { if s.side.shows(b.island) { slots.push(.Bar(b.island)) } }
-        for slot in slots {
+        for j in 0..slots.len() {
+            let slot = slots[j]
             let _ = s.look(slot, { f => {
                 let group = smooth.shell.uia.group(slot)
                 nodes.push(smooth.shell.uia.Node { id: group, name: smooth.shell.views.title(a.st, f.what), r: smooth.shell.surface.px(f.rect, s.scale) })
                 for p in f.page.order() {
                     let (spot, at) = (f.page.spot(p), f.page.place(p))
                     if spot is .Some(x) && at is .Some(r) {
-                        let id = smooth.shell.uia.encode(slot, p)
+                        let id = smooth.shell.uia.tagged(smooth.shell.uia.encode(slot, p), tags[j])
                         let node = smooth.shell.uia.Node {
                             id
                             parent: group
@@ -1267,12 +1317,12 @@ pub fn App.publish(mut a: App) needs { World } {
                 }
             } })
         }
-        if a.focus is .Some(f) && f.win == s.input { focus = smooth.shell.uia.encode(f.slot, f.place) }
+        if a.focus is .Some(f) && f.win == s.input { focus = smooth.shell.uia.tagged(smooth.shell.uia.encode(f.slot, f.place), a.tag_now(k, f.slot)) }
         smooth.shell.uia.publish(s.input, nodes, focus)
     }
     if !a.told {
         a.told = true
-        if a.focus is .Some(f) && smooth.shell.uia.listening() { smooth.shell.uia.focused(f.win, smooth.shell.uia.encode(f.slot, f.place)) }
+        if a.focus is .Some(f) && smooth.shell.uia.listening() && a.index(f.win) is .Some(n) { smooth.shell.uia.focused(f.win, smooth.shell.uia.tagged(smooth.shell.uia.encode(f.slot, f.place), a.tag_now(n, f.slot))) }
     }
     // The keyboard stays in the field while the arrows move through a list: say what is chosen.
     let chosen = a.chosen_now()

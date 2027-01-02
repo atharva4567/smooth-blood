@@ -35,3 +35,11 @@ test "finding the taskbar" {
         smooth.win.pool_free(pool)
     } }
 }
+
+test "the taskbar counts as back only when it is" {
+    let (auto, top) = (smooth.win.ABS_AUTOHIDE, smooth.win.ABS_ALWAYSONTOP)
+    assert smooth.platform.taskbar.back(true, top, top) && smooth.platform.taskbar.back(true, auto | top, auto)
+    // Still out of sight, or still hiding by itself when it did not before, or the other way round.
+    assert !smooth.platform.taskbar.back(false, top, top)
+    assert !smooth.platform.taskbar.back(true, auto, top) && !smooth.platform.taskbar.back(true, top, auto)
+}

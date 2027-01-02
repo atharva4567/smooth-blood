@@ -128,3 +128,19 @@ test "reads what older versions wrote" {
     let back = std.json.encode(s)
     assert back == r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}},{"id":6,"at":5,"pinned":false,"kind":{"Code":{"code":"12","from":"A"}}}],"next":7}"#
 }
+
+test "the paths of a folder that was renamed" {
+    let s = Stash {}
+    let _ = s.push(.Image(r"C:\Users\Ada\AppData\Local\Smooth\stash\ab\Screenshot 1.png"), 1, .None)
+    let _ = s.push(.Files([r"c:/users/ada/appdata/local/smooth/notes.txt", r"D:\Elsewhere\Smooth\a.png"]), 2, .None)
+    let _ = s.push(.Image(r"C:\Users\Ada\AppData\Local\Smoother\x.png"), 3, .None)
+    let _ = s.push(.Text(r"C:\Users\Ada\AppData\Local\Smooth\stash"), 4, .None)
+    assert s.moved("C:/Users/Ada/AppData/Local/Smooth", "C:/Users/Ada/AppData/Local/Light")
+    assert s.items[3].kind == .Image(r"C:\Users\Ada\AppData\Local\Light\stash\ab\Screenshot 1.png")
+    assert s.items[2].kind == .Files([r"C:\Users\Ada\AppData\Local\Light\notes.txt", r"D:\Elsewhere\Smooth\a.png"])
+    // Another folder whose name only begins the same, and text, stay as they are.
+    assert s.items[1].kind == .Image(r"C:\Users\Ada\AppData\Local\Smoother\x.png")
+    assert s.items[0].kind == .Text(r"C:\Users\Ada\AppData\Local\Smooth\stash")
+    // A second time there is nothing left to do.
+    assert !s.moved("C:/Users/Ada/AppData/Local/Smooth", "C:/Users/Ada/AppData/Local/Light")
+}

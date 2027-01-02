@@ -30,7 +30,7 @@ priv fn command(args: Vec<str>) -> Next needs { Whole } {
         "" => return .Run(false)
         "--try" => return .Run(true)
         "--render" => return .End(render(rest))
-        "--guard" => smooth.shell.guard.detach(number(second))
+        "--guard" => { if !smooth.shell.guard.detach(number(second)) { return .End(1) } }
         "--watch" => smooth.shell.guard.watch(number(second))
         "--handover" => {
             let more: Vec<str> = []
@@ -141,7 +141,7 @@ fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
             if !trial {
                 // A copy that did not end properly may have left the taskbar hidden.
                 smooth.platform.taskbar.restore()
-                smooth.shell.guard.start()
+                run.guarded = smooth.shell.guard.start()
             }
             let cfg = smooth.shell.app.settings()
             polish = smooth.shell.app.polish(cfg, look)

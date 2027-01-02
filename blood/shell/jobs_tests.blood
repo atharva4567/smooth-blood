@@ -1,0 +1,23 @@
+namespace smooth.shell.jobs
+
+priv fn pixels(w: u32, h: u32, bgra: Vec<u8>) -> smooth.platform.image.Pixels { smooth.platform.image.Pixels { w, h, bgra: bgra.clone() } }
+
+test "pictures that differ anywhere are kept apart" {
+    let a: Vec<u8> = []
+    for i in 0..12u64 { a.push(i.to_u8()) }
+    // Three pixels: the last one is not in a whole group of eight bytes.
+    let b = a.clone()
+    b[11] = 200
+    assert sum(pixels(3, 1, a)) != sum(pixels(3, 1, b))
+    assert sum(pixels(3, 1, a)) == sum(pixels(3, 1, a.clone()))
+    // The same bytes in another shape.
+    let c: Vec<u8> = []
+    for i in 0..248u64 { c.push((i * 7).to_u8()) }
+    assert sum(pixels(1, 62, c)) != sum(pixels(2, 31, c)) && sum(pixels(31, 2, c)) != sum(pixels(2, 31, c))
+}
+
+test "a town search answers only what is typed now" {
+    let f = Found { query: "Gdy", towns: [] }
+    assert f.fits("Gdy") && f.fits(" Gdy ")
+    assert !f.fits("Gdynia") && !f.fits("")
+}
